@@ -1,6 +1,7 @@
 """State compatibility test: load every saved state in tests/fixtures into the built plugin through
 CLAP (clap.state), save it again and check that the parameters survived and that the plugin's own
-state field is what `state-NAME.expected.json` says.
+state field is what `state-NAME.expected.json` says (and, if there is one, that the parameters
+in `state-NAME.expected-params.json` have those values: ones an older state didn't have).
 
 usage: python3 tests/state_compat.py target/bundled/Semla.clap
 (on macOS: .../Semla.clap/Contents/MacOS/Semla)
@@ -122,7 +123,7 @@ def main():
     fixtures = Path(__file__).parent / "fixtures"
     failures = 0
     for fixture in sorted(fixtures.glob("state-*.json")):
-        if fixture.name.endswith(".expected.json"):
+        if ".expected" in fixture.name:
             continue
         before = json.loads(fixture.read_bytes())
         after = load_and_save(plugin_path, fixture.read_bytes())
@@ -138,6 +139,12 @@ def main():
                 problems.append(f"state: {state}, expected {expected}")
         else:
             problems.append(f"no {expected_file.name}")
+        # Parameters an older state doesn't have, set by the migration (Plugin::filter_state).
+        params_file = fixture.with_name(fixture.stem + ".expected-params.json")
+        if params_file.exists():
+            for key, value in json.loads(params_file.read_bytes()).items():
+                if after["params"].get(key) != value:
+                    problems.append(f"param {key}: {after['params'].get(key)}, expected {value}")
         status = "ok" if not problems else "FAIL"
         print(f"{status:4} {fixture.name}")
         for problem in problems:

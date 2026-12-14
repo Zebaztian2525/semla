@@ -1,5 +1,6 @@
 //! The window: a title strip (the kind of plugin, the name, help tips and the language), then the
-//! FILTER panel with the Cutoff and Resonance knobs and the type buttons, and the SCOPE panel: an
+//! FILTER panel with the Cutoff, Resonance, Drive and Output knobs, the type buttons, the model
+//! and the oversampling, and the SCOPE panel: an
 //! oscilloscope of the output over the input, and under it the input's pitch and the levels.
 //!
 //! The window can be resized from its bottom-right corner. Everything is laid out for
@@ -13,8 +14,8 @@ use crate::scope::Scope;
 use crate::theme::{
     BACKGROUND, BLUE, BORDER, BUTTON_HOVER, DIM_TEXT, FIELD, ORANGE, ORANGE_DIM, PANEL, TEXT,
 };
-use crate::{SemlaParams, TypeParam};
-use nih_plug::prelude::{Editor, ParamSetter};
+use crate::{ModelParam, OversamplingParam, SemlaParams, TypeParam};
+use nih_plug::prelude::{Editor, Enum, EnumParam, ParamSetter};
 use nih_plug_egui::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2,
 };
@@ -23,11 +24,11 @@ use nih_plug_egui::{create_egui_editor, EguiState};
 use std::sync::Arc;
 
 /// Start size, and the size every layout constant below is designed for (scale 1).
-pub const WIDTH: u32 = 640;
-pub const HEIGHT: u32 = 330;
+pub const WIDTH: u32 = 840;
+pub const HEIGHT: u32 = 340;
 /// The smallest the window can be made (scale 0.75).
-const MIN_WIDTH: f32 = 480.0;
-const MIN_HEIGHT: f32 = 247.5;
+const MIN_WIDTH: f32 = 630.0;
+const MIN_HEIGHT: f32 = 255.0;
 
 const CORNER_RADIUS: u8 = 3;
 /// Space around the panels, and between them.
@@ -38,11 +39,15 @@ const PANEL_HEADER: f32 = 22.0;
 const PANEL_PADDING: f32 = 10.0;
 const PANEL_RADIUS: u8 = 6;
 const PANEL_TITLE_FONT_SIZE: f32 = 12.0;
-/// The FILTER panel's width; its type buttons (two rows of two) and the gaps around them.
-const FILTER_PANEL_WIDTH: f32 = 180.0;
-const TYPE_BUTTON_HEIGHT: f32 = 20.0;
-const TYPE_BUTTON_GAP: f32 = 6.0;
+/// The FILTER panel's width; its rows of buttons, their captions, and the gaps between them.
+const FILTER_PANEL_WIDTH: f32 = 400.0;
+const BUTTON_HEIGHT: f32 = 20.0;
+const BUTTON_GAP_IN_ROW: f32 = 6.0;
 const KNOBS_TO_BUTTONS: f32 = 14.0;
+const ROW_GAP: f32 = 10.0;
+const CAPTION_HEIGHT: f32 = 16.0;
+/// Between the model's buttons and the oversampling's.
+const GROUP_GAP: f32 = 20.0;
 /// The meter line under the scope, and the gap above it.
 const METER_HEIGHT: f32 = 16.0;
 const METER_GAP: f32 = 6.0;
@@ -171,7 +176,8 @@ pub(crate) fn draw_editor(
     );
 }
 
-/// The Cutoff and Resonance knobs side by side, and under them the type buttons, two by two.
+/// The knobs (Cutoff, Resonance, Drive, Output) in a row; under them the type buttons; then the
+/// model and the oversampling, each under a caption.
 fn filter_controls(
     ui: &mut egui::Ui,
     room: Rect,
@@ -179,45 +185,122 @@ fn filter_controls(
     params: &SemlaParams,
     setter: &ParamSetter,
 ) {
-    let buttons_height = 2.0 * TYPE_BUTTON_HEIGHT + TYPE_BUTTON_GAP;
-    let height = knob::HEIGHT + KNOBS_TO_BUTTONS + buttons_height;
+    let height =
+        knob::HEIGHT + KNOBS_TO_BUTTONS + BUTTON_HEIGHT + ROW_GAP + CAPTION_HEIGHT + BUTTON_HEIGHT;
     let top = room.center().y - height * s / 2.0;
-    let half = room.width() / 2.0;
-    for (i, (name, param, tip)) in [
+    let knobs = [
         ("Cutoff", &params.cutoff, t().cutoff_tip),
         ("Resonance", &params.resonance, t().resonance_tip),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        ("Drive", &params.drive, t().drive_tip),
+        ("Character", &params.character, t().character_tip),
+        ("Output", &params.output, t().output_tip),
+    ];
+    let each = room.width() / knobs.len() as f32;
+    for (i, (name, param, tip)) in knobs.into_iter().enumerate() {
         let rect = Rect::from_min_size(
-            Pos2::new(room.left() + i as f32 * half, top),
-            Vec2::new(half, knob::HEIGHT * s),
+            Pos2::new(room.left() + i as f32 * each, top),
+            Vec2::new(each, knob::HEIGHT * s),
         );
         knob(ui, rect, s, name, param, setter);
         crate::help::tip_at(ui, rect, name, tip);
     }
 
-    let width = (room.width() - TYPE_BUTTON_GAP * s) / 2.0;
-    let buttons_top = top + (knob::HEIGHT + KNOBS_TO_BUTTONS) * s;
-    let current = params.filter_type.value();
-    for (i, filter_type) in TypeParam::ALL.into_iter().enumerate() {
-        let rect = Rect::from_min_size(
-            Pos2::new(
-                room.left() + (i % 2) as f32 * (width + TYPE_BUTTON_GAP * s),
-                buttons_top + (i / 2) as f32 * (TYPE_BUTTON_HEIGHT + TYPE_BUTTON_GAP) * s,
-            ),
-            Vec2::new(width, TYPE_BUTTON_HEIGHT * s),
+    let types_top = top + (knob::HEIGHT + KNOBS_TO_BUTTONS) * s;
+    let types = Rect::from_min_size(
+        Pos2::new(room.left(), types_top),
+        Vec2::new(room.width(), BUTTON_HEIGHT * s),
+    );
+    choices(
+        ui,
+        s,
+        types,
+        "type",
+        &TypeParam::ALL,
+        &t().types,
+        &params.filter_type,
+        setter,
+        t().type_tip,
+    );
+
+    // The model on the left, the oversampling on the right, each under its caption.
+    let caption_top = types.bottom() + ROW_GAP * s;
+    let half = (room.width() - GROUP_GAP * s) / 2.0;
+    for (i, caption) in [t().model, t().oversampling].into_iter().enumerate() {
+        let left = room.left() + i as f32 * (half + GROUP_GAP * s);
+        let caption_room = Rect::from_min_size(
+            Pos2::new(left, caption_top),
+            Vec2::new(half, CAPTION_HEIGHT * s),
         );
-        let id = ("type", i);
-        if crate::widgets::text_button(ui, s, id, rect, t().types[i], filter_type == current, true)
-            && filter_type != current
-        {
-            setter.begin_set_parameter(&params.filter_type);
-            setter.set_parameter(&params.filter_type, filter_type);
-            setter.end_set_parameter(&params.filter_type);
+        let drawn = ui.painter().text(
+            caption_room.left_center(),
+            Align2::LEFT_CENTER,
+            caption,
+            FontId::proportional(BUTTON_FONT_SIZE * s),
+            DIM_TEXT,
+        );
+        crate::widgets::log_text(caption, caption_room, drawn, false);
+        let row = Rect::from_min_size(
+            Pos2::new(left, caption_room.bottom()),
+            Vec2::new(half, BUTTON_HEIGHT * s),
+        );
+        if i == 0 {
+            choices(
+                ui,
+                s,
+                row,
+                "model",
+                &ModelParam::ALL,
+                &t().models,
+                &params.model,
+                setter,
+                t().model_tip,
+            );
+        } else {
+            choices(
+                ui,
+                s,
+                row,
+                "oversampling",
+                &OversamplingParam::ALL,
+                &t().oversampling_choices,
+                &params.oversampling,
+                setter,
+                t().oversampling_tip,
+            );
         }
-        crate::help::tip_at(ui, rect, id, t().type_tip);
+    }
+}
+
+/// A row of buttons across `row`, one per value of an enum parameter, the current one lit.
+#[allow(clippy::too_many_arguments)]
+fn choices<T: Enum + PartialEq + Copy + 'static>(
+    ui: &egui::Ui,
+    s: f32,
+    row: Rect,
+    id: &str,
+    values: &[T],
+    labels: &[&str],
+    param: &EnumParam<T>,
+    setter: &ParamSetter,
+    tip: &str,
+) {
+    let gap = BUTTON_GAP_IN_ROW * s;
+    let width = (row.width() - gap * (values.len() - 1) as f32) / values.len() as f32;
+    let current = param.value();
+    for (i, (&value, label)) in values.iter().zip(labels).enumerate() {
+        let rect = Rect::from_min_size(
+            Pos2::new(row.left() + i as f32 * (width + gap), row.top()),
+            Vec2::new(width, row.height()),
+        );
+        let key = (id, i);
+        if crate::widgets::text_button(ui, s, key, rect, label, value == current, true)
+            && value != current
+        {
+            setter.begin_set_parameter(param);
+            setter.set_parameter(param, value);
+            setter.end_set_parameter(param);
+        }
+        crate::help::tip_at(ui, rect, key, tip);
     }
 }
 
@@ -585,7 +668,6 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::filter::StereoFilter;
     use crate::widgets::layout::{self, Drawn};
 
     /// One frame of the editor at `size`, with `events`.
@@ -620,15 +702,24 @@ mod tests {
         Vec2::new(WIDTH as f32, HEIGHT as f32)
     }
 
-    /// A scope with a 110 Hz saw through the filter, as the plugin would fill it.
+    /// A scope with a 110 Hz saw through the engine (OTA, Drive +6 dB, 2×), as the plugin would
+    /// fill it.
     fn playing_scope(cutoff: f64, resonance: f64) -> Scope {
         let scope = Scope::default();
-        let mut filter = StereoFilter::new(48_000.0, cutoff);
-        filter.set(cutoff, resonance, crate::filter::FilterType::Lowpass);
+        let settings = crate::engine::Settings {
+            cutoff,
+            resonance,
+            drive_db: 6.0,
+            ..Default::default()
+        };
+        let mut engine =
+            crate::engine::Engine::new(48_000.0, crate::oversampling::Factor::X2, settings);
+        let latency = engine.latency() as usize;
+        let saw = |i: usize| ((i as f64 * 110.0 / 48_000.0) % 1.0 - 0.5) as f32;
         for i in 0..20_000 {
-            let x = ((i as f64 * 110.0 / 48_000.0) % 1.0 - 0.5) as f32;
-            let (l, _) = filter.process(x as f64, x as f64);
-            scope.push(x, l as f32);
+            let (l, _) = engine.process(saw(i) as f64, saw(i) as f64);
+            // The dry signal delayed as the plugin delays it.
+            scope.push(saw(i.saturating_sub(latency)), l as f32);
         }
         scope
     }
@@ -702,10 +793,26 @@ mod tests {
                 .collect()
         };
         let (en, sv) = (texts(Lang::En), texts(Lang::Sv));
-        for want in ["SCOPE", "Audio effect", "Pitch in", "RMS out", "Out"] {
+        for want in [
+            "SCOPE",
+            "Audio effect",
+            "Pitch in",
+            "RMS out",
+            "Out",
+            "Clean",
+            "Model",
+        ] {
             assert!(en.contains(&want.to_owned()), "{want} in {en:?}");
         }
-        for want in ["SKOP", "Ljudeffekt", "Grundton in", "RMS ut", "Ut"] {
+        for want in [
+            "SKOP",
+            "Ljudeffekt",
+            "Grundton in",
+            "RMS ut",
+            "Ut",
+            "Ren",
+            "Översampling",
+        ] {
             assert!(sv.contains(&want.to_owned()), "{want} in {sv:?}");
         }
         // The meters read the saw's pitch.
@@ -793,9 +900,11 @@ mod tests {
         assert!(!crate::help::on());
         click(&ctx, &params, &scope, Id::new("help-tips"));
         assert!(crate::help::on());
-        // The type buttons are drawn, one per type.
-        for i in 0..4 {
-            assert!(ctx.read_response(Id::new(("type", i))).is_some());
+        // The type, model and oversampling buttons are drawn, one per value.
+        for (id, count) in [("type", 4), ("model", 2), ("oversampling", 3)] {
+            for i in 0..count {
+                assert!(ctx.read_response(Id::new((id, i))).is_some(), "{id} {i}");
+            }
         }
     }
 
@@ -845,14 +954,14 @@ mod tests {
     }
 
     /// The editor as a picture, for the README and the manual: `target/manual/overview.ppm`, with
-    /// a 110 Hz saw through the low-pass at 800 Hz, resonance 0.8. Run
+    /// a 110 Hz saw through the low-pass at 800 Hz, resonance 0.8, OTA, Drive +6 dB, 2×. Run
     /// `cargo test render_manual_images -- --ignored`, then make a PNG with
-    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png`.
+    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 840 340 1`.
     #[test]
     #[ignore]
     fn render_manual_images() {
         i18n::set_lang(Lang::En);
-        let params = SemlaParams::at(800.0, 0.8);
+        let params = SemlaParams::at(800.0, 0.8, 6.0);
         let host = crate::preview::NoHost;
         let setter = ParamSetter::new(&host);
         let scope = playing_scope(800.0, 0.8);

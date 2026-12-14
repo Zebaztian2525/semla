@@ -86,14 +86,14 @@ impl FilterType {
 /// A crossfade from one set of tap weights to another (the package's `fade` array and `faded`):
 /// where it is, 0 to 1 (1: done), its step per sample, and the weights it began from.
 #[derive(Debug, Clone, Copy)]
-struct Fade {
-    at: f64,
+pub(crate) struct Fade {
+    pub(crate) at: f64,
     step: f64,
     from: [f64; 3],
 }
 
 impl Fade {
-    fn new(sample_rate: f64) -> Fade {
+    pub(crate) fn new(sample_rate: f64) -> Fade {
         Fade {
             at: 1.0,
             step: 1.0 / (FADE_SECONDS * sample_rate),
@@ -103,7 +103,7 @@ impl Fade {
 
     /// Starts a fade, or restarts one under way, from the taps the output has: those of `was`
     /// (the type before), or the blend of a fade under way (`oberheimFade`).
-    fn start(&mut self, was: FilterType) {
+    pub(crate) fn start(&mut self, was: FilterType) {
         let w = was.taps();
         let t = self.at;
         let e = t * t * (3.0 - 2.0 * t);
@@ -119,7 +119,7 @@ impl Fade {
 
     /// This sample's output for taps `y` toward weights `to`, then one step on (`faded`). The
     /// weights move along t²(3 − 2t): no corner to hear at either end.
-    fn output(&mut self, to: [f64; 3], y: [f64; 3]) -> f64 {
+    pub(crate) fn output(&mut self, to: [f64; 3], y: [f64; 3]) -> f64 {
         let t = self.at;
         let e = t * t * (3.0 - 2.0 * t);
         let mut out = 0.0;
@@ -192,9 +192,14 @@ impl Svf {
         self.filter_type
     }
 
-    /// The integrator states (band-pass, low-pass), for the tests.
+    /// The integrator states (band-pass, low-pass).
     pub fn states(&self) -> [f64; 2] {
         self.s
+    }
+
+    /// Take over the integrator states of another filter (a change of model, see `engine`).
+    pub fn set_states(&mut self, s: [f64; 2]) {
+        self.s = s;
     }
 
     /// One sample (`oberheimBlock`'s loop body).

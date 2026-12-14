@@ -1,9 +1,12 @@
 //! Measuring the filter: its impulse response, the response at a frequency read off an FFT of
-//! it, and what the theory says (the analog state-variable filter through the bilinear transform
+//! it, the distortion and the aliasing of a sine through the whole engine, and what the theory says (the analog state-variable filter through the bilinear transform
 //! with the cutoff prewarped, which the TPT filter is exactly, for small signals). Used by the
 //! filter's tests and by `cargo run --bin measure`.
 
+use crate::engine::{Engine, Model, Settings};
 use crate::filter::{FilterType, Svf};
+use crate::ota::OtaSvf;
+use crate::oversampling::Factor;
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::f64::consts::PI;
 
@@ -11,7 +14,7 @@ use std::f64::consts::PI;
 /// at 1e-6 the error is 1e-12 of the value), so what is measured is the linear filter.
 pub const SMALL_IMPULSE: f64 = 1e-6;
 
-/// The filter's impulse response, `samples` long, scaled back up by the impulse's level.
+/// The clean filter's impulse response, `samples` long, scaled back up by the impulse's level.
 pub fn impulse_response(
     filter_type: FilterType,
     cutoff: f64,
@@ -19,14 +22,46 @@ pub fn impulse_response(
     sample_rate: f64,
     samples: usize,
 ) -> Vec<f64> {
-    let mut svf = Svf::new(sample_rate);
-    svf.set_cutoff(cutoff);
-    svf.set_resonance(resonance);
-    svf.set_type(filter_type);
+    impulse_response_of(
+        Model::Clean,
+        filter_type,
+        cutoff,
+        resonance,
+        sample_rate,
+        samples,
+    )
+}
+
+/// A model's impulse response (the filter alone, at the resonance given), `samples` long, scaled
+/// back up by the impulse's level.
+pub fn impulse_response_of(
+    model: Model,
+    filter_type: FilterType,
+    cutoff: f64,
+    resonance: f64,
+    sample_rate: f64,
+    samples: usize,
+) -> Vec<f64> {
+    let mut clean = Svf::new(sample_rate);
+    let mut ota = OtaSvf::new(sample_rate);
+    clean.set_cutoff(cutoff);
+    clean.set_resonance(resonance);
+    clean.set_type(filter_type);
+    ota.set_cutoff(cutoff);
+    ota.set_resonance(resonance);
+    ota.set_type(filter_type);
     // The type is in force from the first sample: no fade from the default.
-    svf.reset();
+    clean.reset();
+    ota.reset();
     (0..samples)
-        .map(|i| svf.process(if i == 0 { SMALL_IMPULSE } else { 0.0 }) / SMALL_IMPULSE)
+        .map(|i| {
+            let x = if i == 0 { SMALL_IMPULSE } else { 0.0 };
+            let y = match model {
+                Model::Clean => clean.process(x),
+                Model::Ota => ota.process(x),
+            };
+            y / SMALL_IMPULSE
+        })
         .collect()
 }
 
@@ -50,13 +85,18 @@ impl Spectrum {
 
     /// The level at `hz` (the nearest bin), in dB.
     pub fn db_at(&self, hz: f64) -> f64 {
+        db(self.amplitude_at(hz))
+    }
+
+    /// The magnitude of the bin nearest `hz`.
+    pub fn amplitude_at(&self, hz: f64) -> f64 {
         let bin = (hz / self.hz_per_bin).round() as usize;
-        db(self.bins[bin.min(self.bins.len() / 2)].norm())
+        self.bins[bin.min(self.bins.len() / 2)].norm()
     }
 }
 
-/// The filter's response at `hz`, measured: its impulse response one second long, so the FFT has
-/// a bin per hertz and every whole frequency is on one.
+/// The clean filter's response at `hz`, measured: its impulse response one second long, so the
+/// FFT has a bin per hertz and every whole frequency is on one.
 pub fn measured_db(
     filter_type: FilterType,
     cutoff: f64,
@@ -64,7 +104,27 @@ pub fn measured_db(
     sample_rate: f64,
     hz: f64,
 ) -> f64 {
-    let response = impulse_response(
+    measured_db_of(
+        Model::Clean,
+        filter_type,
+        cutoff,
+        resonance,
+        sample_rate,
+        hz,
+    )
+}
+
+/// A model's small-signal response at `hz`, measured as [`measured_db`].
+pub fn measured_db_of(
+    model: Model,
+    filter_type: FilterType,
+    cutoff: f64,
+    resonance: f64,
+    sample_rate: f64,
+    hz: f64,
+) -> f64 {
+    let response = impulse_response_of(
+        model,
         filter_type,
         cutoff,
         resonance,
@@ -72,6 +132,79 @@ pub fn measured_db(
         sample_rate as usize,
     );
     Spectrum::of(&response, sample_rate).db_at(hz)
+}
+
+/// A sine through the whole engine (Drive, oversampling, the filter, Output, the protection):
+/// its output after 0.5 s of settling, one second long (`sample_rate` samples), so a sine on a
+/// whole number of hertz is a whole number of periods and every bin is one hertz.
+pub fn sine_through_engine(
+    settings: Settings,
+    factor: Factor,
+    sample_rate: f64,
+    hz: f64,
+    amplitude: f64,
+) -> Vec<f64> {
+    let mut engine = Engine::new(sample_rate, factor, settings);
+    let settle = (sample_rate / 2.0) as usize;
+    let n = sample_rate as usize;
+    (0..settle + n)
+        .map(|i| {
+            let x = amplitude * (2.0 * PI * hz * i as f64 / sample_rate).sin();
+            engine.process(x, x).0
+        })
+        .skip(settle)
+        .collect()
+}
+
+/// The harmonics of a sine at `hz` (a whole number of hertz) in the output of
+/// [`sine_through_engine`]: the amplitude of each, from the fundamental up to the Nyquist
+/// frequency.
+pub fn harmonics(output: &[f64], sample_rate: f64, hz: f64) -> Vec<f64> {
+    let spectrum = Spectrum::of(output, sample_rate);
+    let scale = 2.0 / output.len() as f64;
+    (1..)
+        .map(|k| k as f64 * hz)
+        .take_while(|&f| f < sample_rate / 2.0)
+        .map(|f| spectrum.amplitude_at(f) * scale)
+        .collect()
+}
+
+/// Total harmonic distortion of a sine through the engine: the harmonics' RMS over the
+/// fundamental, as a part (0.01 = 1 %).
+pub fn thd(settings: Settings, factor: Factor, sample_rate: f64, hz: f64, amplitude: f64) -> f64 {
+    let output = sine_through_engine(settings, factor, sample_rate, hz, amplitude);
+    let h = harmonics(&output, sample_rate, hz);
+    h[1..].iter().map(|a| a * a).sum::<f64>().sqrt() / h[0]
+}
+
+/// Aliasing of a sine through the engine: the energy on every frequency that is not a harmonic
+/// of it (nor DC), relative to the fundamental's, in dB. What a nonlinearity makes above the
+/// Nyquist frequency folds back onto such frequencies.
+pub fn aliasing_db(
+    settings: Settings,
+    factor: Factor,
+    sample_rate: f64,
+    hz: f64,
+    amplitude: f64,
+) -> f64 {
+    let output = sine_through_engine(settings, factor, sample_rate, hz, amplitude);
+    let spectrum = Spectrum::of(&output, sample_rate);
+    let bins = output.len() / 2;
+    let (mut fundamental, mut other) = (0.0, 0.0);
+    for bin in 1..bins {
+        let f = bin as f64 * spectrum.hz_per_bin;
+        let power = spectrum.bins[bin].norm_sqr();
+        // Within a bin of a harmonic: the harmonic's.
+        let nearest = (f / hz).round();
+        if nearest >= 1.0 && (f - nearest * hz).abs() <= 1.5 * spectrum.hz_per_bin {
+            if nearest == 1.0 {
+                fundamental += power;
+            }
+        } else {
+            other += power;
+        }
+    }
+    10.0 * (other / fundamental).log10()
 }
 
 /// The response at `hz` in theory: the analog filter H(s) at s = jΩ with Ω = tan(π·f/fs) /

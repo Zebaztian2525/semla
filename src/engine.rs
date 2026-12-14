@@ -1,0 +1,348 @@
+//! Everything the plugin does to the sound, without nih-plug (so it can be tested and measured on
+//! its own):
+//!
+//! ```text
+//!   in → Drive → [up 2×/4×] → filter (clean or OTA) → [down] → ÷ Drive → Output → protection → out
+//! ```
+//!
+//! - **Drive** (0 to +24 dB) raises the level into the filter, where it saturates; the same
+//!   amount is taken off afterwards, so what changes is the character, not the loudness.
+//! - **Output** (−12 to +12 dB).
+//! - Both glide over 20 ms (in dB), as the cutoff does (on the filter's own clock).
+//! - **The protection** ([`protect`]): a soft limit that leaves everything up to +6 dBFS alone and
+//!   rounds off what is above, so that nothing over [`CEILING`] (+9 dBFS) can come out, whatever
+//!   the resonance does.
+//! - **The model** ([`Model`]): the clean filter (`filter`, the port) or the OTA one (`ota`). A
+//!   change hands the integrator states over and crossfades for 20 ms.
+//!
+//! With Model = clean, Drive and Output at 0 dB, 1× and the output under +6 dBFS this is exactly
+//! the filter of Semla 0.1.0, sample for sample (tested).
+
+use crate::filter::{Cutoff, FilterType, Svf, FADE_SECONDS};
+use crate::ota::OtaSvf;
+use crate::oversampling::{Factor, Oversampler};
+
+/// The ranges of Drive and Output, in dB.
+pub const MAX_DRIVE_DB: f64 = 24.0;
+pub const MIN_OUTPUT_DB: f64 = -12.0;
+pub const MAX_OUTPUT_DB: f64 = 12.0;
+/// How long a change of Drive or Output takes, in seconds.
+pub const LEVEL_SMOOTHING_SECONDS: f64 = 0.02;
+
+/// The protection: untouched up to [`KNEE`] (+6.0 dBFS), never above [`CEILING`] (+9.0 dBFS).
+pub const KNEE: f64 = 1.995_262_314_968_879_5;
+pub const CEILING: f64 = 2.818_382_931_264_454;
+
+/// The clean model's least damping (the plugin's since 0.1.0): R ≥ 0.02. Why: see `lib.rs`.
+/// (0.02 as an `f32`, as 0.1.0 had it: the same resonance to the last bit.)
+pub const CLEAN_MIN_DAMPING: f64 = 0.02_f32 as f64;
+
+/// Which filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model {
+    /// The port of `@audio/filter-oberheim`: tanh on the states.
+    Clean,
+    /// Tanh at the OTAs' inputs, solved per sample.
+    Ota,
+}
+
+/// Everything the engine is set to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Settings {
+    pub cutoff: f64,
+    /// The Resonance knob, 0–1 (each model keeps its own least damping).
+    pub resonance: f64,
+    pub filter_type: FilterType,
+    pub model: Model,
+    pub drive_db: f64,
+    pub output_db: f64,
+    /// The OTA model's linear range (`ota::HEADROOM`): temporary, for listening. Not used by
+    /// the clean model.
+    pub character: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            cutoff: 1000.0,
+            resonance: 0.0,
+            filter_type: FilterType::Lowpass,
+            model: Model::Ota,
+            drive_db: 0.0,
+            output_db: 0.0,
+            character: crate::ota::HEADROOM,
+        }
+    }
+}
+
+/// The protection: `y` as it is up to [`KNEE`]; above, rounded off (the same slope at the knee,
+/// a tanh curve) toward [`CEILING`], which it never reaches.
+#[inline]
+pub fn protect(y: f64) -> f64 {
+    let size = y.abs();
+    if size <= KNEE {
+        y
+    } else {
+        let room = CEILING - KNEE;
+        (KNEE + room * ((size - KNEE) / room).tanh()).copysign(y)
+    }
+}
+
+pub fn db_to_gain(db: f64) -> f64 {
+    10f64.powf(db / 20.0)
+}
+
+/// A level in dB that glides to a new value in a set time, as a gain.
+#[derive(Debug, Clone)]
+struct Level {
+    db: f64,
+    target: f64,
+    step: f64,
+    left: u32,
+    steps: u32,
+    gain: f64,
+}
+
+impl Level {
+    fn new(sample_rate: f64, db: f64) -> Level {
+        Level {
+            db,
+            target: db,
+            step: 0.0,
+            left: 0,
+            steps: ((LEVEL_SMOOTHING_SECONDS * sample_rate).round() as u32).max(1),
+            gain: db_to_gain(db),
+        }
+    }
+
+    fn set(&mut self, db: f64) {
+        if db != self.target {
+            self.target = db;
+            self.left = self.steps;
+            self.step = (db - self.db) / self.steps as f64;
+        }
+    }
+
+    fn jump(&mut self, db: f64) {
+        *self = Level {
+            db,
+            target: db,
+            left: 0,
+            gain: db_to_gain(db),
+            ..*self
+        };
+    }
+
+    #[inline]
+    fn advance(&mut self) -> f64 {
+        if self.left > 0 {
+            self.left -= 1;
+            self.db = if self.left == 0 {
+                self.target
+            } else {
+                self.db + self.step
+            };
+            self.gain = db_to_gain(self.db);
+        }
+        self.gain
+    }
+}
+
+/// One channel's filter: both models, the one in use, and a crossfade from the other after a
+/// change.
+#[derive(Debug, Clone)]
+struct Channel {
+    clean: Svf,
+    ota: OtaSvf,
+    model: Model,
+    /// The crossfade from the other model: 0 to 1 (1: none), and its step per sample.
+    fade: f64,
+    fade_step: f64,
+}
+
+impl Channel {
+    fn new(rate: f64, settings: &Settings) -> Channel {
+        let mut channel = Channel {
+            clean: Svf::new(rate),
+            ota: OtaSvf::new(rate),
+            model: settings.model,
+            fade: 1.0,
+            fade_step: 1.0 / (FADE_SECONDS * rate),
+        };
+        channel.set_cutoff(settings.cutoff);
+        channel.set(settings);
+        // The type from the start, no fade.
+        channel.clean.reset();
+        channel.ota.reset();
+        channel
+    }
+
+    fn set_cutoff(&mut self, hz: f64) {
+        self.clean.set_cutoff(hz);
+        self.ota.set_cutoff(hz);
+    }
+
+    fn set(&mut self, settings: &Settings) {
+        self.clean
+            .set_resonance(settings.resonance.clamp(0.0, 1.0 - CLEAN_MIN_DAMPING));
+        self.ota.set_resonance(settings.resonance.clamp(0.0, 1.0));
+        self.ota.set_headroom(settings.character);
+        self.clean.set_type(settings.filter_type);
+        self.ota.set_type(settings.filter_type);
+        if settings.model != self.model {
+            // The new model goes on from where the old one is (the same two integrators).
+            match settings.model {
+                Model::Clean => self.clean.set_states(self.ota.states()),
+                Model::Ota => self.ota.set_states(self.clean.states()),
+            }
+            self.model = settings.model;
+            self.fade = 0.0;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.clean.reset();
+        self.ota.reset();
+        self.fade = 1.0;
+    }
+
+    #[inline]
+    fn process(&mut self, x: f64) -> f64 {
+        let fading = self.fade < 1.0;
+        // The model in use, and while fading the other one (it runs on until then).
+        let (y, old) = match self.model {
+            Model::Clean => (self.clean.process(x), fading.then(|| self.ota.process(x))),
+            Model::Ota => (self.ota.process(x), fading.then(|| self.clean.process(x))),
+        };
+        let Some(old) = old else {
+            return y;
+        };
+        let t = self.fade;
+        let e = t * t * (3.0 - 2.0 * t);
+        self.fade = (t + self.fade_step).min(1.0);
+        old + e * (y - old)
+    }
+}
+
+/// The whole stereo signal path.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    sample_rate: f64,
+    factor: Factor,
+    settings: Settings,
+    channels: [Channel; 2],
+    oversamplers: [Oversampler; 2],
+    /// The cutoff's glide, on the filter's clock (the oversampled rate).
+    cutoff: Cutoff,
+    drive: Level,
+    output: Level,
+}
+
+impl Engine {
+    /// An engine at `sample_rate` (the host's), oversampled by `factor`. Allocates (the
+    /// oversampling filters): not on the audio thread.
+    pub fn new(sample_rate: f64, factor: Factor, settings: Settings) -> Engine {
+        let rate = sample_rate * factor.times() as f64;
+        Engine {
+            sample_rate,
+            factor,
+            settings,
+            channels: [Channel::new(rate, &settings), Channel::new(rate, &settings)],
+            oversamplers: [Oversampler::default(), Oversampler::default()],
+            cutoff: Cutoff::new(rate, settings.cutoff),
+            drive: Level::new(sample_rate, settings.drive_db),
+            output: Level::new(sample_rate, settings.output_db),
+        }
+    }
+
+    pub fn factor(&self) -> Factor {
+        self.factor
+    }
+
+    /// The delay the oversampling adds, in samples at the host's rate.
+    pub fn latency(&self) -> u32 {
+        self.factor.latency()
+    }
+
+    /// Another oversampling factor: the filters start again (silent) at the new rate. No
+    /// allocation.
+    pub fn set_factor(&mut self, factor: Factor) {
+        if factor == self.factor {
+            return;
+        }
+        let rate = self.sample_rate * factor.times() as f64;
+        self.factor = factor;
+        let settings = Settings {
+            cutoff: self.cutoff.value(),
+            ..self.settings
+        };
+        self.channels = [Channel::new(rate, &settings), Channel::new(rate, &settings)];
+        self.cutoff = Cutoff::new(rate, settings.cutoff);
+        self.cutoff.set_target(self.settings.cutoff);
+        for oversampler in &mut self.oversamplers {
+            oversampler.reset();
+        }
+    }
+
+    /// Silence, with every setting where it is going.
+    pub fn reset(&mut self) {
+        let settings = self.settings;
+        self.cutoff.jump(settings.cutoff);
+        self.drive.jump(settings.drive_db);
+        self.output.jump(settings.output_db);
+        for channel in &mut self.channels {
+            channel.reset();
+            channel.set_cutoff(settings.cutoff);
+        }
+        for oversampler in &mut self.oversamplers {
+            oversampler.reset();
+        }
+    }
+
+    /// The settings for the samples that follow: the levels and the cutoff glide there, a new
+    /// type or model fades.
+    pub fn set(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.cutoff.set_target(settings.cutoff);
+        self.drive.set(settings.drive_db.clamp(0.0, MAX_DRIVE_DB));
+        self.output
+            .set(settings.output_db.clamp(MIN_OUTPUT_DB, MAX_OUTPUT_DB));
+        for channel in &mut self.channels {
+            channel.set(&settings);
+        }
+    }
+
+    /// One stereo frame at the host's rate.
+    #[inline]
+    pub fn process(&mut self, left: f64, right: f64) -> (f64, f64) {
+        let drive = self.drive.advance();
+        let output = self.output.advance();
+        let times = self.factor.times();
+        let mut high = [[0.0; 4]; 2];
+        for (ch, x) in [left, right].into_iter().enumerate() {
+            self.oversamplers[ch].up(self.factor, x * drive, &mut high[ch]);
+        }
+        // (Sample by sample across both channels: the cutoff's glide is shared.)
+        #[allow(clippy::needless_range_loop)]
+        for i in 0..times {
+            if self.cutoff.is_moving() {
+                let hz = self.cutoff.advance();
+                for channel in &mut self.channels {
+                    channel.set_cutoff(hz);
+                }
+            }
+            for (ch, channel) in self.channels.iter_mut().enumerate() {
+                high[ch][i] = channel.process(high[ch][i]);
+            }
+        }
+        let gain = output / drive;
+        let mut out = [0.0; 2];
+        for (ch, y) in out.iter_mut().enumerate() {
+            *y = protect(self.oversamplers[ch].down(self.factor, &high[ch]) * gain);
+        }
+        (out[0], out[1])
+    }
+}
+
+#[cfg(test)]
+mod tests;

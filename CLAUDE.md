@@ -24,7 +24,9 @@ Rules for Claude (and anyone else) working in this repository.
 - **The filter** (`src/filter.rs`) stays a faithful port of `@audio/filter-oberheim`: the
   reference test compares it sample by sample. A deliberate difference is written in the
   module's docs (and the reference regenerated with `tools/make_reference.mjs` if the package
-  changes). It doesn't depend on nih-plug.
+  changes). It doesn't depend on nih-plug. It is the model Clean; the OTA model is `src/ota.rs`,
+  calibrated against it at low levels. `src/engine.rs` (Drive, oversampling, Output, the
+  protection) must keep giving 0.1.0's samples with 0.1.0's settings (tested).
 - **The name:** "Oberheim" is a trademark: never in the plugin's name or its window.
 - **Tests** for what the change does. The layout test must cover new panels and states: every
   text fits at the smallest window size in both languages.
@@ -54,7 +56,7 @@ Pictures for the README and the manual:
 
 ```
 cargo test render_manual_images -- --ignored
-python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 640 330 1
+python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 840 340 1
 ```
 
 ## A version

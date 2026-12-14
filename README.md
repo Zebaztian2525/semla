@@ -9,11 +9,15 @@ notch from the same filter, with an oscilloscope of what it does in its window.
 ## Features
 
 - Cutoff 20 Hz–20 kHz (gliding over 20 ms), Resonance 0–1, type LP / BP / HP / Notch (a change
-  fades over 20 ms); all automatable
-- The filter: a zero-delay-feedback (TPT) state-variable filter with soft (tanh) saturation of its
-  two integrators, ported sample for sample from
-  [`@audio/filter-oberheim`](https://www.npmjs.com/package/@audio/filter-oberheim); stereo, two
-  independent channels
+  fades over 20 ms), Drive 0 to +24 dB (compensated: character, not volume), Output −12 to
+  +12 dB; all automatable
+- Two models of the filter, both zero-delay-feedback (TPT) state-variable filters:
+  - **OTA**: the saturation at the integrators' inputs, as in the circuit, solved per sample
+  - **Clean**: tanh on the integrators' states, ported sample for sample from
+    [`@audio/filter-oberheim`](https://www.npmjs.com/package/@audio/filter-oberheim)
+- Oversampling 1× / 2× / 4×, the delay reported to the host
+- A soft limit above +6 dBFS, so the resonance can't send dangerous levels to the speakers
+- Stereo, two independent channels
 - An oscilloscope: the output over the input, standing still on a steady tone; under it the
   input's pitch and the RMS levels in and out
 - English and Swedish, with help tips
@@ -34,15 +38,16 @@ Then rescan plugins in Bitwig (Settings → Locations → rescan) or restart it.
 
 ## Measuring the filter
 
-`cargo test` runs every test, the filter's among them: against the package it is ported from
-(sample by sample), against theory (FFT of the impulse response), and for stability. To read the
-filter's response in the terminal:
+`cargo test` runs every test, the filter's among them: the clean model against the package it is
+ported from (sample by sample), both models against theory (FFT of the impulse response) and
+against each other, distortion, aliasing, latency and stability. To read the filter's response
+and distortion in the terminal:
 
 ```
-cargo run --release --bin measure -- --type lp --fc 1000 --resonance 0.8
+cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --drive 12
 ```
 
-(`--type lp|bp|hp|notch`, `--fc` in Hz, `--resonance` 0–1, `--fs` the sample rate.) The
+(Options in the [manual](docs/MANUAL.md#7-measuring).) The
 reference output is made with node from the package: see `tools/make_reference.mjs`.
 
 ## License

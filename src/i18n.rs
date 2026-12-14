@@ -111,6 +111,11 @@ pub struct Text {
 
     /// The type buttons, in the order of `TypeParam::ALL`: low-pass, band-pass, high-pass, notch.
     pub types: [&'static str; 4],
+    /// The model buttons (Clean, OTA) and the oversampling buttons, with their captions.
+    pub model: &'static str,
+    pub models: [&'static str; 2],
+    pub oversampling: &'static str,
+    pub oversampling_choices: [&'static str; 3],
     /// The scope's legend, and the meters under it.
     pub legend_in: &'static str,
     pub legend_out: &'static str,
@@ -123,6 +128,11 @@ pub struct Text {
     pub cutoff_tip: &'static str,
     pub resonance_tip: &'static str,
     pub type_tip: &'static str,
+    pub drive_tip: &'static str,
+    pub character_tip: &'static str,
+    pub output_tip: &'static str,
+    pub model_tip: &'static str,
+    pub oversampling_tip: &'static str,
     pub scope_tip: &'static str,
     pub meter_tip: &'static str,
     pub language_tooltip: &'static str,
@@ -137,6 +147,10 @@ pub static EN: Text = Text {
     note_fx: "Note effect",
 
     types: ["LP", "BP", "HP", "Notch"],
+    model: "Model",
+    models: ["Clean", "OTA"],
+    oversampling: "Oversampling",
+    oversampling_choices: ["1×", "2×", "4×"],
     legend_in: "In",
     legend_out: "Out",
     pitch_in: "Pitch in",
@@ -151,6 +165,19 @@ pub static EN: Text = Text {
                     gain of 25, +28 dB, at the cutoff). Double-click: 0.",
     type_tip: "Low-pass, band-pass, high-pass or notch: four outputs of the same filter. A \
                change fades over 20 ms.",
+    drive_tip: "Level into the filter, 0 to +24 dB, taken off again after it: more Drive, more \
+                saturation, not more volume. Double-click: 0 dB.",
+    character_tip: "Temporary, for listening: how soon the OTA model saturates. Lower: sooner \
+                    and more, the resonance held down sooner; higher: cleaner and more \
+                    resonant. Only OTA. Double-click: 1.",
+    output_tip: "The output level, −12 to +12 dB. Above +6 dBFS a soft limit rounds the peaks \
+                 off. Double-click: 0 dB.",
+    model_tip: "Clean: the filter of Semla 0.1 (saturation on its two integrators' states). \
+                OTA: saturation at the integrators' inputs, as in the original circuit: it \
+                bends near and above the cutoff, and holds the resonance down at high levels.",
+    oversampling_tip: "Runs the filter at 2 or 4 times the sample rate, so that its distortion \
+                       doesn't fold back as inharmonic tones. Delays the sound a little \
+                       (reported to the host).",
     scope_tip: "The output (orange) in front of the input (grey), from where the output crosses \
                 zero going up, so a steady tone stands still. Top right: the time across the \
                 scope, and the level at its top edge.",
@@ -168,6 +195,10 @@ pub static SV: Text = Text {
     note_fx: "Noteffekt",
 
     types: ["LP", "BP", "HP", "Notch"],
+    model: "Modell",
+    models: ["Ren", "OTA"],
+    oversampling: "Översampling",
+    oversampling_choices: ["1×", "2×", "4×"],
     legend_in: "In",
     legend_out: "Ut",
     pitch_in: "Grundton in",
@@ -182,6 +213,19 @@ pub static SV: Text = Text {
                     25 gångers förstärkning, +28 dB, vid brytfrekvensen). Dubbelklick: 0.",
     type_tip: "Lågpass, bandpass, högpass eller notch: fyra utgångar från samma filter. Ett byte \
                tonas över på 20 ms.",
+    drive_tip: "Nivån in i filtret, 0 till +24 dB, som tas bort igen efter det: mer Drive ger mer \
+                mättning, inte högre volym. Dubbelklick: 0 dB.",
+    character_tip: "Tillfällig, för lyssning: hur tidigt OTA-modellen mättas. Lägre: tidigare och \
+                    mer, resonansen hålls nere tidigare; högre: renare och mer resonant. Bara \
+                    OTA. Dubbelklick: 1.",
+    output_tip: "Utnivån, −12 till +12 dB. Över +6 dBFS rundar en mjuk begränsning av topparna. \
+                 Dubbelklick: 0 dB.",
+    model_tip: "Ren: filtret från Semla 0.1 (mättning på de två integratorernas tillstånd). OTA: \
+                mättning på integratorernas ingångar, som i originalkretsen: det böjer av nära \
+                och över brytfrekvensen och håller nere resonansen vid höga nivåer.",
+    oversampling_tip: "Kör filtret på 2 eller 4 gånger samplingsfrekvensen, så att dess \
+                       distorsion inte viks tillbaka som oharmoniska toner. Fördröjer ljudet lite \
+                       (rapporteras till värden).",
     scope_tip: "Utsignalen (orange) framför insignalen (grå), från där utsignalen går uppåt \
                 genom noll, så att en jämn ton står still. Uppe till höger: tiden över skopet \
                 och nivån vid dess överkant.",
