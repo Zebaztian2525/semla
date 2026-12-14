@@ -1,0 +1,49 @@
+[package]
+name = "semla"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jan Ekbom"]
+license = "MIT"
+description = "A 12 dB state-variable filter after the SEM synthesizer's (CLAP plugin)"
+publish = false
+
+[workspace]
+members = ["xtask"]
+exclude = ["vendor"]
+
+[lib]
+# cdylib: the plugin; lib: for `cargo run --bin measure` (src/bin/measure.rs).
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false, features = ["opengl"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# The FFT for the filter measurements (src/analysis.rs: the tests and `measure`).
+rustfft = "6"
+
+# The copies in vendor/ (see vendor/README.md), in place of the originals for every crate that
+# depends on them, nih-plug's included.
+
+# nih_plug_egui with egui's built-in fonts really off (only Open Sans, assets/fonts/).
+[patch."https://github.com/robbert-vdh/nih-plug.git"]
+nih_plug_egui = { path = "vendor/nih_plug_egui" }
+
+# baseview with files dropped on the window on Linux, dragging files out (Linux and Windows) and
+# a drop log on Windows.
+[patch."https://github.com/RustAudio/baseview.git"]
+baseview = { path = "vendor/baseview" }
+
+# egui-baseview with Cmd+click as `command` on macOS, dropped files and dragging files out.
+[patch."https://github.com/BillyDM/egui-baseview.git"]
+egui-baseview = { path = "vendor/egui-baseview" }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = "none"

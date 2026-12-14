@@ -1,0 +1,108 @@
+{
+ "package": "@audio/filter-oberheim",
+ "version": "1.3.0",
+ "sampleRate": 48000,
+ "samples": 12000,
+ "cases": [
+  {
+   "name": "impulse-lp-1000-r0",
+   "input": "impulse",
+   "fc": 1000,
+   "resonance": 0,
+   "type": "lowpass"
+  },
+  {
+   "name": "impulse-hp-1000-r05",
+   "input": "impulse",
+   "fc": 1000,
+   "resonance": 0.5,
+   "type": "highpass"
+  },
+  {
+   "name": "impulse-bp-500-r09",
+   "input": "impulse",
+   "fc": 500,
+   "resonance": 0.9,
+   "type": "bandpass"
+  },
+  {
+   "name": "impulse-notch-2000-r03",
+   "input": "impulse",
+   "fc": 2000,
+   "resonance": 0.3,
+   "type": "notch"
+  },
+  {
+   "name": "saw-lp-800-r08",
+   "input": "saw110",
+   "fc": 800,
+   "resonance": 0.8,
+   "type": "lowpass"
+  },
+  {
+   "name": "saw-bp-3000-r05",
+   "input": "saw110",
+   "fc": 3000,
+   "resonance": 0.5,
+   "type": "bandpass"
+  },
+  {
+   "name": "saw-hp-20000-r06",
+   "input": "saw110",
+   "fc": 20000,
+   "resonance": 0.6,
+   "type": "highpass"
+  },
+  {
+   "name": "saw-lp-1000-r1",
+   "input": "saw110",
+   "fc": 1000,
+   "resonance": 1,
+   "type": "lowpass"
+  },
+  {
+   "name": "noise-lp-5000-r095",
+   "input": "noise",
+   "fc": 5000,
+   "resonance": 0.95,
+   "type": "lowpass"
+  },
+  {
+   "name": "noise-notch-300-r02",
+   "input": "noise",
+   "fc": 300,
+   "resonance": 0.2,
+   "type": "notch"
+  },
+  {
+   "name": "saw-fade-lp-hp",
+   "input": "saw110",
+   "fc": 1200,
+   "resonance": 0.7,
+   "type": "lowpass",
+   "switches": [
+    [
+     4096,
+     "highpass"
+    ]
+   ]
+  },
+  {
+   "name": "noise-fade-restart",
+   "input": "noise",
+   "fc": 2500,
+   "resonance": 0.5,
+   "type": "lowpass",
+   "switches": [
+    [
+     4096,
+     "highpass"
+    ],
+    [
+     4480,
+     "notch"
+    ]
+   ]
+  }
+ ]
+}

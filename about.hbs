@@ -1,0 +1,45 @@
+THIRD-PARTY LICENSES
+====================
+
+Semla is MIT licensed (see LICENSE). The plugin binaries also contain the software and fonts
+listed below, under their own licenses. A crate offered under a choice of licenses ("MIT OR
+Apache-2.0") is used under the one whose text lists it under "Used by" below.
+
+Generated with cargo-about from Cargo.lock (`cargo about generate -o THIRD_PARTY_LICENSES
+about.hbs`), for Linux, Windows and macOS.
+
+Fonts
+-----
+
+Open Sans Regular and Bold (assets/fonts/), the plugin's only fonts: copyright (c) 2010-2011
+Google Corporation, Apache License 2.0. The notice is at the end of this file (and in
+assets/fonts/LICENSE-OpenSans.txt). egui's own built-in fonts are not included.
+
+Overview
+--------
+{{#each overview}}
+{{name}} ({{id}}): {{count}} crate(s)
+{{/each}}
+
+Crates
+------
+{{#each crates}}
+{{package.name}} {{package.version}}: {{license}}
+{{/each}}
+
+License texts
+=============
+{{#each licenses}}
+
+----------------------------------------------------------------------------------------------
+{{name}} ({{id}})
+Used by:{{#each used_by}} {{crate.name}} {{crate.version}}{{#unless @last}},{{/unless}}{{/each}}
+----------------------------------------------------------------------------------------------
+
+{{{text}}}
+{{/each}}
+
+----------------------------------------------------------------------------------------------
+Open Sans (assets/fonts/OpenSans-Bold.ttf)
+----------------------------------------------------------------------------------------------
+

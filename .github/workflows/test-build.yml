@@ -1,0 +1,66 @@
+# Builds the plugin for Linux, Windows and macOS to try out, without a release: when a branch
+# named test/... is pushed, or by hand (Actions → Test build → Run workflow). The zips are under
+# "Artifacts" on the run's page (signed in to GitHub), or: gh run download <run id>
+name: Test build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'test/**'
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The cargo package and the bundle's name (bundler.toml).
+  PACKAGE: semla
+  BUNDLE: Semla
+  LINUX_PACKAGES: >-
+    libasound2-dev libgl-dev libjack-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev
+    libxcb-icccm4-dev libxcursor-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      matrix:
+        include:
+          - { platform: linux, os: ubuntu-22.04 }
+          - { platform: windows, os: windows-latest }
+          - { platform: macos, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.platform }}
+      - name: Build
+        if: matrix.platform != 'macos'
+        run: cargo xtask bundle "$PACKAGE" --release
+      - name: Build (universal) and sign ad hoc
+        if: matrix.platform == 'macos'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '10.13'
+        run: |
+          cargo xtask bundle-universal "$PACKAGE" --release
+          codesign --force --deep --sign - "target/bundled/$BUNDLE.clap"
+      - name: Collect the files
+        run: |
+          dir="$BUNDLE-test-${GITHUB_SHA::7}-${{ matrix.platform }}"
+          mkdir -p "package/$dir"
+          cp -R "target/bundled/$BUNDLE.clap" "package/$dir/"
+          cp README.md LICENSE THIRD_PARTY_LICENSES "package/$dir/"
+          echo "PACKAGE_DIR=$dir" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PACKAGE_DIR }}
+          path: package
+          retention-days: 14

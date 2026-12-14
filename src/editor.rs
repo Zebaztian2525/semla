@@ -1,0 +1,866 @@
+//! The window: a title strip (the kind of plugin, the name, help tips and the language), then the
+//! FILTER panel with the Cutoff and Resonance knobs and the type buttons, and the SCOPE panel: an
+//! oscilloscope of the output over the input, and under it the input's pitch and the levels.
+//!
+//! The window can be resized from its bottom-right corner. Everything is laid out for
+//! [`WIDTH`] × [`HEIGHT`] and scaled with the window: sizes, gaps and text follow the smaller of
+//! the width and height ratios, `s`. A new panel: [`panel`] gives the room inside it.
+
+use crate::i18n::{self, t, Lang};
+use crate::kind::{Kind, KIND};
+use crate::knob::{self, knob};
+use crate::scope::Scope;
+use crate::theme::{
+    BACKGROUND, BLUE, BORDER, BUTTON_HOVER, DIM_TEXT, FIELD, ORANGE, ORANGE_DIM, PANEL, TEXT,
+};
+use crate::{SemlaParams, TypeParam};
+use nih_plug::prelude::{Editor, ParamSetter};
+use nih_plug_egui::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2,
+};
+use nih_plug_egui::resizable_window::ResizableWindow;
+use nih_plug_egui::{create_egui_editor, EguiState};
+use std::sync::Arc;
+
+/// Start size, and the size every layout constant below is designed for (scale 1).
+pub const WIDTH: u32 = 640;
+pub const HEIGHT: u32 = 330;
+/// The smallest the window can be made (scale 0.75).
+const MIN_WIDTH: f32 = 480.0;
+const MIN_HEIGHT: f32 = 247.5;
+
+const CORNER_RADIUS: u8 = 3;
+/// Space around the panels, and between them.
+const MARGIN: f32 = 12.0;
+const PANEL_GAP: f32 = 8.0;
+/// A panel's title strip, the room around its content, and its rounding.
+const PANEL_HEADER: f32 = 22.0;
+const PANEL_PADDING: f32 = 10.0;
+const PANEL_RADIUS: u8 = 6;
+const PANEL_TITLE_FONT_SIZE: f32 = 12.0;
+/// The FILTER panel's width; its type buttons (two rows of two) and the gaps around them.
+const FILTER_PANEL_WIDTH: f32 = 180.0;
+const TYPE_BUTTON_HEIGHT: f32 = 20.0;
+const TYPE_BUTTON_GAP: f32 = 6.0;
+const KNOBS_TO_BUTTONS: f32 = 14.0;
+/// The meter line under the scope, and the gap above it.
+const METER_HEIGHT: f32 = 16.0;
+const METER_GAP: f32 = 6.0;
+/// The scope's legend and labels: size and room inside its edge.
+const SCOPE_TEXT_INSET: f32 = 6.0;
+/// The traces' widths: the output, the input.
+const OUT_WIDTH: f32 = 1.6;
+const IN_WIDTH: f32 = 1.0;
+/// The input's trace: the window's dim text, quieter still.
+const IN_COLOUR: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x6e);
+/// The EN / SV buttons, and the gap between "?" and them.
+const LANGUAGE_BUTTON_WIDTH: f32 = 24.0;
+const LANGUAGE_BUTTON_HEIGHT: f32 = 15.0;
+const BUTTON_GAP: f32 = 4.0;
+const HELP_BUTTON_GAP: f32 = 8.0;
+/// The font family of the panel titles: Open Sans Bold.
+const BOLD: &str = "bold";
+/// Body text (none yet in Semla; the glyph test checks it).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const FONT_SIZE: f32 = 13.0;
+pub(crate) const BUTTON_FONT_SIZE: f32 = 11.0;
+
+/// Samples copied from the scope each frame (the most it gives), and the latest of them the
+/// pitch and the levels are measured on (0.17 s at 48 kHz: four periods of 20 Hz).
+const SCOPE_SAMPLES: usize = crate::scope::CAPACITY / 2;
+const METER_SAMPLES: usize = 8192;
+/// How often the pitch and the levels are measured (seconds), so the numbers can be read.
+const METER_INTERVAL: f64 = 0.1;
+/// The time across the scope: three periods of the input's pitch, within these bounds (seconds);
+/// with no pitch, the default.
+const SCOPE_PERIODS: f32 = 3.0;
+const MIN_SCOPE_TIME: f32 = 0.002;
+const MAX_SCOPE_TIME: f32 = 0.05;
+const DEFAULT_SCOPE_TIME: f32 = 0.02;
+/// The heights the scope's top edge can stand for: the first one above the peak shown.
+const SCOPE_RANGES: [f32; 13] = [
+    0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0,
+];
+
+/// The editor's own state, kept while the window is open: the samples copied from the scope, and
+/// what was last measured on them.
+pub struct EditorUi {
+    input: Vec<f32>,
+    output: Vec<f32>,
+    /// When the meters were last measured (egui's time), and what they read.
+    measured_at: Option<f64>,
+    pitch: Option<f32>,
+    rms_in: f32,
+    rms_out: f32,
+}
+
+impl Default for EditorUi {
+    fn default() -> Self {
+        EditorUi {
+            input: Vec::with_capacity(SCOPE_SAMPLES),
+            output: Vec::with_capacity(SCOPE_SAMPLES),
+            measured_at: None,
+            pitch: None,
+            rms_in: f32::NEG_INFINITY,
+            rms_out: f32::NEG_INFINITY,
+        }
+    }
+}
+
+pub fn create(
+    params: Arc<SemlaParams>,
+    scope: Arc<Scope>,
+    egui_state: Arc<EguiState>,
+) -> Option<Box<dyn Editor>> {
+    create_egui_editor(
+        egui_state.clone(),
+        EditorUi::default(),
+        |ctx, _| {
+            // The language and help tips every instance uses, from the config file.
+            i18n::load();
+            crate::help::load();
+            ctx.set_visuals(visuals());
+            ctx.set_fonts(fonts());
+        },
+        move |ctx, setter, editor_ui| {
+            ResizableWindow::new("semla-window")
+                .min_size(Vec2::new(MIN_WIDTH, MIN_HEIGHT))
+                .show(ctx, &egui_state, |ui| {
+                    draw_editor(ui, &params, &scope, setter, KIND, editor_ui);
+                });
+            // The scope moves: draw again next frame.
+            ctx.request_repaint();
+        },
+    )
+}
+
+/// The whole editor in the window's `ui`. (`kind` is [`KIND`]; the tests draw every kind.)
+pub(crate) fn draw_editor(
+    ui: &mut egui::Ui,
+    params: &SemlaParams,
+    scope: &Scope,
+    setter: &ParamSetter,
+    kind: Kind,
+    editor_ui: &mut EditorUi,
+) {
+    let window = ui.max_rect();
+    let s = (window.width() / WIDTH as f32).min(window.height() / HEIGHT as f32);
+    ui.painter().rect_filled(window, 0.0, BACKGROUND);
+    let area = window.shrink(MARGIN * s);
+
+    // The title strip: the kind on the left, the name in the middle, ? EN SV on the right.
+    let title = area.with_max_y(area.top() + PANEL_HEADER * s);
+    title_strip(ui, title, s, kind);
+
+    let below = area.with_min_y(title.bottom() + PANEL_GAP * s);
+    let filter_panel = below.with_max_x(below.left() + FILTER_PANEL_WIDTH * s);
+    let scope_panel = below.with_min_x(filter_panel.right() + PANEL_GAP * s);
+
+    let filter = panel(ui, filter_panel, s, t().filter_panel);
+    filter_controls(ui, filter, s, params, setter);
+
+    let inside = panel(ui, scope_panel, s, t().scope_panel);
+    measure(ui, scope, editor_ui);
+    let screen = inside.with_max_y(inside.bottom() - (METER_HEIGHT + METER_GAP) * s);
+    draw_scope(ui, screen, s, scope.sample_rate(), editor_ui);
+    meters(
+        ui,
+        inside.with_min_y(screen.bottom() + METER_GAP * s),
+        s,
+        editor_ui,
+    );
+}
+
+/// The Cutoff and Resonance knobs side by side, and under them the type buttons, two by two.
+fn filter_controls(
+    ui: &mut egui::Ui,
+    room: Rect,
+    s: f32,
+    params: &SemlaParams,
+    setter: &ParamSetter,
+) {
+    let buttons_height = 2.0 * TYPE_BUTTON_HEIGHT + TYPE_BUTTON_GAP;
+    let height = knob::HEIGHT + KNOBS_TO_BUTTONS + buttons_height;
+    let top = room.center().y - height * s / 2.0;
+    let half = room.width() / 2.0;
+    for (i, (name, param, tip)) in [
+        ("Cutoff", &params.cutoff, t().cutoff_tip),
+        ("Resonance", &params.resonance, t().resonance_tip),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rect = Rect::from_min_size(
+            Pos2::new(room.left() + i as f32 * half, top),
+            Vec2::new(half, knob::HEIGHT * s),
+        );
+        knob(ui, rect, s, name, param, setter);
+        crate::help::tip_at(ui, rect, name, tip);
+    }
+
+    let width = (room.width() - TYPE_BUTTON_GAP * s) / 2.0;
+    let buttons_top = top + (knob::HEIGHT + KNOBS_TO_BUTTONS) * s;
+    let current = params.filter_type.value();
+    for (i, filter_type) in TypeParam::ALL.into_iter().enumerate() {
+        let rect = Rect::from_min_size(
+            Pos2::new(
+                room.left() + (i % 2) as f32 * (width + TYPE_BUTTON_GAP * s),
+                buttons_top + (i / 2) as f32 * (TYPE_BUTTON_HEIGHT + TYPE_BUTTON_GAP) * s,
+            ),
+            Vec2::new(width, TYPE_BUTTON_HEIGHT * s),
+        );
+        let id = ("type", i);
+        if crate::widgets::text_button(ui, s, id, rect, t().types[i], filter_type == current, true)
+            && filter_type != current
+        {
+            setter.begin_set_parameter(&params.filter_type);
+            setter.set_parameter(&params.filter_type, filter_type);
+            setter.end_set_parameter(&params.filter_type);
+        }
+        crate::help::tip_at(ui, rect, id, t().type_tip);
+    }
+}
+
+/// Copy the latest samples from the scope, and every [`METER_INTERVAL`] measure the input's pitch
+/// and both levels on them.
+fn measure(ui: &egui::Ui, scope: &Scope, editor_ui: &mut EditorUi) {
+    scope.latest(SCOPE_SAMPLES, &mut editor_ui.input, &mut editor_ui.output);
+    let now = ui.input(|input| input.time);
+    let due = match editor_ui.measured_at {
+        Some(at) => now - at >= METER_INTERVAL || now < at,
+        None => true,
+    };
+    if !due {
+        return;
+    }
+    editor_ui.measured_at = Some(now);
+    let latest = |signal: &[f32]| -> std::ops::Range<usize> {
+        signal.len().saturating_sub(METER_SAMPLES)..signal.len()
+    };
+    let input = &editor_ui.input[latest(&editor_ui.input)];
+    let output = &editor_ui.output[latest(&editor_ui.output)];
+    editor_ui.pitch = crate::meter::fundamental(input, scope.sample_rate());
+    editor_ui.rms_in = crate::meter::rms_db(input);
+    editor_ui.rms_out = crate::meter::rms_db(output);
+}
+
+/// The oscilloscope in `rect`: the input (dim) and the output (bright) from the latest rising
+/// zero crossing of the output, over three periods of the input's pitch; the height follows the
+/// peak shown, in steps.
+fn draw_scope(ui: &egui::Ui, rect: Rect, s: f32, sample_rate: f32, editor_ui: &EditorUi) {
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        corner_radius(s),
+        BACKGROUND,
+        Stroke::new(1.0_f32, BORDER),
+        egui::StrokeKind::Inside,
+    );
+    // The zero line, and halfway up and down.
+    for (y, colour) in [(0.0, BORDER), (0.5, FIELD), (-0.5, FIELD)] {
+        let y = rect.center().y - y * rect.height() / 2.0;
+        painter.hline(rect.x_range().shrink(1.0), y, Stroke::new(1.0_f32, colour));
+    }
+
+    let seconds = editor_ui
+        .pitch
+        .map(|hz| (SCOPE_PERIODS / hz).clamp(MIN_SCOPE_TIME, MAX_SCOPE_TIME))
+        .unwrap_or(DEFAULT_SCOPE_TIME);
+    let show = ((seconds * sample_rate) as usize).max(2);
+    let (input, output) = (&editor_ui.input, &editor_ui.output);
+    let peak_all = output
+        .iter()
+        .rev()
+        .take(show * 4)
+        .fold(0.0_f32, |m, x| m.max(x.abs()));
+    let start = crate::meter::trigger(output, show, 0.05 * peak_all);
+    let end = (start + show).min(output.len());
+    let shown = start..end;
+    let peak = output[shown.clone()]
+        .iter()
+        .chain(&input[shown.clone()])
+        .fold(0.0_f32, |m, x| m.max(x.abs()));
+    let range = SCOPE_RANGES
+        .into_iter()
+        .find(|&r| r >= peak)
+        .unwrap_or(SCOPE_RANGES[SCOPE_RANGES.len() - 1]);
+
+    let trace = rect.shrink(2.0 * s);
+    let clip = ui.painter().with_clip_rect(rect.shrink(1.0));
+    for (signal, colour, width) in [
+        (&input[shown.clone()], IN_COLOUR, IN_WIDTH),
+        (&output[shown.clone()], ORANGE, OUT_WIDTH),
+    ] {
+        let points = trace_points(signal, show, trace, range);
+        if points.len() >= 2 {
+            clip.add(Shape::line(points, Stroke::new(width * s, colour)));
+        }
+    }
+
+    // The legend at the top left, the time and the range at the top right.
+    let font = FontId::proportional(BUTTON_FONT_SIZE * s);
+    let inset = SCOPE_TEXT_INSET * s;
+    let row = rect.top() + inset + BUTTON_FONT_SIZE * s / 2.0;
+    let mut x = rect.left() + inset;
+    for (text, colour) in [(t().legend_out, ORANGE), (t().legend_in, IN_COLOUR)] {
+        let drawn = painter.text(
+            Pos2::new(x, row),
+            Align2::LEFT_CENTER,
+            text,
+            font.clone(),
+            colour,
+        );
+        crate::widgets::log_text(text, rect, drawn, false);
+        x = drawn.right() + 2.0 * inset;
+    }
+    let label = format!("{:.0} ms   ±{}", seconds * 1000.0, range_text(range));
+    let drawn = painter.text(
+        Pos2::new(rect.right() - inset, row),
+        Align2::RIGHT_CENTER,
+        &label,
+        font,
+        DIM_TEXT,
+    );
+    crate::widgets::log_text(&label, rect, drawn, false);
+    crate::help::tip_at(ui, rect, "scope", t().scope_tip);
+}
+
+/// The points of a trace of `signal` across `rect`, `show` samples wide, `range` at the edges.
+/// More samples than pixels: each column's lowest and highest, so nothing is lost between them.
+fn trace_points(signal: &[f32], show: usize, rect: Rect, range: f32) -> Vec<Pos2> {
+    let y = |v: f32| rect.center().y - (v / range).clamp(-1.2, 1.2) * rect.height() / 2.0;
+    let x = |i: usize| rect.left() + i as f32 / (show - 1) as f32 * rect.width();
+    let columns = rect.width().max(1.0) as usize;
+    if signal.len() <= 2 * columns {
+        return signal
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| Pos2::new(x(i), y(v)))
+            .collect();
+    }
+    let mut points = Vec::with_capacity(2 * columns);
+    for column in 0..columns {
+        let from = column * signal.len() / columns;
+        let to = ((column + 1) * signal.len() / columns).max(from + 1);
+        let (low, high) = signal[from..to]
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        let px = rect.left() + (column as f32 + 0.5) / columns as f32 * rect.width();
+        points.push(Pos2::new(px, y(low)));
+        points.push(Pos2::new(px, y(high)));
+    }
+    points
+}
+
+/// 0.5, 1, 20: a scope range as text.
+fn range_text(range: f32) -> String {
+    if range < 1.0 {
+        format!("{range}")
+    } else {
+        format!("{range:.0}")
+    }
+}
+
+/// Under the scope: the input's pitch, then the RMS levels in and out.
+fn meters(ui: &egui::Ui, row: Rect, s: f32, editor_ui: &EditorUi) {
+    let db = |level: f32| {
+        if level < crate::meter::SILENCE_DB {
+            "–".to_owned()
+        } else {
+            format!("{level:.1} dB").replace('-', "−")
+        }
+    };
+    let pitch = editor_ui
+        .pitch
+        .map(|hz| format!("{hz:.1} Hz"))
+        .unwrap_or_else(|| "–".to_owned());
+    let items = [
+        (t().pitch_in, pitch, 0.4),
+        (t().rms_in, db(editor_ui.rms_in), 0.3),
+        (t().rms_out, db(editor_ui.rms_out), 0.3),
+    ];
+    let font = FontId::proportional(BUTTON_FONT_SIZE * s);
+    let mut left = row.left();
+    for (label, value, share) in items {
+        let room = Rect::from_min_size(
+            Pos2::new(left, row.top()),
+            Vec2::new(share * row.width(), row.height()),
+        );
+        let y = room.center().y;
+        let drawn_label = ui.painter().text(
+            Pos2::new(room.left(), y),
+            Align2::LEFT_CENTER,
+            label,
+            font.clone(),
+            DIM_TEXT,
+        );
+        crate::widgets::log_text(label, room, drawn_label, false);
+        let value_room = room.with_min_x(drawn_label.right());
+        let drawn_value = ui.painter().text(
+            Pos2::new(drawn_label.right() + 5.0 * s, y),
+            Align2::LEFT_CENTER,
+            &value,
+            font.clone(),
+            TEXT,
+        );
+        crate::widgets::log_text(&value, value_room, drawn_value, false);
+        crate::help::tip_at(ui, room, ("meter", label), t().meter_tip);
+        left = room.right();
+    }
+}
+
+/// The kind of plugin, the plugin's name, and the help and language buttons, on the window's
+/// background above the panels.
+fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) {
+    let kind_text = match kind {
+        Kind::Effect => t().effect,
+        Kind::Instrument => t().instrument,
+        Kind::NoteFx => t().note_fx,
+    };
+    let font = FontId::proportional(BUTTON_FONT_SIZE * s);
+    let drawn = ui.painter().text(
+        Pos2::new(strip.left() + PANEL_PADDING * s, strip.center().y),
+        Align2::LEFT_CENTER,
+        kind_text,
+        font,
+        DIM_TEXT,
+    );
+    language_buttons(ui, strip, s);
+    let name = <crate::Semla as nih_plug::prelude::Plugin>::NAME.to_uppercase();
+    let name_drawn = ui.painter().text(
+        strip.center(),
+        Align2::CENTER_CENTER,
+        &name,
+        FontId::new(
+            PANEL_TITLE_FONT_SIZE * s,
+            egui::FontFamily::Name(BOLD.into()),
+        ),
+        TEXT,
+    );
+    crate::widgets::log_text(&name, strip, name_drawn, false);
+    // The kind's room: up to the name.
+    let room = Rect::from_min_max(strip.min, Pos2::new(name_drawn.left(), strip.bottom()));
+    crate::widgets::log_text(kind_text, room, drawn, false);
+    crate::help::tip_at(ui, drawn, "kind", t().kind_tip);
+}
+
+/// "?" and EN / SV at the right of `strip`.
+fn language_buttons(ui: &egui::Ui, strip: Rect, s: f32) {
+    let (width, height) = (LANGUAGE_BUTTON_WIDTH * s, LANGUAGE_BUTTON_HEIGHT * s);
+    let mut x = strip.right() - PANEL_PADDING * s - 2.0 * width - BUTTON_GAP * s;
+    let y = strip.center().y - height / 2.0;
+    let help = Rect::from_min_size(
+        Pos2::new(x - HELP_BUTTON_GAP * s - height, y),
+        Vec2::splat(height),
+    );
+    let on = crate::help::on();
+    if crate::widgets::text_button(ui, s, "help-tips", help, "?", on, true) {
+        crate::help::set(!on);
+    }
+    // Always shown: it is how to get the help tips back.
+    ui.interact(help, Id::new("help-tips-tip"), Sense::hover())
+        .on_hover_text(t().help_tooltip);
+    for lang in Lang::ALL {
+        let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(width, height));
+        if crate::widgets::text_button(
+            ui,
+            s,
+            ("language", lang.code()),
+            rect,
+            lang.code(),
+            i18n::lang() == lang,
+            true,
+        ) {
+            i18n::set_lang(lang);
+        }
+        crate::help::tip_at(ui, rect, ("language", lang.code()), t().language_tooltip);
+        x += width + BUTTON_GAP * s;
+    }
+}
+
+/// A panel: rounded, framed, with `title` centred in its title strip. Returns the room inside it.
+fn panel(ui: &egui::Ui, rect: Rect, s: f32, title: &str) -> Rect {
+    let radius = CornerRadius::same((PANEL_RADIUS as f32 * s).round() as u8);
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        radius,
+        PANEL,
+        Stroke::new(1.0_f32, BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let drawn = painter.text(
+        Pos2::new(rect.center().x, rect.top() + PANEL_HEADER * s / 2.0),
+        Align2::CENTER_CENTER,
+        title,
+        FontId::new(
+            PANEL_TITLE_FONT_SIZE * s,
+            egui::FontFamily::Name(BOLD.into()),
+        ),
+        TEXT,
+    );
+    crate::widgets::log_text(
+        title,
+        rect.with_max_y(rect.top() + PANEL_HEADER * s),
+        drawn,
+        false,
+    );
+    Rect::from_min_max(
+        Pos2::new(
+            rect.left() + PANEL_PADDING * s,
+            rect.top() + PANEL_HEADER * s,
+        ),
+        Pos2::new(
+            rect.right() - PANEL_PADDING * s,
+            rect.bottom() - PANEL_PADDING * s,
+        ),
+    )
+}
+
+pub(crate) fn corner_radius(s: f32) -> CornerRadius {
+    CornerRadius::same((CORNER_RADIUS as f32 * s).round() as u8)
+}
+
+/// Open Sans for everything (egui's own fonts are not built in, see vendor/README.md): Regular
+/// for the proportional and monospace families, Bold as the [`BOLD`] family for the titles.
+fn fonts() -> egui::FontDefinitions {
+    const REGULAR: &str = "Open Sans";
+    let mut fonts = egui::FontDefinitions::empty();
+    for (name, bytes) in [
+        (
+            REGULAR,
+            &include_bytes!("../assets/fonts/OpenSans-Regular.ttf")[..],
+        ),
+        (
+            BOLD,
+            &include_bytes!("../assets/fonts/OpenSans-Bold.ttf")[..],
+        ),
+    ] {
+        fonts.font_data.insert(
+            name.to_owned(),
+            Arc::new(egui::FontData::from_static(bytes)),
+        );
+    }
+    for (family, font) in [
+        (egui::FontFamily::Proportional, REGULAR),
+        (egui::FontFamily::Monospace, REGULAR),
+        (egui::FontFamily::Name(BOLD.into()), BOLD),
+    ] {
+        fonts.families.insert(family, vec![font.to_owned()]);
+    }
+    fonts
+}
+
+/// Flat dark look for egui's own widgets (the text field, menus, tooltips): no shadows, no
+/// strokes, 3 px corners.
+fn visuals() -> egui::Visuals {
+    let mut visuals = egui::Visuals::dark();
+    let radius = CornerRadius::same(CORNER_RADIUS);
+    visuals.window_shadow = egui::Shadow::NONE;
+    visuals.popup_shadow = egui::Shadow::NONE;
+    visuals.panel_fill = BACKGROUND;
+    visuals.window_fill = BACKGROUND;
+    visuals.extreme_bg_color = BACKGROUND;
+    visuals.text_cursor.stroke = Stroke::new(1.5_f32, BLUE);
+    visuals.override_text_color = Some(TEXT);
+    visuals.selection.bg_fill = ORANGE_DIM;
+    visuals.selection.stroke = Stroke::NONE;
+    for (widget, fill) in [
+        (&mut visuals.widgets.noninteractive, BACKGROUND),
+        (&mut visuals.widgets.inactive, FIELD),
+        (&mut visuals.widgets.hovered, BUTTON_HOVER),
+        (&mut visuals.widgets.active, BUTTON_HOVER),
+        (&mut visuals.widgets.open, BUTTON_HOVER),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::NONE;
+        widget.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        widget.corner_radius = radius;
+        widget.expansion = 0.0;
+    }
+    visuals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::StereoFilter;
+    use crate::widgets::layout::{self, Drawn};
+
+    /// One frame of the editor at `size`, with `events`.
+    fn frame(
+        ctx: &egui::Context,
+        params: &SemlaParams,
+        scope: &Scope,
+        kind: Kind,
+        size: Vec2,
+        events: Vec<egui::Event>,
+        time: f64,
+    ) {
+        let host = crate::preview::NoHost;
+        let setter = ParamSetter::new(&host);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut editor_ui = EditorUi::default();
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    draw_editor(ui, params, scope, &setter, kind, &mut editor_ui)
+                });
+        });
+    }
+
+    fn full() -> Vec2 {
+        Vec2::new(WIDTH as f32, HEIGHT as f32)
+    }
+
+    /// A scope with a 110 Hz saw through the filter, as the plugin would fill it.
+    fn playing_scope(cutoff: f64, resonance: f64) -> Scope {
+        let scope = Scope::default();
+        let mut filter = StereoFilter::new(48_000.0, cutoff);
+        filter.set(cutoff, resonance, crate::filter::FilterType::Lowpass);
+        for i in 0..20_000 {
+            let x = ((i as f64 * 110.0 / 48_000.0) % 1.0 - 0.5) as f32;
+            let (l, _) = filter.process(x as f64, x as f64);
+            scope.push(x, l as f32);
+        }
+        scope
+    }
+
+    /// Every text drawn at the smallest window size, in `lang`, for `kind`.
+    fn texts_at_smallest_size(lang: Lang, kind: Kind, scope: &Scope) -> Vec<Drawn> {
+        i18n::set_lang(lang);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let params = SemlaParams::default();
+        let size = Vec2::new(MIN_WIDTH, MIN_HEIGHT);
+        // Two frames: the first lays out the fonts.
+        frame(&ctx, &params, scope, kind, size, vec![], 0.0);
+        layout::take();
+        frame(&ctx, &params, scope, kind, size, vec![], 1.0);
+        layout::take()
+    }
+
+    #[test]
+    fn every_text_fits_at_the_smallest_size_in_both_languages() {
+        // Silent, and playing (the meters' numbers at their widest: a pitch over 100 Hz, levels).
+        for scope in [Scope::default(), playing_scope(2000.0, 0.9)] {
+            for lang in Lang::ALL {
+                for kind in Kind::ALL {
+                    let texts = texts_at_smallest_size(lang, kind, &scope);
+                    assert!(texts.len() >= 17, "{lang:?}: only {} texts", texts.len());
+                    // Each text inside its room (a button, a label's space).
+                    for text in &texts {
+                        assert!(
+                            text.drawn.min.x >= text.room.min.x - 0.5
+                                && text.drawn.max.x <= text.room.max.x + 0.5,
+                            "{lang:?} {kind:?}: {:?} doesn't fit: {:?} in {:?}",
+                            text.text,
+                            text.drawn,
+                            text.room,
+                        );
+                    }
+                    // Nothing on top of anything else: buttons, and the text of labels and titles.
+                    let boxes: Vec<_> = texts
+                        .iter()
+                        .map(|t| (&t.text, if t.button { t.room } else { t.drawn }))
+                        .collect();
+                    for (i, (a, a_box)) in boxes.iter().enumerate() {
+                        for (b, b_box) in &boxes[i + 1..] {
+                            let overlap = a_box.intersect(*b_box);
+                            assert!(
+                                overlap.width() <= 0.5 || overlap.height() <= 0.5,
+                                "{lang:?} {kind:?}: {a:?} {a_box:?} and {b:?} {b_box:?} overlap",
+                            );
+                        }
+                    }
+                    // Everything inside the window.
+                    for (text, rect) in &boxes {
+                        assert!(
+                            rect.max.x <= MIN_WIDTH + 0.5 && rect.max.y <= MIN_HEIGHT + 0.5,
+                            "{lang:?}: {text:?} outside the window: {rect:?}",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_texts_follow_the_language() {
+        let scope = playing_scope(1000.0, 0.5);
+        let texts = |lang| -> Vec<String> {
+            texts_at_smallest_size(lang, Kind::Effect, &scope)
+                .into_iter()
+                .map(|t| t.text)
+                .collect()
+        };
+        let (en, sv) = (texts(Lang::En), texts(Lang::Sv));
+        for want in ["SCOPE", "Audio effect", "Pitch in", "RMS out", "Out"] {
+            assert!(en.contains(&want.to_owned()), "{want} in {en:?}");
+        }
+        for want in ["SKOP", "Ljudeffekt", "Grundton in", "RMS ut", "Ut"] {
+            assert!(sv.contains(&want.to_owned()), "{want} in {sv:?}");
+        }
+        // The meters read the saw's pitch.
+        assert!(
+            en.iter()
+                .any(|t| t.starts_with("110.0 Hz") || t.starts_with("109.9 Hz")),
+            "{en:?}"
+        );
+        // Not the trademark.
+        assert!(en
+            .iter()
+            .chain(&sv)
+            .all(|t| !t.to_lowercase().contains("oberheim")));
+    }
+
+    #[test]
+    fn no_text_or_name_says_oberheim() {
+        for text in [
+            i18n::EN.scope_tip,
+            i18n::SV.scope_tip,
+            <crate::Semla as nih_plug::prelude::Plugin>::NAME,
+        ] {
+            assert!(!text.to_lowercase().contains("oberheim"));
+        }
+        let all = include_str!("i18n.rs").to_lowercase();
+        assert!(!all.contains("oberheim"));
+    }
+
+    #[test]
+    fn open_sans_has_every_character_of_the_texts() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        // Every character of the texts (both languages) and the symbols drawn elsewhere.
+        let mut wanted: Vec<char> = include_str!("i18n.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(str::chars)
+            .chain("–−±…×åäöÅÄÖ".chars())
+            .filter(|c| !c.is_ascii())
+            .collect();
+        wanted.sort();
+        wanted.dedup();
+        assert!(wanted.contains(&'å'), "the texts were read");
+        for font in [
+            FontId::proportional(FONT_SIZE),
+            FontId::new(FONT_SIZE, egui::FontFamily::Name(BOLD.into())),
+        ] {
+            let missing: Vec<char> = ctx.fonts(|fonts| {
+                wanted
+                    .iter()
+                    .copied()
+                    .filter(|c| !fonts.has_glyphs(&font, &c.to_string()))
+                    .collect()
+            });
+            assert!(missing.is_empty(), "{font:?}: {missing:?}");
+        }
+    }
+
+    fn click(ctx: &egui::Context, params: &SemlaParams, scope: &Scope, id: Id) {
+        let pos = ctx.read_response(id).expect("widget drawn").rect.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let events = vec![egui::Event::PointerMoved(pos), button(true)];
+        frame(ctx, params, scope, KIND, full(), events, 0.0);
+        frame(ctx, params, scope, KIND, full(), vec![button(false)], 0.0);
+        frame(ctx, params, scope, KIND, full(), vec![], 0.0);
+    }
+
+    #[test]
+    fn the_language_and_help_buttons_switch() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let (params, scope) = (SemlaParams::default(), Scope::default());
+        frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+        assert_eq!(i18n::lang(), Lang::En);
+        click(&ctx, &params, &scope, Id::new(("language", "SV")));
+        assert_eq!(i18n::lang(), Lang::Sv);
+        assert!(crate::help::on());
+        click(&ctx, &params, &scope, Id::new("help-tips"));
+        assert!(!crate::help::on());
+        click(&ctx, &params, &scope, Id::new("help-tips"));
+        assert!(crate::help::on());
+        // The type buttons are drawn, one per type.
+        for i in 0..4 {
+            assert!(ctx.read_response(Id::new(("type", i))).is_some());
+        }
+    }
+
+    #[test]
+    fn a_help_tip_shows_once_the_pointer_rests_and_not_when_tips_are_off() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let (params, scope) = (SemlaParams::default(), Scope::default());
+        frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+        let knob = ctx
+            .read_response(Id::new(("help", "Cutoff")))
+            .expect("the knob's tip area")
+            .rect
+            .center();
+        // The pointer moves onto the knob at `from` and is still there `seconds` later.
+        let rest = |from: f64, seconds: f64| {
+            for time in [from, from + seconds] {
+                let events = vec![egui::Event::PointerMoved(knob)];
+                frame(&ctx, &params, &scope, KIND, full(), events, time);
+            }
+        };
+        crate::help::take_shown();
+        rest(1.0, 0.2);
+        assert!(crate::help::take_shown().is_empty(), "not yet");
+        rest(2.0, 1.0);
+        let shown = crate::help::take_shown();
+        assert!(
+            !shown.is_empty() && shown.iter().all(|tip| tip == t().cutoff_tip),
+            "{shown:?}"
+        );
+        crate::help::set(false);
+        rest(4.0, 1.0);
+        assert!(crate::help::take_shown().is_empty(), "tips off");
+    }
+
+    #[test]
+    fn the_trace_keeps_each_columns_extremes() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(10.0, 2.0));
+        // 1000 samples on 10 columns, one spike: it is in the trace.
+        let mut signal = vec![0.0_f32; 1000];
+        signal[555] = 1.0;
+        let points = trace_points(&signal, 1000, rect, 1.0);
+        assert_eq!(points.len(), 20);
+        assert!(points.iter().any(|p| p.y == 0.0));
+        // Fewer samples than pixels: one point each.
+        assert_eq!(trace_points(&signal[..15], 15, rect, 1.0).len(), 15);
+    }
+
+    /// The editor as a picture, for the README and the manual: `target/manual/overview.ppm`, with
+    /// a 110 Hz saw through the low-pass at 800 Hz, resonance 0.8. Run
+    /// `cargo test render_manual_images -- --ignored`, then make a PNG with
+    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png`.
+    #[test]
+    #[ignore]
+    fn render_manual_images() {
+        i18n::set_lang(Lang::En);
+        let params = SemlaParams::at(800.0, 0.8);
+        let host = crate::preview::NoHost;
+        let setter = ParamSetter::new(&host);
+        let scope = playing_scope(800.0, 0.8);
+        let mut editor_ui = EditorUi::default();
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/manual/overview.ppm");
+        crate::preview::render(WIDTH, HEIGHT, visuals(), fonts(), &path, |ui| {
+            draw_editor(ui, &params, &scope, &setter, KIND, &mut editor_ui)
+        });
+    }
+}

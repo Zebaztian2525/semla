@@ -1,0 +1,4 @@
+# The bundle's file name: target/bundled/Semla.clap. (The name in the host is
+# `Plugin::NAME` in src/lib.rs.)
+[semla]
+name = "Semla"
