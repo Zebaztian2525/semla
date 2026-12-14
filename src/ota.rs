@@ -22,12 +22,12 @@
 //! ```
 //!
 //! `F' = 1 + g·tanh'(hp)·(2R + g·tanh'(bp)) ≥ 1`: `F` rises everywhere, so the root is unique,
-//! and it lies in `[s₁ − g·H, s₁ + g·H]` (`|tanh| < 1`; H is [`HEADROOM`], 1: the OTA is
-//! `H·tanh(v/H)`). It is found by Newton–Raphson, at most
-//! [`MAX_ITERATIONS`] steps, kept inside that bracket (a step out of it bisects instead). The
-//! first guess comes from the previous sample: the equation with each tanh replaced by its
-//! tangent at the previous sample's operating point, which is linear and solved exactly (for
-//! small signals it is the answer). No allocation.
+//! and it lies in `[s₁ − g·H, s₁ + g·H]`, H the OTAs' linear range (see [`HEADROOM`]: each OTA is
+//! `H·tanh(v/H)`, and `|H·tanh| < H`; the equations above are written for H = 1). It is found by
+//! Newton–Raphson, at most [`MAX_ITERATIONS`] steps, kept inside that bracket (a step out of it
+//! bisects instead). The first guess comes from the previous sample: the equation with each tanh
+//! replaced by its tangent at the previous sample's operating point, which is linear and solved
+//! exactly (for small signals it is the answer). No allocation.
 //!
 //! For small signals tanh is the identity and this is exactly the linear TPT filter, the same as
 //! the clean model's: the same cutoff, the same peak 1/(2R) (tested within 0.1 dB). Louder, the
@@ -182,9 +182,9 @@ impl OtaSvf {
         let (a_b, k_b) = tangent(self.last_bp);
         let guess =
             (g * a_h + g * k_h * (x - g * a_b - s2) + s1) / (1.0 + g * k_h * (2.0 * r + g * k_b));
-        // The root is in [s1 − g, s1 + g]; Newton from the guess, inside that bracket. (A hair
-        // wider: when tanh saturates to exactly 1.0 the root is on the edge, and a Newton step
-        // onto it may land an ulp outside.)
+        // The root is in [s1 − g·H, s1 + g·H] (|H·tanh| < H); Newton from the guess, inside
+        // that bracket. (A hair wider: when tanh saturates to exactly 1.0 the root is on the
+        // edge, and a Newton step onto it may land an ulp outside.)
         let reach = g * headroom;
         let margin = 1e-9 * (reach + s1.abs());
         let (mut low, mut high) = (s1 - reach - margin, s1 + reach + margin);
