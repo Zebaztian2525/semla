@@ -20,7 +20,7 @@
 //! R ≥ 0.005).
 
 use semla::analysis::{db, measured_curve_db, sine_through_engine, thd};
-use semla::engine::{Model, Settings};
+use semla::engine::{effective_factor, Model, Settings};
 use semla::filter::FilterType;
 use semla::oversampling::Factor;
 use semla::response::Curve;
@@ -106,7 +106,7 @@ fn main() {
         resonance: settings.resonance,
         mode: settings.mode,
         bp: settings.bp,
-        rate: fs * factor.times() as f64,
+        rate: fs * effective_factor(factor, settings.model).times() as f64,
     };
     let amplitude = 10f64.powf(level_db / 20.0);
     let model = match settings.model {
@@ -127,7 +127,14 @@ fn main() {
         settings.drive_db,
         settings.output_db,
         settings.character,
-        factor.times(),
+        if effective_factor(factor, settings.model) == factor {
+            format!("{}", factor.times())
+        } else {
+            format!(
+                "{} (OTA runs at 2× at least)",
+                effective_factor(factor, settings.model).times()
+            )
+        },
     );
     println!(
         "{:>9}  {:>10}  {:>10}  {:>7}  {:>14}",

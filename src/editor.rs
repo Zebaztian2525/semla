@@ -8,6 +8,7 @@
 //! [`WIDTH`] × [`HEIGHT`] and scaled with the window: sizes, gaps and text follow the smaller of
 //! the width and height ratios, `s`. A new panel: [`panel`] gives the room inside it.
 
+use crate::engine::effective_factor;
 use crate::i18n::{self, t, Lang};
 use crate::kind::{Kind, KIND};
 use crate::knob::{self, knob};
@@ -292,6 +293,7 @@ fn filter_controls(
                 &params.model,
                 setter,
                 t().model_tip,
+                None,
             );
         } else {
             choices(
@@ -304,6 +306,12 @@ fn filter_controls(
                 &params.oversampling,
                 setter,
                 t().oversampling_tip,
+                // The OTA model never runs at 1× (`engine::effective_factor`).
+                (params.model.value() == ModelParam::Ota).then_some(Lock {
+                    locked: OversamplingParam::X1,
+                    instead: OversamplingParam::X2,
+                    tip: t().oversampling_ota_tip,
+                }),
             );
         }
     }
@@ -329,7 +337,12 @@ fn curve_of(params: &SemlaParams, sample_rate: f32) -> Curve {
         resonance: params.resonance.value() as f64,
         mode: params.mode.value() as f64,
         bp: params.bp.value(),
-        rate: sample_rate as f64 * params.oversampling.value().factor().times() as f64,
+        rate: sample_rate as f64
+            * effective_factor(
+                params.oversampling.value().factor(),
+                params.model.value().model(),
+            )
+            .times() as f64,
     }
 }
 
@@ -426,25 +439,41 @@ fn choices<T: Enum + PartialEq + Copy + 'static>(
     param: &EnumParam<T>,
     setter: &ParamSetter,
     tip: &str,
+    lock: Option<Lock<T>>,
 ) {
     let gap = BUTTON_GAP_IN_ROW * s;
     let width = (row.width() - gap * (values.len() - 1) as f32) / values.len() as f32;
     let current = param.value();
+    // What is lit: the value in effect (a locked value shows the one it stands for).
+    let shown = match lock {
+        Some(lock) if lock.locked == current => lock.instead,
+        _ => current,
+    };
     for (i, (&value, label)) in values.iter().zip(labels).enumerate() {
         let rect = Rect::from_min_size(
             Pos2::new(row.left() + i as f32 * (width + gap), row.top()),
             Vec2::new(width, row.height()),
         );
         let key = (id, i);
-        if crate::widgets::text_button(ui, s, key, rect, label, value == current, true)
+        let locked = lock.filter(|lock| lock.locked == value);
+        if crate::widgets::text_button(ui, s, key, rect, label, value == shown, locked.is_none())
             && value != current
         {
             setter.begin_set_parameter(param);
             setter.set_parameter(param, value);
             setter.end_set_parameter(param);
         }
-        crate::help::tip_at(ui, rect, key, tip);
+        crate::help::tip_at(ui, rect, key, locked.map_or(tip, |lock| lock.tip));
     }
+}
+
+/// A choice that can't be made now: `locked` acts as `instead` (shown lit in its place), its
+/// button is dimmed and says why (`tip`).
+#[derive(Clone, Copy)]
+struct Lock<T> {
+    locked: T,
+    instead: T,
+    tip: &'static str,
 }
 
 /// Copy the latest samples from the scope, and every [`METER_INTERVAL`] measure the input's pitch
@@ -869,25 +898,53 @@ mod tests {
 
     /// Every text drawn at the smallest window size, in `lang`, for `kind`.
     fn texts_at_smallest_size(lang: Lang, kind: Kind, scope: &Scope) -> Vec<Drawn> {
+        texts_at_smallest_size_with(lang, kind, scope, &SemlaParams::default())
+    }
+
+    /// The parameters with this model and oversampling, the rest at their defaults.
+    fn params_with(model: ModelParam, oversampling: OversamplingParam) -> SemlaParams {
+        SemlaParams {
+            model: EnumParam::new("Model", model),
+            oversampling: EnumParam::new("Oversampling", oversampling).non_automatable(),
+            ..SemlaParams::default()
+        }
+    }
+
+    /// The OTA model at 1× (an old project, or the host's doing): 1× locked.
+    fn ota_at_1x() -> SemlaParams {
+        params_with(ModelParam::Ota, OversamplingParam::X1)
+    }
+
+    fn texts_at_smallest_size_with(
+        lang: Lang,
+        kind: Kind,
+        scope: &Scope,
+        params: &SemlaParams,
+    ) -> Vec<Drawn> {
         i18n::set_lang(lang);
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts());
-        let params = SemlaParams::default();
         let size = Vec2::new(MIN_WIDTH, MIN_HEIGHT);
         // Two frames: the first lays out the fonts.
-        frame(&ctx, &params, scope, kind, size, vec![], 0.0);
+        frame(&ctx, params, scope, kind, size, vec![], 0.0);
         layout::take();
-        frame(&ctx, &params, scope, kind, size, vec![], 1.0);
+        frame(&ctx, params, scope, kind, size, vec![], 1.0);
         layout::take()
     }
 
     #[test]
     fn every_text_fits_at_the_smallest_size_in_both_languages() {
         // Silent, and playing (the meters' numbers at their widest: a pitch over 100 Hz, levels).
-        for scope in [Scope::default(), playing_scope(2000.0, 0.9)] {
+        // (And with 1× locked, OTA at 1×.)
+        let params = [SemlaParams::default(), ota_at_1x()];
+        for (scope, params) in [
+            (Scope::default(), &params[0]),
+            (playing_scope(2000.0, 0.9), &params[0]),
+            (Scope::default(), &params[1]),
+        ] {
             for lang in Lang::ALL {
                 for kind in Kind::ALL {
-                    let texts = texts_at_smallest_size(lang, kind, &scope);
+                    let texts = texts_at_smallest_size_with(lang, kind, &scope, params);
                     assert!(texts.len() >= 17, "{lang:?}: only {} texts", texts.len());
                     // Each text inside its room (a button, a label's space).
                     for text in &texts {
@@ -1063,6 +1120,44 @@ mod tests {
         click(&ctx, &params, &scope, Id::new("bp"));
         let set = crate::preview::SET.with(|set| set.borrow().clone());
         assert_eq!(set, [("BP".to_owned(), 1.0)]);
+    }
+
+    /// In the OTA model 1× is locked: its button does nothing and says why; 2× still sets the
+    /// parameter. In Clean 1× can be chosen.
+    #[test]
+    fn oversampling_1x_is_locked_in_the_ota_model() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let (params, scope) = (ota_at_1x(), Scope::default());
+        let taken = || crate::preview::SET.with(|set| std::mem::take(&mut *set.borrow_mut()));
+        frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+        taken();
+        click(&ctx, &params, &scope, Id::new(("oversampling", 0)));
+        assert_eq!(taken(), []);
+        // Its tip says why.
+        let one = ctx
+            .read_response(Id::new(("help", ("oversampling", 0))))
+            .expect("the 1× button's tip area")
+            .rect
+            .center();
+        crate::help::set(true);
+        crate::help::take_shown();
+        for time in [1.0, 2.0] {
+            let events = vec![egui::Event::PointerMoved(one)];
+            frame(&ctx, &params, &scope, KIND, full(), events, time);
+        }
+        let shown = crate::help::take_shown();
+        assert!(
+            !shown.is_empty() && shown.iter().all(|tip| tip == t().oversampling_ota_tip),
+            "{shown:?}"
+        );
+        click(&ctx, &params, &scope, Id::new(("oversampling", 1)));
+        assert_eq!(taken(), [("Oversampling".to_owned(), 0.5)]);
+        // Clean: 1× can be chosen (from 2×).
+        let params = params_with(ModelParam::Clean, OversamplingParam::X2);
+        frame(&ctx, &params, &scope, KIND, full(), vec![], 3.0);
+        click(&ctx, &params, &scope, Id::new(("oversampling", 0)));
+        assert_eq!(taken(), [("Oversampling".to_owned(), 0.0)]);
     }
 
     #[test]

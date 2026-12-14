@@ -333,7 +333,8 @@ fn the_curve_is_what_the_engine_does_at_a_low_level() {
             resonance,
             mode,
             bp,
-            rate: FS * factor.times() as f64,
+            // (The OTA model at 1× runs at 2×: so does the curve.)
+            rate: FS * effective_factor(factor, model).times() as f64,
         };
         let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
         let got =
@@ -493,30 +494,97 @@ fn distortion_grows_with_drive() {
     assert!(last > 0.0);
 }
 
-/// Aliasing of a 5 kHz sine at −6 dBFS at 44.1 kHz with Drive +24 dB through the OTA model
-/// (high-pass at 2 kHz, resonance 0.5: its harmonics pass, and it distorts about as much at every
-/// rate): the energy on frequencies that aren't harmonics, at 1×, 2× and 4×. 2× clearly less
-/// than 1×, 4× less than 2×.
+/// Aliasing of a 5 kHz sine at −6 dBFS at 44.1 kHz with Drive +24 dB (high-pass at 2 kHz,
+/// resonance 0.5: its harmonics pass, and it distorts about as much at every rate): the energy on
+/// frequencies that aren't harmonics. The clean model at 1×, 2× and 4×, each clearly less than the
+/// one before; the OTA model at 2× and 4× (it never runs at 1×), 4× clearly less.
 #[test]
 fn oversampling_reduces_aliasing() {
     let rate = 44_100.0;
-    let settings = Settings {
-        cutoff: 2000.0,
-        resonance: 0.5,
-        mode: 1.0,
-        drive_db: 24.0,
+    for (model, factors) in [
+        (Model::Clean, &Factor::ALL[..]),
+        (Model::Ota, &[Factor::X2, Factor::X4][..]),
+    ] {
+        let settings = Settings {
+            cutoff: 2000.0,
+            resonance: 0.5,
+            mode: 1.0,
+            drive_db: 24.0,
+            model,
+            ..Settings::default()
+        };
+        let aliasing: Vec<f64> = factors
+            .iter()
+            .map(|&factor| {
+                let a = aliasing_db(settings, factor, rate, 5000.0, 0.5);
+                eprintln!("{model:?} {factor:?}: aliasing {a:.1} dB below the fundamental");
+                a
+            })
+            .collect();
+        for pair in aliasing.windows(2) {
+            assert!(pair[1] < pair[0] - 10.0, "{model:?}: {aliasing:?}");
+        }
+    }
+}
+
+/// The OTA model never runs at 1×: chosen at 1× it runs at 2×, with 2×'s latency, sample for
+/// sample what 2× gives. The clean model runs at the factor chosen. At 1× a change of model moves
+/// the rate and the latency with it, both ways; so does a change of the factor in OTA.
+#[test]
+fn the_ota_model_runs_at_2x_at_least() {
+    assert_eq!(effective_factor(Factor::X1, Model::Ota), Factor::X2);
+    for factor in [Factor::X2, Factor::X4] {
+        assert_eq!(effective_factor(factor, Model::Ota), factor);
+    }
+    for factor in Factor::ALL {
+        assert_eq!(effective_factor(factor, Model::Clean), factor);
+    }
+    let ota = Settings {
+        cutoff: 5000.0,
+        resonance: 0.9,
+        drive_db: 18.0,
+        model: Model::Ota,
         ..Settings::default()
     };
-    let aliasing: Vec<f64> = Factor::ALL
-        .iter()
-        .map(|&factor| {
-            let a = aliasing_db(settings, factor, rate, 5000.0, 0.5);
-            eprintln!("{factor:?}: aliasing {a:.1} dB below the fundamental");
-            a
-        })
-        .collect();
-    assert!(aliasing[1] < aliasing[0] - 10.0, "{aliasing:?}");
-    assert!(aliasing[2] < aliasing[1] - 10.0, "{aliasing:?}");
+    let mut at_1x = Engine::new(FS, Factor::X1, ota);
+    let mut at_2x = Engine::new(FS, Factor::X2, ota);
+    assert_eq!(at_1x.chosen_factor(), Factor::X1);
+    assert_eq!(at_1x.factor(), Factor::X2);
+    assert_eq!(at_1x.latency(), 69);
+    let mut rng = Lcg(7);
+    for _ in 0..4800 {
+        let x = rng.next() - 0.5;
+        let (a, b) = (at_1x.process(x, -x), at_2x.process(x, -x));
+        assert_eq!(
+            (a.0.to_bits(), a.1.to_bits()),
+            (b.0.to_bits(), b.1.to_bits())
+        );
+    }
+    let clean = Settings {
+        model: Model::Clean,
+        ..ota
+    };
+    let mut engine = Engine::new(FS, Factor::X1, clean);
+    assert_eq!((engine.factor(), engine.latency()), (Factor::X1, 0));
+    engine.set(ota);
+    assert_eq!((engine.factor(), engine.latency()), (Factor::X2, 69));
+    engine.set(clean);
+    assert_eq!((engine.factor(), engine.latency()), (Factor::X1, 0));
+    engine.set(ota);
+    engine.set_factor(Factor::X4);
+    assert_eq!((engine.factor(), engine.latency()), (Factor::X4, 76));
+    engine.set_factor(Factor::X1);
+    assert_eq!(
+        (engine.chosen_factor(), engine.factor()),
+        (Factor::X1, Factor::X2)
+    );
+    assert_eq!(engine.latency(), 69);
+    // It goes on playing after all that.
+    for _ in 0..4800 {
+        let x = rng.next() - 0.5;
+        let (l, r) = engine.process(x, x);
+        assert!(l.is_finite() && r.is_finite() && l.abs() <= CEILING);
+    }
 }
 
 /// Maximum resonance and maximum Drive, a loud sweep, the cutoff jumping, the type and the model

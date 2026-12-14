@@ -16,7 +16,8 @@ notch from the same filter, with an oscilloscope of what it does in its window.
   - **OTA**: the saturation at the integrators' inputs, as in the circuit, solved per sample
   - **Clean**: tanh on the integrators' states, ported sample for sample from
     [`@audio/filter-oberheim`](https://www.npmjs.com/package/@audio/filter-oberheim)
-- Oversampling 1× / 2× / 4×, the delay reported to the host
+- Oversampling 1× / 2× / 4× (1× for Clean only: OTA runs at 2× at least), the delay reported to
+  the host
 - A soft limit above +6 dBFS, so the resonance can't send dangerous levels to the speakers
 - Stereo, two independent channels
 - The filter's low-level frequency response, drawn from the settings

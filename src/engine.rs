@@ -398,10 +398,23 @@ impl Mixer {
     }
 }
 
+/// The oversampling the filter runs at for a chosen factor: the OTA model never runs at 1×
+/// (its Newton solve doesn't always converge near the top of the range there), so 1× is 2× for
+/// it. The clean model runs at the factor chosen (1×: 0.1.0's filter, no delay).
+pub fn effective_factor(chosen: Factor, model: Model) -> Factor {
+    match (model, chosen) {
+        (Model::Ota, Factor::X1) => Factor::X2,
+        _ => chosen,
+    }
+}
+
 /// The whole stereo signal path.
 #[derive(Debug, Clone)]
 pub struct Engine {
     sample_rate: f64,
+    /// The factor chosen (the Oversampling parameter), and the one the filter runs at
+    /// ([`effective_factor`]).
+    chosen: Factor,
     factor: Factor,
     settings: Settings,
     channels: [Channel; 2],
@@ -415,12 +428,14 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// An engine at `sample_rate` (the host's), oversampled by `factor`. Allocates (the
-    /// oversampling filters): not on the audio thread.
-    pub fn new(sample_rate: f64, factor: Factor, settings: Settings) -> Engine {
+    /// An engine at `sample_rate` (the host's), oversampled by `chosen` (OTA: at least 2×, see
+    /// [`effective_factor`]). Allocates (the oversampling filters): not on the audio thread.
+    pub fn new(sample_rate: f64, chosen: Factor, settings: Settings) -> Engine {
+        let factor = effective_factor(chosen, settings.model);
         let rate = sample_rate * factor.times() as f64;
         Engine {
             sample_rate,
+            chosen,
             factor,
             settings,
             channels: [Channel::new(rate, &settings), Channel::new(rate, &settings)],
@@ -432,8 +447,14 @@ impl Engine {
         }
     }
 
+    /// The factor the filter runs at.
     pub fn factor(&self) -> Factor {
         self.factor
+    }
+
+    /// The factor chosen (the filter may run faster: [`effective_factor`]).
+    pub fn chosen_factor(&self) -> Factor {
+        self.chosen
     }
 
     /// The delay the oversampling adds, in samples at the host's rate.
@@ -441,9 +462,15 @@ impl Engine {
         self.factor.latency()
     }
 
-    /// Another oversampling factor: the filters start again (silent) at the new rate. No
-    /// allocation.
-    pub fn set_factor(&mut self, factor: Factor) {
+    /// Another oversampling factor chosen. If the filter's rate changes, it starts again (silent)
+    /// at the new rate, and the latency changes. No allocation.
+    pub fn set_factor(&mut self, chosen: Factor) {
+        self.chosen = chosen;
+        self.run_at(effective_factor(chosen, self.settings.model));
+    }
+
+    /// The filter at `factor`: if that is another rate, it starts again there, silent.
+    fn run_at(&mut self, factor: Factor) {
         if factor == self.factor {
             return;
         }
@@ -479,9 +506,11 @@ impl Engine {
     }
 
     /// The settings for the samples that follow: the levels, the cutoff and Mode glide there, BP
-    /// and a new model fade.
+    /// and a new model fade. (A change of model that changes the filter's rate, Clean at 1× ↔ OTA,
+    /// starts the filter again at the new rate instead: [`effective_factor`].)
     pub fn set(&mut self, settings: Settings) {
         self.settings = settings;
+        self.run_at(effective_factor(self.chosen, settings.model));
         self.cutoff.set_target(settings.cutoff);
         self.mixer.set(&settings);
         self.drive.set(settings.drive_db.clamp(0.0, MAX_DRIVE_DB));

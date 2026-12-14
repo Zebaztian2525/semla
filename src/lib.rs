@@ -387,14 +387,19 @@ impl Plugin for Semla {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        let latency = self.engine.latency();
         let factor = self.params.oversampling.value().factor();
-        if factor != self.engine.factor() {
+        if factor != self.engine.chosen_factor() {
             self.engine.set_factor(factor);
-            context.set_latency_samples(self.engine.latency());
         }
         // The parameters once per block (sample-accurate automation splits the blocks where they
         // change); the engine glides the cutoff and the levels and fades a new type or model.
         self.engine.set(self.params.settings());
+        // The oversampling, or a change of model at 1× (OTA runs at 2× at least), may have changed
+        // the filter's rate, and so the delay.
+        if self.engine.latency() != latency {
+            context.set_latency_samples(self.engine.latency());
+        }
         let latency = self.engine.latency() as usize;
         for mut frame in buffer.iter_samples() {
             let channels = frame.len();

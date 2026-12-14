@@ -39,7 +39,8 @@ is an audio effect, tagged as a filter.
   **EN / SV** (the language).
 - **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
   under Mode; the level's knobs **Drive**, **Character** and **Output**; the **Model**: **Clean**
-  or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×**.
+  or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×** (1× only for Clean: in OTA it
+  is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
   lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, the model and the
   oversampling, and redrawn as they change. It is the theory, which the tests check against the
@@ -102,7 +103,7 @@ Oversampling, see below).
 | **Drive** | 0 to +24 dB (default 0) | Level into the filter, taken off again after it: more saturation, not more volume. Glides over 20 ms. |
 | **Character** | 1–3 (default 2), logarithmic | How soon the OTA model saturates (its OTAs' linear range): lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. (2 chosen by listening: 1.5–2.6 sounded best.) |
 | **Output** | −12 to +12 dB (default 0) | The output level. Glides over 20 ms. |
-| **Oversampling** | 1×, 2×, 4× (default 2×) | How fast the filter runs. Not automatable: it changes the plugin's delay. |
+| **Oversampling** | 1×, 2×, 4× (default 2×) | How fast the filter runs. 1× is for Clean only: OTA runs at 2× at least (see [Oversampling](#7-oversampling-and-latency)). Not automatable: it changes the plugin's delay. |
 
 Older projects open as they sounded, bit for bit:
 
@@ -113,6 +114,8 @@ Older projects open as they sounded, bit for bit:
   which changes the sound of those few.
 - Semla 0.1's projects get Clean, Drive and Output 0 dB, 1× (new instances start in OTA at 2×,
   Character 2).
+- A project saved by an earlier 0.3 build in OTA at 1× opens at 2×, which OTA always runs at
+  now; it sounds a little different (exact near the top of the range, and 69 samples later).
 
 ---
 
@@ -195,14 +198,20 @@ Saturation makes harmonics, and those above half the sample rate fold back (alia
 that don't belong to the sound. **2×** and **4×** run the filter at twice or four times the
 sample rate, with linear-phase half-band filters up and down (flat to 20 kHz, 100 dB down from
 24.1 kHz at 44.1 kHz), so far less folds back. Measured, a 5 kHz sine at −6 dBFS at 44.1 kHz,
-Drive +24 dB, OTA (Character 2) high-pass at 2 kHz, resonance 0.5: everything that isn't a
-harmonic is 22 dB below the fundamental at 1×, 70 dB at 2×, 116 dB at 4×.
+Drive +24 dB, high-pass at 2 kHz, resonance 0.5: everything that isn't a harmonic is 70 dB below
+the fundamental at 2× and 116 dB at 4× in OTA (Character 2); 43 dB at 1×, 99 dB at 2× and 150 dB
+at 4× in Clean.
 
 The filters up and down delay the sound by a fixed number of samples, which Semla reports to
 the host (Bitwig compensates it): **1×: 0, 2×: 69, 4×: 76 samples** (at 48 kHz 1.4 and 1.6 ms).
-The CPU cost roughly doubles with each step. 2× is the default; 1× keeps 0.1's sound and no
-delay. At 1× the OTA model is less exact near the top of the range with a hot signal (its
-4 steps don't always solve the equation fully above ~10 kHz): use 2× there.
+The CPU cost roughly doubles with each step. 2× is the default.
+
+**1× is for Clean only.** It keeps 0.1's sound and has no delay. The OTA model always runs at
+2× at least: at 1× it isn't exact near the top of the range with a hot signal (its 4 steps don't
+always solve its equation fully above ~10 kHz). With OTA chosen, the 1× button is dimmed and 2×
+is lit; a project or the host can still set 1×, and OTA then runs at 2× (with 2×'s delay), while
+Clean runs at 1×. So at 1× **a change of model changes the delay** (0 ↔ 69 samples): the filter
+starts again at the new rate instead of crossfading. Set the model before playing there.
 
 ---
 
@@ -218,7 +227,7 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 1. **Drive** multiplies the input by 0 to +24 dB (gliding over 20 ms).
 2. **Oversampling up** (at 2× and 4×) puts new samples between the old ones with a linear-phase
    low-pass (a half-band FIR filter: 139 taps from 1× to 2×, then 29 more from 2× to 4×). At 1×
-   it is a straight wire.
+   (Clean only; OTA runs at 2× at least) it is a straight wire.
 3. **The filter core** (below), Clean or OTA, runs at that higher rate and gives three outputs
    at once: high-pass, band-pass and low-pass.
 4. **Mode and BP** mix those three into one, still at the high rate (below).
@@ -301,7 +310,7 @@ What that sounds like:
   they start to bend; at the default 2, about 6 dB later. Lower saturates sooner and holds the
   resonance down sooner; higher is cleaner and more resonant. Small signals are not affected.
 - At 1×, near the top of the range with a hot signal, 4 steps don't always solve the equation
-  fully (above about 10 kHz): another reason for 2×.
+  fully (above about 10 kHz): that is why OTA always runs at 2× at least.
 
 ### The mixer: Mode and BP
 
@@ -341,7 +350,7 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--drive` | 0–24 dB | 0 |
 | `--output` | −12–12 dB | 0 |
 | `--character` | 1–3 | 2 |
-| `--oversample` | `1`, `2`, `4` | `2` |
+| `--oversample` | `1`, `2`, `4` (OTA: `1` runs at 2×) | `2` |
 | `--level` | dBFS of the test sines | −12 |
 | `--fs` | sample rate, Hz | 48000 |
 
@@ -384,7 +393,8 @@ or it is outside 20 Hz–4 kHz.
 the saturation holds the peak down. Less Drive (or a quieter input) lets it ring.
 
 **A click when changing Oversampling.** The filter starts again at the new rate, and the delay
-changes; set it before playing.
+changes; set it before playing. The same at 1× when switching between Clean and OTA (OTA runs at
+2×).
 
 ---
 
@@ -397,7 +407,7 @@ changes; set it before playing.
 | Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Drive 0 dB, Character 2, Output 0 dB) |
 | BP | Click | Band-pass on / off |
 | Clean / OTA | Click | The model |
-| 1× / 2× / 4× | Click | The oversampling (and the delay) |
+| 1× / 2× / 4× | Click | The oversampling (and the delay); 1× only in Clean |
 | **?** | Click | Help tips on / off |
 | **EN / SV** | Click | Language |
 
@@ -498,7 +508,7 @@ cutoffs up to 20 kHz, and at 44.1 kHz up to 10 kHz, no sample needs 4 steps and 
 (required < 10⁻⁹). **Known limitation:** at 1× (44.1 kHz) with cutoffs up to 20 kHz
 (g = tan(π·20/44.1) ≈ 6.8), 170 of 44 100 samples used all 4 steps and the largest
 residual was |F| ≈ 13: the result stays inside the bracket, finite and bounded, but not
-converged. Use 2× or 4× for hot signals with high cutoffs.
+converged. This is why the plugin never runs the OTA model at 1× (A.5).
 
 **Character / HEADROOM:** H is the OTAs' linear range. The plugin's Character is H, 1–3,
 default 2 (`DEFAULT_CHARACTER`); `ota::HEADROOM` = 1.0 is the filter's own default, which its
@@ -542,13 +552,18 @@ samples, `Factor::latency`), with M₁ = (139 − 1)/2 = 69 and M₂ = (29 − 1
 
 | Factor | Latency |
 |--------|---------|
-| 1× | 0 |
+| 1× (Clean only) | 0 |
 | 2× | M₁ = 69 |
 | 4× | M₁ + M₂/2 = 76 |
 
-Reported with `set_latency_samples` at initialisation and when Oversampling changes (the
-parameter is not automatable for that reason). A change of factor restarts the filters, silent,
-at the new rate.
+**The OTA floor:** the factor the filter runs at is `engine::effective_factor(chosen, model)`:
+the chosen factor, except OTA at 1×, which runs at 2×. The engine keeps both (`chosen_factor`,
+`factor`); `latency()` is the effective factor's. The plugin compares the latency before and after
+each block's settings and reports a change with `set_latency_samples` (also at initialisation),
+so a change of Oversampling, or of the model at 1×, is reported. A change of the effective factor
+restarts the filters, silent, at the new rate (no model crossfade then). The RESPONSE curve and
+`measure` use the effective factor too. Oversampling is not automatable, since it changes the
+latency.
 
 ### A.6 Mixing and smoothing
 
@@ -563,11 +578,11 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | Drive, Output | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear in dB | host rate |
 | Mode | 1 ms (`MODE_SMOOTHING_SECONDS`) | linear | filter rate |
 | BP on/off | 20 ms (`FADE_SECONDS`) | smoothstep | filter rate |
-| Model Clean ↔ OTA | 20 ms (`FADE_SECONDS`) | smoothstep; states handed over, both run during the fade | filter rate |
+| Model Clean ↔ OTA | 20 ms (`FADE_SECONDS`) | smoothstep; states handed over, both run during the fade (at 1×: a restart at the new rate instead, A.5) | filter rate |
 | Type (`Svf::process`, the port only) | 20 ms | smoothstep of the tap weights (`oberheimFade`) | filter rate |
 
-Resonance and Character take effect as they arrive (once per block), without smoothing. Left and right share the
-cutoff glide and the mixer.
+Resonance and Character take effect as they arrive (once per block), without smoothing. Left
+and right share the cutoff glide and the mixer.
 
 ### A.7 Denormals and stability
 
@@ -581,13 +596,13 @@ cutoff glide and the mixer.
   1 kHz, 0.34 s at 8 kHz.
 - **Output:** `protect` bounds everything below +9 dBFS.
 - **Stress test:** R at its floor, Drive +24 dB, Output +12 dB, a full-scale sweep (opposite
-  polarity left and right) with the cutoff jumping every 64 samples and Mode, BP and the model changing, at 1×, 2× and 4×, both models:
-  every sample finite, ≤ +9 dBFS, not subnormal; states finite and < 10³; silence afterwards
-  reaches exactly 0.
+  polarity left and right) with the cutoff jumping every 64 samples and Mode, BP and the model
+  changing, at 1×, 2× and 4×, both models: every sample finite, ≤ +9 dBFS, not subnormal; states
+  finite and < 10³; silence afterwards reaches exactly 0.
 
 ### A.8 Verification
 
-`cargo test` (69 tests; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (73 tests; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -604,7 +619,9 @@ current build.
 | `the_curve_is_what_the_engine_does_at_a_low_level` | Sines at −80 dBFS through the whole engine vs the curve, 1×/2×/4× | ±0.1 dB | passes |
 | `distortion_grows_with_drive` | THD, 220 Hz at −6 dBFS, LP 1 kHz, res 0.5, 2×, Character 2 | OTA rises ×1.5 per step | OTA 0.008 / 0.032 / 0.131 / 3.28 %; Clean 10.9 / 17.5 / 23.1 / 29.6 % at Drive 0 / 6 / 12 / 24 dB |
 | `character_changes_only_the_ota_model` | THD as above at Drive 6 dB, Character 1 / 2 / 3 | each lower; Clean identical | 0.131 / 0.032 / 0.014 % |
-| `oversampling_reduces_aliasing` | Non-harmonic energy, 5 kHz at −6 dBFS, 44.1 kHz, Drive 24, OTA HP 2 kHz, res 0.5 | each factor ≥ 10 dB better | −21.8 / −69.6 / −115.5 dB at 1× / 2× / 4× |
+| `oversampling_reduces_aliasing` | Non-harmonic energy, 5 kHz at −6 dBFS, 44.1 kHz, Drive 24, HP 2 kHz, res 0.5 | each factor ≥ 10 dB better | Clean −42.8 / −98.6 / −149.7 dB at 1× / 2× / 4×; OTA −69.6 / −115.5 dB at 2× / 4× |
+| `the_ota_model_runs_at_2x_at_least` | OTA chosen at 1× runs at 2×; model and factor changes at 1× move rate and latency | bit-identical to 2×; latency 69 / 0 / 76 as expected | passes |
+| `oversampling_1x_is_locked_in_the_ota_model` | The 1× button in OTA does nothing and shows its tip; 2× and Clean's 1× still set the parameter | exact | passes |
 | `the_reported_latency_is_the_delay` | Measured delay = reported | exact | 69, 76 |
 | `up_and_down_is_a_delay_of_the_reported_latency` | Up + down = pure delay | < 10⁻⁴ | 0 / 5.2·10⁻⁹ / 3.5·10⁻⁶ |
 | `the_protection_leaves_up_to_6_dbfs_alone_and_never_reaches_9` | `protect` | identity ≤ K, monotonic, odd, slope 1 at K, < C | passes |
@@ -617,14 +634,15 @@ current build.
 | `bp_on_and_off_doesnt_click` | Largest step while switching vs steady | < 1.1 × steady | Clean 0.0158 vs 0.0158, OTA 0.0139 vs 0.0139 |
 | `a_change_of_model_doesnt_click` | Largest step at a model change vs steady | < 1.5 × steady + 0.01 | 0.0077 vs 0.0077 |
 | `full_drive_at_full_resonance_stays_finite_and_under_the_ceiling` | See A.7 | finite, ≤ C, no subnormals | loudest 2.82 (+9.0 dBFS) |
-| state tests (`state.rs`) | Migration v1 → v3 and v2 → v3 from fixtures saved by the real 0.1 and 0.2 plugins (`tests/fixtures/`) | the expected parameters | passes |
-| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV | fits | passes |
+| state tests (`state.rs`) | Migration to v4 from fixtures saved by the real 0.1, 0.2 and 0.3 (version 3) plugins (`tests/fixtures/`): OTA at 1× becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with 1× locked | fits | passes |
 
 Outside `cargo test`, `tests/state_compat.py` loads the built plugin through CLAP, restores each
 fixture and checks the parameters; with `--compare OLD.clap` it plays the same 1.5 s signal
 through the old and new builds: the v1, v2-lowpass and v2-notch fixtures were bit-identical
 (72 000 frames each) against the 0.2 build; v2-bandpass and v2-highpass differ by design, their
-Character clamped into 1–3.
+Character clamped into 1–3. Against the 0.3 build of state version 3, every fixture is
+bit-identical except v3-ota-1x, which differs by design (OTA at 1× now runs at 2×).
 
 ### A.9 References
 

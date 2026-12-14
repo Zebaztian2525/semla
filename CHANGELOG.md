@@ -12,6 +12,8 @@
   Notch 0.5, HP 1, BP on), bit for bit the same sound; Character kept, held to 1–3. The old
   Type parameter is gone: its automation in a project doesn't carry over.
 - `measure`: `--mode`, `--bp`; the theory column is the curve the window draws.
+- The OTA model always runs at 2× at least (at 1× its solve isn't exact near the top of the
+  range): 1× is for Clean only, dimmed in the window in OTA. A project in OTA at 1× opens at 2×.
 
 ## 0.2.0 – Unreleased
 

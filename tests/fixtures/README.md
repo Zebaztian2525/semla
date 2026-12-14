@@ -30,5 +30,16 @@ python3 tests/state_compat.py target/bundled/Semla.clap --compare OLD/Semla.clap
 with `OLD` a 0.2.0 build (`git worktree add /tmp/semla-0.2 <0.2.0's commit>`, then
 `cargo xtask bundle semla --release` there).
 
+`state-version3-*.json` were saved by Semla 0.3.0 itself before the OTA model's 2× floor
+(state version 3, built from commit 3e1bd15), both at 1×: ota-1x (OTA) must open at 2×, which it
+runs at now (and sounds different: 69 samples later, exact near the top of the range), clean-1x
+(Clean) keeps 1× and sounds as it did:
+
+```
+python3 tests/state_compat.py target/bundled/Semla.clap --compare OLD/Semla.clap --only state-version3
+```
+
+with `OLD` a build of 3e1bd15.
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.

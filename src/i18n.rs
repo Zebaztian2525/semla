@@ -137,6 +137,8 @@ pub struct Text {
     pub output_tip: &'static str,
     pub model_tip: &'static str,
     pub oversampling_tip: &'static str,
+    /// The 1× button while the model is OTA (which runs at 2× at least).
+    pub oversampling_ota_tip: &'static str,
     pub scope_tip: &'static str,
     pub meter_tip: &'static str,
     pub language_tooltip: &'static str,
@@ -189,7 +191,9 @@ pub static EN: Text = Text {
                 bends near and above the cutoff, and holds the resonance down at high levels.",
     oversampling_tip: "Runs the filter at 2 or 4 times the sample rate, so that its distortion \
                        doesn't fold back as inharmonic tones. Delays the sound a little \
-                       (reported to the host).",
+                       (reported to the host). 1× is for Clean only.",
+    oversampling_ota_tip: "1× is for Clean only: OTA always runs at 2× at least (at 1× it isn't \
+                           exact near the top of the range). Switch to Clean to use 1×.",
     scope_tip: "The output (orange) in front of the input (grey), from where the output crosses \
                 zero going up, so a steady tone stands still. Top right: the time across the \
                 scope, and the level at its top edge.",
@@ -245,7 +249,9 @@ pub static SV: Text = Text {
                 och över brytfrekvensen och håller nere resonansen vid höga nivåer.",
     oversampling_tip: "Kör filtret på 2 eller 4 gånger samplingsfrekvensen, så att dess \
                        distorsion inte viks tillbaka som oharmoniska toner. Fördröjer ljudet lite \
-                       (rapporteras till värden).",
+                       (rapporteras till värden). 1× gäller bara Ren.",
+    oversampling_ota_tip: "1× gäller bara Ren: OTA körs alltid på minst 2× (på 1× är det inte \
+                           exakt högt upp i registret). Byt till Ren för att använda 1×.",
     scope_tip: "Utsignalen (orange) framför insignalen (grå), från där utsignalen går uppåt \
                 genom noll, så att en jämn ton står still. Uppe till höger: tiden över skopet \
                 och nivån vid dess överkant.",
