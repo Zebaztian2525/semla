@@ -104,13 +104,15 @@ pub struct Text {
     // Panels.
     pub filter_panel: &'static str,
     pub scope_panel: &'static str,
+    pub response_panel: &'static str,
     /// The kinds of plugin, at the top left.
     pub effect: &'static str,
     pub instrument: &'static str,
     pub note_fx: &'static str,
 
-    /// The type buttons, in the order of `TypeParam::ALL`: low-pass, band-pass, high-pass, notch.
-    pub types: [&'static str; 4],
+    /// The BP switch, and what the response curve shows.
+    pub bp: &'static str,
+    pub response_legend: &'static str,
     /// The model buttons (Clean, OTA) and the oversampling buttons, with their captions.
     pub model: &'static str,
     pub models: [&'static str; 2],
@@ -127,7 +129,9 @@ pub struct Text {
     pub kind_tip: &'static str,
     pub cutoff_tip: &'static str,
     pub resonance_tip: &'static str,
-    pub type_tip: &'static str,
+    pub mode_tip: &'static str,
+    pub bp_tip: &'static str,
+    pub response_tip: &'static str,
     pub drive_tip: &'static str,
     pub character_tip: &'static str,
     pub output_tip: &'static str,
@@ -142,11 +146,13 @@ pub struct Text {
 pub static EN: Text = Text {
     filter_panel: "FILTER",
     scope_panel: "SCOPE",
+    response_panel: "RESPONSE",
     effect: "Audio effect",
     instrument: "Instrument",
     note_fx: "Note effect",
 
-    types: ["LP", "BP", "HP", "Notch"],
+    bp: "BP",
+    response_legend: "Low-level response (not the saturation)",
     model: "Model",
     models: ["Clean", "OTA"],
     oversampling: "Oversampling",
@@ -163,13 +169,19 @@ pub static EN: Text = Text {
                  or down (Shift: finer), or use the mouse wheel. Double-click: 1 kHz.",
     resonance_tip: "How much the filter rings at the cutoff: from none (0) to the most (1, a \
                     gain of 25, +28 dB, at the cutoff). Double-click: 0.",
-    type_tip: "Low-pass, band-pass, high-pass or notch: four outputs of the same filter. A \
-               change fades over 20 ms.",
+    mode_tip: "From low-pass (0) through notch (0.5) to high-pass (1), as on the SEM: a mix of \
+               the filter's low-pass and high-pass outputs. Glides, so it can be modulated fast \
+               without clicks. Ignored while BP is on. Double-click: LP.",
+    bp_tip: "Band-pass: on, the filter's band-pass output is heard and Mode is ignored, as on \
+             the original. Switching fades over 20 ms.",
+    response_tip: "The filter's frequency response for small signals, from Cutoff, Resonance, \
+                   Mode, BP, the model and the oversampling, 20 Hz to 20 kHz. Louder signals \
+                   saturate, which the curve doesn't show: listen, or look at the scope.",
     drive_tip: "Level into the filter, 0 to +24 dB, taken off again after it: more Drive, more \
                 saturation, not more volume. Double-click: 0 dB.",
-    character_tip: "Temporary, for listening: how soon the OTA model saturates. Lower: sooner \
-                    and more, the resonance held down sooner; higher: cleaner and more \
-                    resonant. Only OTA. Double-click: 1.",
+    character_tip: "How soon the OTA model saturates, 1 to 3. Lower: sooner and more, the \
+                    resonance held down sooner; higher: cleaner and more resonant. Only OTA. \
+                    Double-click: 2.",
     output_tip: "The output level, −12 to +12 dB. Above +6 dBFS a soft limit rounds the peaks \
                  off. Double-click: 0 dB.",
     model_tip: "Clean: the filter of Semla 0.1 (saturation on its two integrators' states). \
@@ -190,11 +202,13 @@ pub static EN: Text = Text {
 pub static SV: Text = Text {
     filter_panel: "FILTER",
     scope_panel: "SKOP",
+    response_panel: "FREKVENSSVAR",
     effect: "Ljudeffekt",
     instrument: "Instrument",
     note_fx: "Noteffekt",
 
-    types: ["LP", "BP", "HP", "Notch"],
+    bp: "BP",
+    response_legend: "Lågnivåsvar (visar inte mättningen)",
     model: "Modell",
     models: ["Ren", "OTA"],
     oversampling: "Översampling",
@@ -211,13 +225,19 @@ pub static SV: Text = Text {
                  eller nedåt (Shift: finare), eller använd mushjulet. Dubbelklick: 1 kHz.",
     resonance_tip: "Hur mycket filtret ringar vid brytfrekvensen: från inget (0) till mest (1, \
                     25 gångers förstärkning, +28 dB, vid brytfrekvensen). Dubbelklick: 0.",
-    type_tip: "Lågpass, bandpass, högpass eller notch: fyra utgångar från samma filter. Ett byte \
-               tonas över på 20 ms.",
+    mode_tip: "Från lågpass (0) via notch (0,5) till högpass (1), som på SEM: en blandning av \
+               filtrets lågpass- och högpassutgångar. Glider, så den kan moduleras snabbt utan \
+               klick. Gäller inte när BP är på. Dubbelklick: LP.",
+    bp_tip: "Bandpass: på hörs filtrets bandpassutgång och Mode gäller inte, som på \
+             originalet. Bytet tonas över på 20 ms.",
+    response_tip: "Filtrets frekvenssvar för svaga signaler, från Cutoff, Resonance, Mode, BP, \
+                   modellen och översamplingen, 20 Hz till 20 kHz. Starkare signaler mättas, \
+                   vilket kurvan inte visar: lyssna, eller titta på skopet.",
     drive_tip: "Nivån in i filtret, 0 till +24 dB, som tas bort igen efter det: mer Drive ger mer \
                 mättning, inte högre volym. Dubbelklick: 0 dB.",
-    character_tip: "Tillfällig, för lyssning: hur tidigt OTA-modellen mättas. Lägre: tidigare och \
-                    mer, resonansen hålls nere tidigare; högre: renare och mer resonant. Bara \
-                    OTA. Dubbelklick: 1.",
+    character_tip: "Hur tidigt OTA-modellen mättas, 1 till 3. Lägre: tidigare och mer, \
+                    resonansen hålls nere tidigare; högre: renare och mer resonant. Bara OTA. \
+                    Dubbelklick: 2.",
     output_tip: "Utnivån, −12 till +12 dB. Över +6 dBFS rundar en mjuk begränsning av topparna. \
                  Dubbelklick: 0 dB.",
     model_tip: "Ren: filtret från Semla 0.1 (mättning på de två integratorernas tillstånd). OTA: \

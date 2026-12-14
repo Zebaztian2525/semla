@@ -14,11 +14,15 @@
 //!   the resonance does.
 //! - **The model** ([`Model`]): the clean filter (`filter`, the port) or the OTA one (`ota`). A
 //!   change hands the integrator states over and crossfades for 20 ms.
+//! - **Mode and BP** ([`Mix`]): the output is `a·LP + b·HP` by the Mode knob (SEM style: LP,
+//!   notch, HP), or the band-pass when BP is on. Mode glides per sample over 1 ms (an LFO on it
+//!   doesn't click), BP crossfades over 20 ms.
 //!
 //! With Model = clean, Drive and Output at 0 dB, 1× and the output under +6 dBFS this is exactly
-//! the filter of Semla 0.1.0, sample for sample (tested).
+//! the filter of Semla 0.1.0, sample for sample; and Mode 0 / 0.5 / 1 or BP are exactly 0.2's
+//! LP / Notch / HP / BP types (tested).
 
-use crate::filter::{Cutoff, FilterType, Svf, FADE_SECONDS};
+use crate::filter::{mode_weights, Cutoff, FilterType, Svf, FADE_SECONDS};
 use crate::ota::OtaSvf;
 use crate::oversampling::{Factor, Oversampler};
 
@@ -52,12 +56,16 @@ pub struct Settings {
     pub cutoff: f64,
     /// The Resonance knob, 0–1 (each model keeps its own least damping).
     pub resonance: f64,
-    pub filter_type: FilterType,
+    /// The Mode knob, 0–1: low-pass (0), notch (0.5), high-pass (1), and between (see
+    /// [`mode_weights`]).
+    pub mode: f64,
+    /// The BP switch: the band-pass instead of Mode's mix.
+    pub bp: bool,
     pub model: Model,
     pub drive_db: f64,
     pub output_db: f64,
-    /// The OTA model's linear range (`ota::HEADROOM`): temporary, for listening. Not used by
-    /// the clean model.
+    /// The OTA model's linear range (the plugin's Character, 1–3; see `ota::HEADROOM`). Not used
+    /// by the clean model.
     pub character: f64,
 }
 
@@ -66,14 +74,38 @@ impl Default for Settings {
         Settings {
             cutoff: 1000.0,
             resonance: 0.0,
-            filter_type: FilterType::Lowpass,
+            mode: 0.0,
+            bp: false,
             model: Model::Ota,
             drive_db: 0.0,
             output_db: 0.0,
-            character: crate::ota::HEADROOM,
+            character: DEFAULT_CHARACTER,
         }
     }
 }
+
+impl Settings {
+    /// These settings with Mode and BP set for one of the old types (as a project of 0.2 or
+    /// earlier opens): LP Mode 0, Notch 0.5, HP 1, BP on (Mode 0).
+    pub fn with_type(self, filter_type: FilterType) -> Settings {
+        let (mode, bp) = match filter_type {
+            FilterType::Lowpass => (0.0, false),
+            FilterType::Notch => (0.5, false),
+            FilterType::Highpass => (1.0, false),
+            FilterType::Bandpass => (0.0, true),
+        };
+        Settings { mode, bp, ..self }
+    }
+}
+
+/// Character (the OTA model's linear range) for new instances, chosen by listening.
+pub const DEFAULT_CHARACTER: f64 = 2.0;
+
+/// How long Mode takes to reach a new value (linear, per sample at the filter's rate): a
+/// modulated Mode arrives as a value per block (or per automation step), and this joins them up.
+/// Short enough to follow a fast LFO (100 Hz loses nothing to speak of), long enough that even a
+/// jump from 0 to 1 doesn't click.
+pub const MODE_SMOOTHING_SECONDS: f64 = 0.001;
 
 /// The protection: `y` as it is up to [`KNEE`]; above, rounded off (the same slope at the knee,
 /// a tanh curve) toward [`CEILING`], which it never reaches.
@@ -187,8 +219,6 @@ impl Channel {
             .set_resonance(settings.resonance.clamp(0.0, 1.0 - CLEAN_MIN_DAMPING));
         self.ota.set_resonance(settings.resonance.clamp(0.0, 1.0));
         self.ota.set_headroom(settings.character);
-        self.clean.set_type(settings.filter_type);
-        self.ota.set_type(settings.filter_type);
         if settings.model != self.model {
             // The new model goes on from where the old one is (the same two integrators).
             match settings.model {
@@ -206,21 +236,165 @@ impl Channel {
         self.fade = 1.0;
     }
 
+    /// One sample: the model's three outputs (crossfaded from the other model's after a change),
+    /// mixed by `mix`.
     #[inline]
-    fn process(&mut self, x: f64) -> f64 {
+    fn process(&mut self, x: f64, mix: &Mix) -> f64 {
         let fading = self.fade < 1.0;
         // The model in use, and while fading the other one (it runs on until then).
-        let (y, old) = match self.model {
-            Model::Clean => (self.clean.process(x), fading.then(|| self.ota.process(x))),
-            Model::Ota => (self.ota.process(x), fading.then(|| self.clean.process(x))),
+        let (taps, old) = match self.model {
+            Model::Clean => (self.clean.taps(x), fading.then(|| self.ota.taps(x))),
+            Model::Ota => (self.ota.taps(x), fading.then(|| self.clean.taps(x))),
         };
         let Some(old) = old else {
-            return y;
+            return mix.apply(taps);
         };
         let t = self.fade;
         let e = t * t * (3.0 - 2.0 * t);
         self.fade = (t + self.fade_step).min(1.0);
+        let (y, old) = (mix.apply(taps), mix.apply(old));
         old + e * (y - old)
+    }
+}
+
+/// How the three outputs are mixed at a sample: Mode's `a·LP + b·HP`, crossfaded toward the
+/// band-pass by `e` (0: Mode's mix, 1: the band-pass).
+#[derive(Debug, Clone, Copy)]
+pub struct Mix {
+    a: f64,
+    b: f64,
+    e: f64,
+}
+
+impl Mix {
+    /// Mode 0–1, and how far toward the band-pass (0–1).
+    pub fn new(mode: f64, bp: f64) -> Mix {
+        let (a, b) = mode_weights(mode);
+        Mix { a, b, e: bp }
+    }
+
+    /// The mix of [high-pass, band-pass, low-pass]. At Mode 0, 0.5 and 1 and with BP fully off
+    /// or on it is exactly the old type's output (`lp`, `hp + lp`, `hp`, `bp`): the same
+    /// operations, so the same bits.
+    #[inline]
+    pub fn apply(&self, [hp, bp, lp]: [f64; 3]) -> f64 {
+        if self.e == 1.0 {
+            return bp;
+        }
+        let modes = if self.b == 0.0 {
+            self.a * lp
+        } else if self.a == 0.0 {
+            self.b * hp
+        } else if self.a == 1.0 && self.b == 1.0 {
+            hp + lp
+        } else {
+            self.a * lp + self.b * hp
+        };
+        if self.e == 0.0 {
+            modes
+        } else {
+            modes + self.e * (bp - modes)
+        }
+    }
+}
+
+/// A value that moves to a new target in a fixed number of samples, in equal steps.
+#[derive(Debug, Clone)]
+struct Ramp {
+    value: f64,
+    target: f64,
+    step: f64,
+    left: u32,
+    steps: u32,
+}
+
+impl Ramp {
+    fn new(steps: u32, value: f64) -> Ramp {
+        Ramp {
+            value,
+            target: value,
+            step: 0.0,
+            left: 0,
+            steps: steps.max(1),
+        }
+    }
+
+    fn set(&mut self, target: f64) {
+        if target != self.target {
+            self.target = target;
+            self.left = self.steps;
+            self.step = (target - self.value) / self.steps as f64;
+        }
+    }
+
+    fn jump(&mut self, value: f64) {
+        self.value = value;
+        self.target = value;
+        self.left = 0;
+    }
+
+    #[inline]
+    fn advance(&mut self) -> f64 {
+        if self.left > 0 {
+            self.left -= 1;
+            self.value = if self.left == 0 {
+                self.target
+            } else {
+                self.value + self.step
+            };
+        }
+        self.value
+    }
+}
+
+/// The mix's own glides, at the filter's rate: Mode (linear, [`MODE_SMOOTHING_SECONDS`]) and the
+/// BP switch (a 20 ms smoothstep crossfade).
+#[derive(Debug, Clone)]
+pub(crate) struct Mixer {
+    mode: Ramp,
+    /// 0 (Mode's mix) to 1 (band-pass), moving toward `bp_target`; its step per sample.
+    bp: f64,
+    bp_target: f64,
+    bp_step: f64,
+}
+
+impl Mixer {
+    fn new(rate: f64, settings: &Settings) -> Mixer {
+        let bp = if settings.bp { 1.0 } else { 0.0 };
+        Mixer {
+            mode: Ramp::new(
+                (MODE_SMOOTHING_SECONDS * rate).round() as u32,
+                settings.mode.clamp(0.0, 1.0),
+            ),
+            bp,
+            bp_target: bp,
+            bp_step: 1.0 / (FADE_SECONDS * rate),
+        }
+    }
+
+    fn set(&mut self, settings: &Settings) {
+        self.mode.set(settings.mode.clamp(0.0, 1.0));
+        self.bp_target = if settings.bp { 1.0 } else { 0.0 };
+    }
+
+    pub(crate) fn jump(&mut self) {
+        let target = self.mode.target;
+        self.mode.jump(target);
+        self.bp = self.bp_target;
+    }
+
+    #[inline]
+    fn advance(&mut self) -> Mix {
+        let mode = self.mode.advance();
+        if self.bp != self.bp_target {
+            self.bp = if self.bp < self.bp_target {
+                (self.bp + self.bp_step).min(1.0)
+            } else {
+                (self.bp - self.bp_step).max(0.0)
+            };
+        }
+        let t = self.bp;
+        Mix::new(mode, t * t * (3.0 - 2.0 * t))
     }
 }
 
@@ -234,6 +408,8 @@ pub struct Engine {
     oversamplers: [Oversampler; 2],
     /// The cutoff's glide, on the filter's clock (the oversampled rate).
     cutoff: Cutoff,
+    /// Mode and BP, on the filter's clock.
+    mixer: Mixer,
     drive: Level,
     output: Level,
 }
@@ -250,6 +426,7 @@ impl Engine {
             channels: [Channel::new(rate, &settings), Channel::new(rate, &settings)],
             oversamplers: [Oversampler::default(), Oversampler::default()],
             cutoff: Cutoff::new(rate, settings.cutoff),
+            mixer: Mixer::new(rate, &settings),
             drive: Level::new(sample_rate, settings.drive_db),
             output: Level::new(sample_rate, settings.output_db),
         }
@@ -279,6 +456,7 @@ impl Engine {
         self.channels = [Channel::new(rate, &settings), Channel::new(rate, &settings)];
         self.cutoff = Cutoff::new(rate, settings.cutoff);
         self.cutoff.set_target(self.settings.cutoff);
+        self.mixer = Mixer::new(rate, &self.settings);
         for oversampler in &mut self.oversamplers {
             oversampler.reset();
         }
@@ -288,6 +466,7 @@ impl Engine {
     pub fn reset(&mut self) {
         let settings = self.settings;
         self.cutoff.jump(settings.cutoff);
+        self.mixer.jump();
         self.drive.jump(settings.drive_db);
         self.output.jump(settings.output_db);
         for channel in &mut self.channels {
@@ -299,11 +478,12 @@ impl Engine {
         }
     }
 
-    /// The settings for the samples that follow: the levels and the cutoff glide there, a new
-    /// type or model fades.
+    /// The settings for the samples that follow: the levels, the cutoff and Mode glide there, BP
+    /// and a new model fade.
     pub fn set(&mut self, settings: Settings) {
         self.settings = settings;
         self.cutoff.set_target(settings.cutoff);
+        self.mixer.set(&settings);
         self.drive.set(settings.drive_db.clamp(0.0, MAX_DRIVE_DB));
         self.output
             .set(settings.output_db.clamp(MIN_OUTPUT_DB, MAX_OUTPUT_DB));
@@ -331,8 +511,9 @@ impl Engine {
                     channel.set_cutoff(hz);
                 }
             }
+            let mix = self.mixer.advance();
             for (ch, channel) in self.channels.iter_mut().enumerate() {
-                high[ch][i] = channel.process(high[ch][i]);
+                high[ch][i] = channel.process(high[ch][i], &mix);
             }
         }
         let gain = output / drive;

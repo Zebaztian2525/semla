@@ -42,8 +42,8 @@ use std::f64::consts::PI;
 /// of 1/(2R) = 100 (+40 dB) at the cutoff, which the saturation holds down at any real level.
 pub const MIN_DAMPING: f64 = 0.005;
 /// The OTAs' linear range, by default: each integrator's input goes through
-/// `H · tanh(v / H)`. (For listening, H is the plugin's temporary Character parameter,
-/// [`OtaSvf::set_headroom`], 0.25–4; this is its default.)
+/// `H · tanh(v / H)`. (In the plugin H is the Character parameter, [`OtaSvf::set_headroom`],
+/// 1–3, 2 for new instances; this is the filter's own default, which its tests measure at.)
 /// At 1.0 a signal at 0 dBFS (Drive 0 dB) is where the OTAs start to bend. Higher: cleaner and
 /// more resonant at a given level; lower: more saturation, the resonance held down sooner. Small
 /// signals are not affected (the calibration holds at any value).
@@ -134,9 +134,27 @@ impl OtaSvf {
         self.last_bp = s[0];
     }
 
-    /// One sample.
+    /// One sample: the output of the type set.
     #[inline]
     pub fn process(&mut self, x: f64) -> f64 {
+        let [hp, bp, lp] = self.taps(x);
+        let taps = self.filter_type.taps();
+        if self.fade.at < 1.0 {
+            self.fade.output(taps, [hp, bp, lp])
+        } else {
+            match self.filter_type {
+                FilterType::Bandpass => bp,
+                FilterType::Highpass => hp,
+                FilterType::Notch => hp + lp,
+                FilterType::Lowpass => lp,
+            }
+        }
+    }
+
+    /// One sample, all three outputs: [high-pass, band-pass, low-pass]. The type and its fade
+    /// are not used.
+    #[inline]
+    pub fn taps(&mut self, x: f64) -> [f64; 3] {
         let (g, r, headroom) = (self.g, self.r, self.headroom);
         let [s1, s2] = self.s;
         // F(bp) and F'(bp), and what they are made of.
@@ -209,17 +227,7 @@ impl OtaSvf {
             self.last_bp = 0.0;
         }
         self.s = s;
-        let taps = self.filter_type.taps();
-        if self.fade.at < 1.0 {
-            self.fade.output(taps, [hp, bp, lp])
-        } else {
-            match self.filter_type {
-                FilterType::Bandpass => bp,
-                FilterType::Highpass => hp,
-                FilterType::Notch => hp + lp,
-                FilterType::Lowpass => lp,
-            }
-        }
+        [hp, bp, lp]
     }
 }
 

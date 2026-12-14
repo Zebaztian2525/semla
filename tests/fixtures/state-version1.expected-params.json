@@ -1,1 +1,24 @@
-{"model": {"string": "clean"}, "drive": {"f32": 0.0}, "output": {"f32": 0.0}, "oversampling": {"string": "1x"}}
+{
+  "model": {
+    "string": "clean"
+  },
+  "drive": {
+    "f32": 0.0
+  },
+  "output": {
+    "f32": 0.0
+  },
+  "oversampling": {
+    "string": "1x"
+  },
+  "mode": {
+    "f32": 0.0
+  },
+  "bp": {
+    "bool": true
+  },
+  "character": {
+    "f32": 1.0
+  },
+  "type": null
+}

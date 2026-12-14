@@ -8,9 +8,10 @@ notch from the same filter, with an oscilloscope of what it does in its window.
 
 ## Features
 
-- Cutoff 20 Hz–20 kHz (gliding over 20 ms), Resonance 0–1, type LP / BP / HP / Notch (a change
-  fades over 20 ms), Drive 0 to +24 dB (compensated: character, not volume), Output −12 to
-  +12 dB; all automatable
+- Cutoff 20 Hz–20 kHz (gliding over 20 ms), Resonance 0–1, Mode (SEM style: low-pass through
+  notch to high-pass, continuously, modulatable without clicks) and a BP switch, Drive 0 to
+  +24 dB (compensated: character, not volume), Character (how soon the OTA model saturates),
+  Output −12 to +12 dB; all automatable
 - Two models of the filter, both zero-delay-feedback (TPT) state-variable filters:
   - **OTA**: the saturation at the integrators' inputs, as in the circuit, solved per sample
   - **Clean**: tanh on the integrators' states, ported sample for sample from
@@ -18,6 +19,7 @@ notch from the same filter, with an oscilloscope of what it does in its window.
 - Oversampling 1× / 2× / 4×, the delay reported to the host
 - A soft limit above +6 dBFS, so the resonance can't send dangerous levels to the speakers
 - Stereo, two independent channels
+- The filter's low-level frequency response, drawn from the settings
 - An oscilloscope: the output over the input, standing still on a steady tone; under it the
   input's pitch and the RMS levels in and out
 - English and Swedish, with help tips

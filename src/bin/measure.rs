@@ -1,26 +1,29 @@
 //! The filter's frequency response and distortion as tables in the terminal.
 //!
-//!   cargo run --release --bin measure -- [--type lp|bp|hp|notch] [--fc HZ] [--resonance 0–1]
-//!       [--model clean|ota] [--drive DB] [--output DB] [--character 0.25–4] [--oversample 1|2|4]
-//!       [--level DBFS] [--fs HZ]
+//!   cargo run --release --bin measure -- [--mode 0–1] [--bp on|off] [--type lp|bp|hp|notch]
+//!       [--fc HZ] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
+//!       [--character 1–3] [--oversample 1|2|4] [--level DBFS] [--fs HZ]
 //!
-//! Defaults: low-pass, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB, 2×, −12 dBFS,
-//! 48000 Hz.
+//! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB,
+//! Character 2, 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
+//! 0.5, hp 1, bp BP on.
 //!
-//! - The response: the small-signal response (the filter alone, measured from its impulse
-//!   response by FFT, next to the theory), and the response at `--level` through the whole
-//!   engine (Drive, oversampling, Output, the protection), a sine per frequency.
+//! - The response: the small-signal response (the filter alone at the rate it runs at, its
+//!   outputs mixed for Mode and BP, measured from its impulse response by FFT), next to the
+//!   theory, which is what the window's curve draws (`response`); and the response at `--level`
+//!   through the whole engine (Drive, oversampling, Output, the protection), a sine per
+//!   frequency.
 //! - THD of a 220 Hz sine at `--level` through the whole engine, at Drive 0/6/12/24 dB and at
 //!   the `--drive` given.
 //!
 //! The resonance is the knob's: each model keeps its least damping (clean R ≥ 0.02, OTA
 //! R ≥ 0.005).
 
-use semla::analysis::{db, measured_db_of, sine_through_engine, thd, theory_db};
-use semla::engine::{Model, Settings, CLEAN_MIN_DAMPING};
+use semla::analysis::{db, measured_curve_db, sine_through_engine, thd};
+use semla::engine::{Model, Settings};
 use semla::filter::FilterType;
-use semla::ota;
 use semla::oversampling::Factor;
+use semla::response::Curve;
 
 const FREQUENCIES: [f64; 22] = [
     20.0, 50.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0,
@@ -29,9 +32,9 @@ const FREQUENCIES: [f64; 22] = [
 
 fn usage() -> ! {
     eprintln!(
-        "usage: measure [--type lp|hp|bp|notch] [--fc HZ] [--resonance 0-1] [--model clean|ota]\n\
-         \x20              [--drive DB] [--output DB] [--character 0.25-4] [--oversample 1|2|4]\n\
-         \x20              [--level DBFS] [--fs HZ]"
+        "usage: measure [--mode 0-1] [--bp on|off] [--type lp|hp|bp|notch] [--fc HZ]\n\
+         \x20              [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
+         \x20              [--character 1-3] [--oversample 1|2|4] [--level DBFS] [--fs HZ]"
     );
     std::process::exit(2)
 }
@@ -45,11 +48,19 @@ fn main() {
         let number = || value.parse::<f64>().unwrap_or_else(|_| usage());
         match flag.as_str() {
             "--type" => {
-                settings.filter_type = match value.as_str() {
+                settings = settings.with_type(match value.as_str() {
                     "lp" => FilterType::Lowpass,
                     "hp" => FilterType::Highpass,
                     "bp" => FilterType::Bandpass,
                     "notch" => FilterType::Notch,
+                    _ => usage(),
+                })
+            }
+            "--mode" => settings.mode = number(),
+            "--bp" => {
+                settings.bp = match value.as_str() {
+                    "on" => true,
+                    "off" => false,
                     _ => usage(),
                 }
             }
@@ -82,16 +93,20 @@ fn main() {
         && (0.0..=1.0).contains(&settings.resonance)
         && (0.0..=24.0).contains(&settings.drive_db)
         && (-12.0..=12.0).contains(&settings.output_db)
-        && (0.25..=4.0).contains(&settings.character)
+        && (0.0..=1.0).contains(&settings.mode)
+        && (1.0..=3.0).contains(&settings.character)
         && level_db <= 6.0
         && fs >= 8000.0)
     {
         usage();
     }
-    // The resonance the model's filter gets.
-    let resonance = match settings.model {
-        Model::Clean => settings.resonance.min(1.0 - CLEAN_MIN_DAMPING),
-        Model::Ota => settings.resonance.min(1.0 - ota::MIN_DAMPING),
+    let curve = Curve {
+        model: settings.model,
+        cutoff: settings.cutoff,
+        resonance: settings.resonance,
+        mode: settings.mode,
+        bp: settings.bp,
+        rate: fs * factor.times() as f64,
     };
     let amplitude = 10f64.powf(level_db / 20.0);
     let model = match settings.model {
@@ -99,12 +114,16 @@ fn main() {
         Model::Ota => "OTA",
     };
     println!(
-        "{model} {} fc {} Hz, resonance {} (R = {:.3}), Drive {} dB, Output {} dB, Character {}, \
-         {}×, fs {fs} Hz",
-        settings.filter_type.key(),
+        "{model}, {}, fc {} Hz, resonance {} (R = {:.3}), Drive {} dB, Output {} dB, \
+         Character {}, {}×, fs {fs} Hz",
+        if settings.bp {
+            "BP".to_owned()
+        } else {
+            format!("Mode {}", settings.mode)
+        },
         settings.cutoff,
         settings.resonance,
-        1.0 - resonance,
+        curve.damping(),
         settings.drive_db,
         settings.output_db,
         settings.character,
@@ -125,16 +144,13 @@ fn main() {
             format!("{db:>7.2} dB")
         }
     };
-    for hz in FREQUENCIES.into_iter().filter(|&hz| hz < fs / 2.0) {
-        let measured = measured_db_of(
-            settings.model,
-            settings.filter_type,
-            settings.cutoff,
-            resonance,
-            fs,
-            hz,
-        );
-        let theory = theory_db(settings.filter_type, settings.cutoff, resonance, fs, hz);
+    let frequencies: Vec<f64> = FREQUENCIES
+        .into_iter()
+        .filter(|&hz| hz < fs / 2.0)
+        .collect();
+    let small_signal = measured_curve_db(&curve, &frequencies);
+    for (&hz, measured) in frequencies.iter().zip(small_signal) {
+        let theory = curve.db_at(hz);
         let diff = if theory < -200.0 {
             "".to_owned()
         } else {

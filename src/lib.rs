@@ -31,13 +31,13 @@ pub mod ota;
 pub mod oversampling;
 #[cfg(test)]
 mod preview;
+pub mod response;
 mod scope;
 mod state;
 mod theme;
 mod widgets;
 
 use engine::{Engine, Model, Settings};
-use filter::FilterType;
 use kind::KIND;
 use oversampling::Factor;
 use scope::Scope;
@@ -59,41 +59,6 @@ const DEFAULT_CUTOFF: f32 = 1000.0;
 /// The OTA model goes further, to R = 0.005 (`ota::MIN_DAMPING`): there the saturation at the
 /// integrators' inputs holds the peak down.
 pub const MIN_DAMPING: f32 = 0.02;
-
-/// The type as a parameter, in the order of the buttons: LP, BP, HP, Notch.
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TypeParam {
-    #[id = "lowpass"]
-    #[name = "Low-pass"]
-    Lowpass,
-    #[id = "bandpass"]
-    #[name = "Band-pass"]
-    Bandpass,
-    #[id = "highpass"]
-    #[name = "High-pass"]
-    Highpass,
-    #[id = "notch"]
-    #[name = "Notch"]
-    Notch,
-}
-
-impl TypeParam {
-    pub const ALL: [TypeParam; 4] = [
-        TypeParam::Lowpass,
-        TypeParam::Bandpass,
-        TypeParam::Highpass,
-        TypeParam::Notch,
-    ];
-
-    pub fn filter_type(self) -> FilterType {
-        match self {
-            TypeParam::Lowpass => FilterType::Lowpass,
-            TypeParam::Bandpass => FilterType::Bandpass,
-            TypeParam::Highpass => FilterType::Highpass,
-            TypeParam::Notch => FilterType::Notch,
-        }
-    }
-}
 
 /// The model as a parameter: Clean ("Ren" in Swedish), the port; OTA, saturating at the OTAs'
 /// inputs.
@@ -156,16 +121,21 @@ pub struct SemlaParams {
     /// 0–1, the package's resonance (R = 1 − resonance), each model with its least damping.
     #[id = "resonance"]
     pub resonance: FloatParam,
-    #[id = "type"]
-    pub filter_type: EnumParam<TypeParam>,
+    /// SEM-style Mode, 0–1: low-pass (0), notch (0.5), high-pass (1), mixed between
+    /// (`filter::mode_weights`). Glides per sample in the engine. (Replaces 0.2's "type"
+    /// parameter; the migration maps it.)
+    #[id = "mode"]
+    pub mode: FloatParam,
+    /// The BP switch: the band-pass instead of Mode, crossfaded over 20 ms.
+    #[id = "bp"]
+    pub bp: BoolParam,
     #[id = "model"]
     pub model: EnumParam<ModelParam>,
     /// Gain into the filter, 0 to +24 dB, taken off again after it. Glides in the engine.
     #[id = "drive"]
     pub drive: FloatParam,
-    /// TEMPORARY, for listening: the OTA model's linear range (`ota::HEADROOM`), 0.25–4 on a
-    /// logarithmic scale, 1 in the middle. Only the OTA model. No migration: older projects get
-    /// the default, 1. To be fixed at a value and removed.
+    /// The OTA model's linear range (`ota::HEADROOM`): 1–3 on a logarithmic scale, 2 for new
+    /// instances. Only the OTA model. Projects of 0.2 keep theirs, held to 1–3 (`state`).
     #[id = "character"]
     pub character: FloatParam,
     /// −12 to +12 dB. Glides in the engine.
@@ -189,10 +159,11 @@ impl Default for SemlaParams {
         SemlaParams {
             cutoff: cutoff_param(DEFAULT_CUTOFF),
             resonance: resonance_param(0.0),
-            filter_type: EnumParam::new("Type", TypeParam::Lowpass),
+            mode: mode_param(0.0),
+            bp: BoolParam::new("BP", false),
             model: EnumParam::new("Model", ModelParam::Ota),
             drive: decibel_param("Drive", 0.0, 0.0, engine::MAX_DRIVE_DB as f32),
-            character: character_param(),
+            character: character_param(DEFAULT_CHARACTER),
             output: decibel_param(
                 "Output",
                 0.0,
@@ -232,16 +203,40 @@ fn resonance_param(value: f32) -> FloatParam {
     .with_value_to_string(formatters::v2s_f32_rounded(2))
 }
 
-/// The temporary Character parameter: 0.25–4, logarithmic (1 in the middle of the knob).
-fn character_param() -> FloatParam {
-    // Skewed so the knob's middle is 1: (1 − 0.25)/(4 − 0.25) = 0.2 = 0.5^(1/factor).
-    let factor = 0.5_f32.ln() / 0.2_f32.ln();
+/// The Mode parameter, starting at `value`: 0 LP, 0.5 Notch, 1 HP (shown so at those points).
+fn mode_param(value: f32) -> FloatParam {
+    FloatParam::new("Mode", value, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_value_to_string(Arc::new(|value| match value {
+            v if v <= 0.0 => "LP".to_owned(),
+            0.5 => "Notch".to_owned(),
+            v if v >= 1.0 => "HP".to_owned(),
+            v => format!("{v:.2}"),
+        }))
+        .with_string_to_value(Arc::new(|text| match text.trim().to_lowercase().as_str() {
+            "lp" => Some(0.0),
+            "notch" => Some(0.5),
+            "hp" => Some(1.0),
+            other => other.parse().ok(),
+        }))
+}
+
+/// Character's range and where new instances start (chosen by listening: 1.5–2.6 sounded best).
+pub const MIN_CHARACTER: f32 = 1.0;
+pub const MAX_CHARACTER: f32 = 3.0;
+pub const DEFAULT_CHARACTER: f32 = engine::DEFAULT_CHARACTER as f32;
+
+/// The Character parameter, starting at `value`: 1–3, logarithmic on the knob.
+fn character_param(value: f32) -> FloatParam {
+    // nih-plug has no logarithmic range; its skew, normalized = ((v − min) / (max − min))^factor,
+    // with this factor (fitted) is a logarithmic scale (normalized = log₃ v) to within 3 % of the
+    // knob's travel. The knob's middle is 1.77 (√3 = 1.73 exactly).
+    let factor = 0.725;
     FloatParam::new(
         "Character",
-        ota::HEADROOM as f32,
+        value,
         FloatRange::Skewed {
-            min: 0.25,
-            max: 4.0,
+            min: MIN_CHARACTER,
+            max: MAX_CHARACTER,
             factor,
         },
     )
@@ -275,7 +270,8 @@ impl SemlaParams {
         Settings {
             cutoff: self.cutoff.value() as f64,
             resonance: self.resonance.value() as f64,
-            filter_type: self.filter_type.value().filter_type(),
+            mode: self.mode.value() as f64,
+            bp: self.bp.value(),
             model: self.model.value().model(),
             drive_db: self.drive.value() as f64,
             output_db: self.output.value() as f64,
@@ -446,7 +442,15 @@ mod tests {
         assert_eq!(cutoff.default_plain_value(), 1000.0);
         assert_eq!(cutoff.preview_plain(0.0), 20.0);
         assert_eq!(cutoff.preview_plain(1.0), 20_000.0);
-        assert_eq!(params.filter_type.value(), TypeParam::Lowpass);
+        assert_eq!(params.mode.value(), 0.0);
+        assert!(!params.bp.value());
+        let mode = &params.mode;
+        let shown: Vec<String> = [0.0, 0.25, 0.5, 1.0]
+            .iter()
+            .map(|&v| mode.normalized_value_to_string(v, false))
+            .collect();
+        assert_eq!(shown, ["LP", "0.25", "Notch", "HP"]);
+        assert_eq!(mode.string_to_normalized_value("Notch"), Some(0.5));
     }
 
     #[test]
@@ -459,10 +463,18 @@ mod tests {
         assert_eq!(params.drive.preview_plain(1.0), 24.0);
         assert_eq!(params.output.preview_plain(0.0), -12.0);
         assert_eq!(params.output.preview_plain(1.0), 12.0);
-        assert_eq!(params.character.value(), 1.0);
-        assert_eq!(params.character.preview_plain(0.0), 0.25);
-        assert_eq!(params.character.preview_plain(1.0), 4.0);
-        assert!((params.character.preview_plain(0.5) - 1.0).abs() < 1e-4);
+        let character = &params.character;
+        assert_eq!(character.value(), 2.0);
+        assert_eq!(character.default_plain_value(), 2.0);
+        assert_eq!(character.preview_plain(0.0), 1.0);
+        assert_eq!(character.preview_plain(1.0), 3.0);
+        // Logarithmic: at x of the knob's travel, 3^x, to within 3 % of the travel.
+        for i in 0..=100 {
+            let x = i as f32 / 100.0;
+            let knob = character.preview_normalized(3f32.powf(x));
+            assert!((knob - x).abs() < 0.03, "{x}: {knob}");
+        }
+        assert!(!character.flags().contains(ParamFlags::NON_AUTOMATABLE));
         assert!(params
             .oversampling
             .flags()
@@ -476,16 +488,6 @@ mod tests {
 
     #[test]
     fn the_buttons_map_to_the_engines_settings() {
-        let types: Vec<FilterType> = TypeParam::ALL.iter().map(|t| t.filter_type()).collect();
-        assert_eq!(
-            types,
-            [
-                FilterType::Lowpass,
-                FilterType::Bandpass,
-                FilterType::Highpass,
-                FilterType::Notch
-            ]
-        );
         assert_eq!(
             ModelParam::ALL.map(|m| m.model()),
             [Model::Clean, Model::Ota]

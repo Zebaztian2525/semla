@@ -31,7 +31,11 @@ use serde_json::{Map, Value};
 /// - 2 (Semla 0.2.0): none still. The parameters Model, Drive, Output and Oversampling are new;
 ///   in a version 1 project they are what 0.1.0 did: Clean, 0 dB, 0 dB, 1×
 ///   ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 2;
+/// - 3 (Semla 0.3.0): none still. The parameter Type is gone, replaced by Mode (0–1) and BP
+///   (on/off); Character is permanent, 1–3 (in 0.2 0.25–4, for listening). A version 2 project
+///   gets the Mode and BP that give its type exactly, and keeps its Character, held to 1–3
+///   ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 3;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -48,6 +52,11 @@ fn saved_version(field: &str) -> u32 {
 ///   0 dB, Oversampling 1× (new instances start in OTA at 2×). With these the engine gives exactly
 ///   0.1.0's samples (`engine` tests).
 ///
+/// - Version 2 → 3: the type becomes Mode and BP: low-pass Mode 0, notch Mode 0.5, high-pass
+///   Mode 1, band-pass BP on (Mode 0). These give exactly the old type's samples (`engine`
+///   tests). Character is kept, held to 1–3; a state without one (version 1) gets 0.2's 1, which
+///   it had (it opens in the clean model, where Character does nothing).
+///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
     let Some(version) = state.fields.get("state").map(|field| saved_version(field)) else {
@@ -62,6 +71,30 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
         ] {
             state.params.entry(id.into()).or_insert(value);
         }
+    }
+    if version < 3 {
+        // 0.1 and 0.2 started in low-pass: a state saved without a type had that.
+        let (mode, bp) = match state.params.remove("type") {
+            Some(ParamValue::String(t)) if t == "notch" => (0.5, false),
+            Some(ParamValue::String(t)) if t == "highpass" => (1.0, false),
+            Some(ParamValue::String(t)) if t == "bandpass" => (0.0, true),
+            _ => (0.0, false),
+        };
+        state
+            .params
+            .entry("mode".into())
+            .or_insert(ParamValue::F32(mode));
+        state
+            .params
+            .entry("bp".into())
+            .or_insert(ParamValue::Bool(bp));
+        let character = match state.params.get("character") {
+            Some(ParamValue::F32(c)) => c.clamp(crate::MIN_CHARACTER, crate::MAX_CHARACTER),
+            _ => 1.0,
+        };
+        state
+            .params
+            .insert("character".into(), ParamValue::F32(character));
     }
 }
 
@@ -106,9 +139,9 @@ impl State {
 }
 
 /// Convert an older saved state to the current field layout. Fields are then read leniently, so a
-/// migration only has to deal with fields whose name or meaning changed. Versions 1 and 2 have no
+/// migration only has to deal with fields whose name or meaning changed. Versions 1 to 3 have no
 /// fields: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 3 { … }`.
+/// here as `if version < 4 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -137,7 +170,7 @@ mod tests {
     #[test]
     fn a_state_round_trips_with_its_version() {
         let json = serde_json::to_string(&State::default()).unwrap();
-        assert_eq!(json, r#"{"version":2}"#);
+        assert_eq!(json, r#"{"version":3}"#);
         assert_eq!(load(&json), State::default());
     }
 
@@ -145,49 +178,78 @@ mod tests {
         serde_json::from_str(json).expect("a saved plugin state")
     }
 
-    /// A project saved by Semla 0.1.0 (state version 1): the parameters it had are kept, the new
-    /// ones are set to what 0.1.0 did, and the state field is saved again as the current version.
-    #[test]
-    fn version_1_gets_the_clean_model_no_drive_and_no_oversampling() {
-        let mut saved = fixture(include_str!("../tests/fixtures/state-version1.json"));
-        assert_eq!(saved_version(&saved.fields["state"]), 1);
-        let before = saved.params.clone();
+    /// A saved project brought up to date: the parameters in its `.expected-params.json` get
+    /// those values (`null`: the parameter is gone), every other one it had is unchanged, and the
+    /// state field is saved again as its `.expected.json`.
+    fn migrates_as_expected(saved: &str, expected_params: &str, expected: &str, version: u32) {
+        let mut saved = fixture(saved);
+        assert_eq!(saved_version(&saved.fields["state"]), version);
+        let before: Value =
+            serde_json::from_str(&serde_json::to_string(&saved.params).unwrap()).unwrap();
         migrate_plugin_state(&mut saved);
-        let expected: Map<String, Value> = serde_json::from_str(include_str!(
-            "../tests/fixtures/state-version1.expected-params.json"
-        ))
-        .unwrap();
-        let params = serde_json::to_value(&saved.params).unwrap();
-        for (id, value) in &expected {
-            assert_eq!(&params[id], value, "{id}");
+        let mut expected_params: Map<String, Value> =
+            serde_json::from_str(expected_params).unwrap();
+        // (What it sounds like is state_compat.py's to check.)
+        expected_params.remove("sounds");
+        // (Through text, as nih-plug saves it: an f32 1.6 is 1.6, not 1.600000023841858.)
+        let params: Value =
+            serde_json::from_str(&serde_json::to_string(&saved.params).unwrap()).unwrap();
+        for (id, value) in &expected_params {
+            match value {
+                Value::Null => assert!(params.get(id).is_none(), "{id} is still there"),
+                value => assert_eq!(&params[id], value, "{id}"),
+            }
         }
-        // What was saved is unchanged.
-        for (id, value) in &before {
-            assert_eq!(
-                serde_json::to_value(value).unwrap(),
-                params[id],
-                "{id} changed"
-            );
+        for (id, value) in before.as_object().unwrap() {
+            if !expected_params.contains_key(id) {
+                assert_eq!(value, &params[id], "{id} changed");
+            }
         }
         let state = load(&saved.fields["state"]);
-        let expected: Value = serde_json::from_str(include_str!(
-            "../tests/fixtures/state-version1.expected.json"
-        ))
-        .unwrap();
+        let expected: Value = serde_json::from_str(expected).unwrap();
         assert_eq!(serde_json::to_value(&state).unwrap(), expected);
     }
+
+    macro_rules! fixture_test {
+        ($name:ident, $file:literal, $version:expr) => {
+            #[test]
+            fn $name() {
+                migrates_as_expected(
+                    include_str!(concat!("../tests/fixtures/state-", $file, ".json")),
+                    include_str!(concat!(
+                        "../tests/fixtures/state-",
+                        $file,
+                        ".expected-params.json"
+                    )),
+                    include_str!(concat!("../tests/fixtures/state-", $file, ".expected.json")),
+                    $version,
+                );
+            }
+        };
+    }
+
+    // Semla 0.1.0 (version 1, band-pass): Clean, no Drive, 1×, and through version 2 its type
+    // as Mode and BP.
+    fixture_test!(version_1_opens_as_0_1_0_sounded, "version1", 1);
+    // Semla 0.2.0 (version 2): the type as Mode and BP, Character kept or held to 1–3.
+    fixture_test!(version_2_lowpass_becomes_mode_0, "version2-lowpass", 2);
+    fixture_test!(version_2_notch_becomes_mode_half, "version2-notch", 2);
+    fixture_test!(version_2_highpass_becomes_mode_1, "version2-highpass", 2);
+    fixture_test!(version_2_bandpass_becomes_bp_on, "version2-bandpass", 2);
 
     /// A state of the current version: nothing changes (a parameter the user set stays).
     #[test]
     fn a_current_state_is_left_alone() {
-        let json = r#"{"version":"0.2.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0}},
-            "fields":{"state":"{\"version\":2}"}}"#;
+        let json = r#"{"version":"0.3.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
+            "character":{"f32":2.5}},"fields":{"state":"{\"version\":3}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
         assert_eq!(params["model"]["string"], "ota");
         assert_eq!(params["drive"]["f32"], 12.0);
+        assert_eq!(params["character"]["f32"], 2.5);
         assert!(params.get("oversampling").is_none());
+        assert!(params.get("mode").is_none());
     }
 
     #[test]

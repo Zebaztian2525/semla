@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 – Unreleased
+
+- Mode, SEM style, instead of the four type buttons: a knob from low-pass (0) through notch
+  (0.5) to high-pass (1), mixing the two outputs (`a·LP + b·HP`, full level in the middle),
+  gliding per sample so it can be modulated fast; and a BP switch for the band-pass (Mode
+  ignored), crossfading over 20 ms.
+- Character is permanent and automatable: 1–3, logarithmic, 2 for new instances.
+- A RESPONSE panel: the filter's low-level frequency response, drawn from the settings.
+- Projects saved with 0.2 (and 0.1) open as they were: their type as Mode and BP (LP 0,
+  Notch 0.5, HP 1, BP on), bit for bit the same sound; Character kept, held to 1–3. The old
+  Type parameter is gone: its automation in a project doesn't carry over.
+- `measure`: `--mode`, `--bp`; the theory column is the curve the window draws.
+
 ## 0.2.0 – Unreleased
 
 - A second filter model, OTA: the saturation at the integrators' inputs, as in the original

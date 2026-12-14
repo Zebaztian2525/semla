@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::analysis::{aliasing_db, db, measured_db_of, thd};
-use crate::filter::StereoFilter;
+use crate::filter::{FilterType, StereoFilter};
+use crate::ota::OtaSvf;
+use crate::response::Curve;
 use std::f64::consts::PI;
 
 const FS: f64 = 48_000.0;
@@ -26,22 +28,30 @@ fn as_0_1_0(cutoff: f64, resonance: f64, filter_type: FilterType) -> Settings {
     Settings {
         cutoff,
         resonance,
-        filter_type,
         model: Model::Clean,
         drive_db: 0.0,
         output_db: 0.0,
-        character: crate::ota::HEADROOM,
+        ..Settings::default()
     }
+    .with_type(filter_type)
 }
 
 /// With 0.1.0's settings the engine gives 0.1.0's samples, bit for bit: its filter driven the
 /// way 0.1.0's `process` drove it (settings per block, the resonance held at 0.98), with the
-/// cutoff, resonance and type changing between blocks.
+/// cutoff and resonance changing between blocks; each type (as the migration's Mode and BP) on
+/// its own. (A change of type itself no longer exists: Mode glides, BP crossfades.)
 #[test]
 fn a_0_1_0_project_sounds_exactly_as_before() {
+    for filter_type in FilterType::ALL {
+        a_0_1_0_project_of_one_type_sounds_exactly_as_before(filter_type);
+    }
+}
+
+fn a_0_1_0_project_of_one_type_sounds_exactly_as_before(filter_type: FilterType) {
     let mut rng = Lcg(11);
     let mut old = StereoFilter::new(FS, 1000.0);
-    let mut new = Engine::new(FS, Factor::X1, as_0_1_0(1000.0, 0.0, FilterType::Lowpass));
+    let mut new = Engine::new(FS, Factor::X1, as_0_1_0(1000.0, 0.0, filter_type));
+    old.set(1000.0, 0.0, filter_type);
     old.reset(1000.0);
     new.reset();
     let mut differences = 0;
@@ -49,7 +59,6 @@ fn a_0_1_0_project_sounds_exactly_as_before() {
         // Every 20 blocks new settings, knob values as the host gives them (f32).
         let cutoff = (20.0 * 1000.0_f64.powf(rng.next())) as f32;
         let knob = rng.next() as f32;
-        let filter_type = FilterType::ALL[block / 20 % 4];
         let (cutoff, knob) = if block % 20 == 0 {
             (cutoff, knob)
         } else {
@@ -71,7 +80,276 @@ fn a_0_1_0_project_sounds_exactly_as_before() {
             }
         }
     }
-    assert_eq!(differences, 0);
+    assert_eq!(differences, 0, "{filter_type:?}");
+}
+
+/// Mode 0, 0.5 and 1, and BP, are exactly the old types' outputs (low-pass, notch, high-pass,
+/// band-pass), bit for bit, in both models: the mix is the same arithmetic as the old type's.
+/// (`tests/state_compat.py --compare` plays 0.2's own build against this one as well.)
+#[test]
+fn mode_0_half_1_and_bp_are_the_old_types_exactly() {
+    for model in [Model::Clean, Model::Ota] {
+        for filter_type in FilterType::ALL {
+            let mut rng = Lcg(5);
+            let (mut by_type, mut by_taps) =
+                (crate::filter::Svf::new(FS), crate::filter::Svf::new(FS));
+            let (mut ota_type, mut ota_taps) = (OtaSvf::new(FS), OtaSvf::new(FS));
+            for f in [&mut by_type, &mut by_taps] {
+                f.set_cutoff(700.0);
+                f.set_resonance(0.9);
+                f.set_type(filter_type);
+                f.reset();
+            }
+            for f in [&mut ota_type, &mut ota_taps] {
+                f.set_cutoff(700.0);
+                f.set_resonance(0.9);
+                f.set_type(filter_type);
+                f.reset();
+            }
+            let settings = Settings::default().with_type(filter_type);
+            let mix = Mix::new(settings.mode, if settings.bp { 1.0 } else { 0.0 });
+            for _ in 0..20_000 {
+                // Loud: the saturation at work.
+                let x = 4.0 * (rng.next() - 0.5);
+                let (a, b) = match model {
+                    Model::Clean => (by_type.process(x), mix.apply(by_taps.taps(x))),
+                    Model::Ota => (ota_type.process(x), mix.apply(ota_taps.taps(x))),
+                };
+                assert_eq!(a.to_bits(), b.to_bits(), "{model:?} {filter_type:?}");
+            }
+        }
+    }
+}
+
+/// Mode between its points is the mix `a·LP + b·HP` the response says, at low level: at 0.25
+/// and 0.75 the measured response is the theory's within 0.1 dB, in both models.
+#[test]
+fn mode_between_is_the_theorys_mix() {
+    for model in [Model::Clean, Model::Ota] {
+        for mode in [0.25, 0.75] {
+            for (cutoff, resonance) in [(300.0, 0.0), (1000.0, 0.7), (5000.0, 0.95)] {
+                let curve = Curve {
+                    model,
+                    cutoff,
+                    resonance,
+                    mode,
+                    bp: false,
+                    rate: FS,
+                };
+                let frequencies: Vec<f64> = [0.1, 0.3, 0.7, 0.9, 1.0, 1.1, 1.5, 3.0, 4.0]
+                    .iter()
+                    .map(|r| (r * cutoff).round())
+                    .filter(|&hz| hz < 20_000.0)
+                    .collect();
+                let measured = crate::analysis::measured_curve_db(&curve, &frequencies);
+                for (hz, m) in frequencies.iter().zip(measured) {
+                    let theory = curve.db_at(*hz);
+                    assert!(
+                        (m - theory).abs() < 0.1,
+                        "{model:?} mode {mode} fc {cutoff} r {resonance} at {hz}: {m} vs {theory}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Mode swept 0 → 1 → 0 in 10 ms (an LFO at 100 Hz, as the host sends it: a value per 32
+/// samples) under a sine doesn't click: the biggest step between two samples is hardly more
+/// than with a slow sweep (1 s).
+#[test]
+fn a_fast_mode_sweep_doesnt_click() {
+    let biggest_step = |sweep_seconds: f64, model: Model| {
+        let settings = Settings {
+            cutoff: 1000.0,
+            resonance: 0.5,
+            model,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, Factor::X2, settings);
+        let sweep = (sweep_seconds * FS) as usize;
+        let mut last: Option<f64> = None;
+        let mut biggest = 0.0_f64;
+        let mut reached = 0.0_f64;
+        // Settle, then sweep up and down, then settle again.
+        let n = FS as usize / 2 + sweep + 2400;
+        for i in 0..n {
+            if i % 32 == 0 {
+                let t = i.saturating_sub(FS as usize / 2) as f64 / sweep as f64;
+                let mode = if t < 0.5 {
+                    2.0 * t
+                } else {
+                    (2.0 - 2.0 * t).max(0.0)
+                };
+                engine.set(Settings { mode, ..settings });
+            }
+            let x = 0.5 * (2.0 * PI * 440.0 * i as f64 / FS).sin();
+            let y = engine.process(x, x).0;
+            reached = reached.max(engine.mixer.mode.value);
+            if i > FS as usize / 4 {
+                if let Some(last) = last {
+                    biggest = biggest.max((y - last).abs());
+                }
+            }
+            last = Some(y);
+        }
+        (biggest, reached)
+    };
+    for model in [Model::Clean, Model::Ota] {
+        let ((fast, reached), (slow, _)) = (biggest_step(0.01, model), biggest_step(1.0, model));
+        // The glide follows: the fast sweep gets (nearly) all the way.
+        assert!(reached > 0.9, "{model:?}: Mode only reached {reached}");
+        // Mode jumping 0 → 1 at once (no glide): the click the glide prevents.
+        let jump = {
+            let settings = Settings {
+                cutoff: 1000.0,
+                resonance: 0.5,
+                model,
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, Factor::X2, settings);
+            let mut ys = vec![];
+            for i in 0..FS as usize / 2 {
+                if i == FS as usize / 4 + 7 {
+                    engine.set(Settings {
+                        mode: 1.0,
+                        ..settings
+                    });
+                    engine.mixer.jump();
+                }
+                ys.push(
+                    engine
+                        .process(0.5 * (2.0 * PI * 440.0 * i as f64 / FS).sin(), 0.0)
+                        .0,
+                );
+            }
+            ys.windows(2)
+                .skip(FS as usize / 8)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f64::max)
+        };
+        eprintln!(
+            "{model:?}: biggest step, Mode 0→1→0 in 10 ms {fast:.4} (Mode reached {reached:.3}), \
+             in 1 s {slow:.4}; a jump without the glide {jump:.4}"
+        );
+        assert!(fast < 1.25 * slow, "{model:?}: {fast} vs {slow}");
+        // A jump 0 → 1 with the glide (as the host sends a jump).
+        let glided = {
+            let settings = Settings {
+                cutoff: 1000.0,
+                resonance: 0.5,
+                model,
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, Factor::X2, settings);
+            let mut ys = vec![];
+            for i in 0..FS as usize / 2 {
+                if i == FS as usize / 4 + 7 {
+                    engine.set(Settings {
+                        mode: 1.0,
+                        ..settings
+                    });
+                }
+                ys.push(
+                    engine
+                        .process(0.5 * (2.0 * PI * 440.0 * i as f64 / FS).sin(), 0.0)
+                        .0,
+                );
+            }
+            ys.windows(2)
+                .skip(FS as usize / 8)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f64::max)
+        };
+        eprintln!("{model:?}: a jump 0 → 1 with the glide: biggest step {glided:.4}");
+        assert!(glided < 1.25 * slow, "{model:?}: {glided} vs {slow}");
+        assert!(
+            jump > 2.0 * fast,
+            "{model:?}: the test can't see a click ({jump})"
+        );
+    }
+}
+
+/// BP on and off fades over 20 ms: no click.
+#[test]
+fn bp_on_and_off_doesnt_click() {
+    for model in [Model::Clean, Model::Ota] {
+        let settings = Settings {
+            cutoff: 1000.0,
+            resonance: 0.5,
+            model,
+            mode: 1.0,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, Factor::X2, settings);
+        let mut ys = vec![];
+        for i in 0..FS as usize {
+            if i % 4800 == 0 {
+                engine.set(Settings {
+                    bp: (i / 4800) % 2 == 1,
+                    ..settings
+                });
+            }
+            ys.push(
+                engine
+                    .process(0.5 * (2.0 * PI * 440.0 * i as f64 / FS).sin(), 0.0)
+                    .0,
+            );
+        }
+        let steps: Vec<f64> = ys.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        let during = steps[100..].iter().cloned().fold(0.0, f64::max);
+        let steady_hp = steps[2400..4800].iter().cloned().fold(0.0, f64::max);
+        let steady_bp = steps[7200..9600].iter().cloned().fold(0.0, f64::max);
+        eprintln!("{model:?}: biggest step with BP switching {during:.4}, steady HP {steady_hp:.4}, BP {steady_bp:.4}");
+        assert!(during < 1.1 * steady_hp.max(steady_bp), "{model:?}");
+    }
+}
+
+/// The curve in the window is what the plugin does at a low level: sines at −80 dBFS through the
+/// whole engine (what `measure` prints at `--level -80`) within 0.1 dB of it. (With Drive in the
+/// OTA cases: compensated. The clean model saturates its states early, so it gets none.)
+#[test]
+fn the_curve_is_what_the_engine_does_at_a_low_level() {
+    for (model, factor, cutoff, resonance, mode, bp, drive_db) in [
+        (Model::Ota, Factor::X2, 800.0, 0.8, 0.0, false, 12.0),
+        (Model::Ota, Factor::X1, 2000.0, 0.5, 0.3, false, 12.0),
+        (Model::Clean, Factor::X2, 1200.0, 0.6, 0.5, false, 0.0),
+        (Model::Clean, Factor::X1, 500.0, 0.9, 0.8, false, 0.0),
+        (Model::Ota, Factor::X4, 3000.0, 0.95, 1.0, false, 12.0),
+        (Model::Ota, Factor::X2, 600.0, 0.7, 0.5, true, 12.0),
+    ] {
+        let settings = Settings {
+            cutoff,
+            resonance,
+            model,
+            mode,
+            bp,
+            drive_db,
+            ..Settings::default()
+        };
+        let curve = Curve {
+            model,
+            cutoff,
+            resonance,
+            mode,
+            bp,
+            rate: FS * factor.times() as f64,
+        };
+        let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
+        let got =
+            crate::analysis::sines_through_engine_db(settings, factor, FS, &frequencies, 1e-4);
+        for (hz, got) in frequencies.iter().zip(got) {
+            let expected = curve.db_at(*hz);
+            // (Deep in a notch or far down a slope the sine is lost among the others' traces:
+            // only where the curve is above −40 dB.)
+            if expected > -40.0 {
+                assert!(
+                    (got - expected).abs() < 0.1,
+                    "{curve:?} at {hz} Hz: engine {got:.3} dB, curve {expected:.3} dB"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -225,7 +503,7 @@ fn oversampling_reduces_aliasing() {
     let settings = Settings {
         cutoff: 2000.0,
         resonance: 0.5,
-        filter_type: FilterType::Highpass,
+        mode: 1.0,
         drive_db: 24.0,
         ..Settings::default()
     };
@@ -264,7 +542,8 @@ fn full_drive_at_full_resonance_stays_finite_and_under_the_ceiling() {
                 if i % 64 == 0 {
                     settings.cutoff = 20.0 * 1000.0_f64.powf(rng.next());
                     if i % 4096 == 0 {
-                        settings.filter_type = FilterType::ALL[(i / 4096) % 4];
+                        settings.mode = rng.next();
+                        settings.bp = (i / 4096) % 3 == 0;
                     }
                     if i % 16384 == 0 && i > 0 {
                         settings.model = match settings.model {
@@ -402,16 +681,13 @@ fn character_changes_only_the_ota_model() {
         };
         thd(settings, Factor::X2, FS, 220.0, 0.5)
     };
-    let ota: Vec<f64> = [0.25, 1.0, 4.0]
-        .iter()
-        .map(|&c| at(Model::Ota, c))
-        .collect();
+    let ota: Vec<f64> = [1.0, 2.0, 3.0].iter().map(|&c| at(Model::Ota, c)).collect();
     eprintln!(
-        "OTA THD at Character 0.25 / 1 / 4: {:.3} / {:.3} / {:.3} %",
+        "OTA THD at Character 1 / 2 / 3: {:.3} / {:.3} / {:.3} %",
         100.0 * ota[0],
         100.0 * ota[1],
         100.0 * ota[2]
     );
-    assert!(ota[0] > 2.0 * ota[1] && ota[1] > 2.0 * ota[2], "{ota:?}");
-    assert_eq!(at(Model::Clean, 0.25), at(Model::Clean, 4.0));
+    assert!(ota[0] > 2.0 * ota[1] && ota[1] > 1.5 * ota[2], "{ota:?}");
+    assert_eq!(at(Model::Clean, 1.0), at(Model::Clean, 3.0));
 }

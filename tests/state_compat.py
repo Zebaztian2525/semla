@@ -3,7 +3,14 @@ CLAP (clap.state), save it again and check that the parameters survived and that
 state field is what `state-NAME.expected.json` says (and, if there is one, that the parameters
 in `state-NAME.expected-params.json` have those values: ones an older state didn't have).
 
-usage: python3 tests/state_compat.py target/bundled/Semla.clap
+A parameter `null` in `.expected-params.json` must be gone (one the migration replaced).
+
+With `--compare OLD.clap` (a build of the version that saved the fixtures of one version) it
+also plays the same signal through both plugins, each with the fixture loaded, and checks that
+the new one sounds bit for bit as the old one did; except where the fixture's
+`.expected-params.json` changes a value on purpose (`"sounds": "different"` in it, with why).
+
+usage: python3 tests/state_compat.py target/bundled/Semla.clap [--compare OLD.clap [--only PREFIX]]
 (on macOS: .../Semla.clap/Contents/MacOS/Semla)
 """
 import ctypes as C
@@ -68,6 +75,37 @@ Write = C.CFUNCTYPE(C.c_int64, C.POINTER(OStream), C.c_void_p, C.c_uint64)
 IStream._fields_ = [("ctx", C.c_void_p), ("read", Read)]
 OStream._fields_ = [("ctx", C.c_void_p), ("write", Write)]
 
+class AudioBuffer(C.Structure):
+    _fields_ = [
+        ("data32", C.POINTER(C.POINTER(C.c_float))), ("data64", C.c_void_p),
+        ("channel_count", C.c_uint32), ("latency", C.c_uint32), ("constant_mask", C.c_uint64),
+    ]
+
+class InEvents(C.Structure):
+    pass
+
+class OutEvents(C.Structure):
+    pass
+
+Size = C.CFUNCTYPE(C.c_uint32, C.POINTER(InEvents))
+Get = C.CFUNCTYPE(C.c_void_p, C.POINTER(InEvents), C.c_uint32)
+Push = C.CFUNCTYPE(C.c_bool, C.POINTER(OutEvents), C.c_void_p)
+InEvents._fields_ = [("ctx", C.c_void_p), ("size", Size), ("get", Get)]
+OutEvents._fields_ = [("ctx", C.c_void_p), ("try_push", Push)]
+
+class Process(C.Structure):
+    _fields_ = [
+        ("steady_time", C.c_int64), ("frames_count", C.c_uint32), ("transport", C.c_void_p),
+        ("audio_inputs", C.POINTER(AudioBuffer)), ("audio_outputs", C.POINTER(AudioBuffer)),
+        ("audio_inputs_count", C.c_uint32), ("audio_outputs_count", C.c_uint32),
+        ("in_events", C.POINTER(InEvents)), ("out_events", C.POINTER(OutEvents)),
+    ]
+
+Activate = C.CFUNCTYPE(C.c_bool, PP, C.c_double, C.c_uint32, C.c_uint32)
+Simple = C.CFUNCTYPE(C.c_bool, PP)
+Deactivate = C.CFUNCTYPE(None, PP)
+ProcessFn = C.CFUNCTYPE(C.c_int32, PP, C.POINTER(Process))
+
 class State(C.Structure):
     _fields_ = [
         ("save", C.CFUNCTYPE(C.c_bool, PP, C.POINTER(OStream))),
@@ -76,8 +114,9 @@ class State(C.Structure):
 
 
 
-def load_and_save(plugin_path, state_json):
-    """Load `state_json` into a fresh plugin instance through clap.state and return what it saves."""
+def load_and_save(plugin_path, state_json, play=None):
+    """Load `state_json` into a fresh plugin instance through clap.state and return what it saves
+    (and, with `play` a list of (left, right) blocks, the plugin's output for them as bytes)."""
     lib = C.CDLL(plugin_path)
     entry = Entry.in_dll(lib, "clap_entry")
     assert entry.init(plugin_path.encode())
@@ -112,24 +151,85 @@ def load_and_save(plugin_path, state_json):
     writer = Write(write)
     assert state.contents.save(plugin, C.byref(OStream(None, writer)))
     (length,) = struct.unpack("<Q", out[:8])
+    played = play_through(plugin, play) if play is not None else None
     plugin.contents.destroy(plugin)
     entry.deinit()
-    return json.loads(out[8:8 + length])
+    saved = json.loads(out[8:8 + length])
+    return saved if play is None else (saved, played)
+
+
+RATE, BLOCK = 48000.0, 512
+
+
+def test_signal(seconds=1.5):
+    """A stereo test signal, in blocks: a sawtooth sweeping 55–880 Hz on the left, noise from a
+    fixed generator on the right, both at about −6 dBFS, and a stretch of silence at the end."""
+    import math
+    n = int(RATE * seconds)
+    left, right, seed, phase = [], [], 12345, 0.0
+    for i in range(n):
+        hz = 55.0 * 16 ** (i / n)
+        phase = (phase + hz / RATE) % 1.0
+        seed = (seed * 1103515245 + 12345) % 2 ** 31
+        loud = i < n * 0.8
+        left.append((phase * 2 - 1) * 0.5 if loud else 0.0)
+        right.append((seed / 2 ** 30 - 1) * 0.5 if loud else 0.0)
+    return [(left[i:i + BLOCK], right[i:i + BLOCK]) for i in range(0, n, BLOCK)]
+
+
+def play_through(plugin, blocks):
+    """Process `blocks` (no events) and return the output, as float32 bytes."""
+    p = plugin.contents
+    assert C.cast(p.activate, Activate)(plugin, RATE, 1, BLOCK)
+    assert C.cast(p.start_processing, Simple)(plugin)
+    no_events = InEvents(None, Size(lambda l: 0), Get(lambda l, i: None))
+    sink = OutEvents(None, Push(lambda l, e: True))
+    out = bytearray()
+    steady = 0
+    for left, right in blocks:
+        frames = len(left)
+        ins = [(C.c_float * frames)(*left), (C.c_float * frames)(*right)]
+        outs = [(C.c_float * frames)(), (C.c_float * frames)()]
+        in_ptrs = (C.POINTER(C.c_float) * 2)(*[C.cast(b, C.POINTER(C.c_float)) for b in ins])
+        out_ptrs = (C.POINTER(C.c_float) * 2)(*[C.cast(b, C.POINTER(C.c_float)) for b in outs])
+        audio_in = AudioBuffer(in_ptrs, None, 2, 0, 0)
+        audio_out = AudioBuffer(out_ptrs, None, 2, 0, 0)
+        process = Process(steady, frames, None, C.pointer(audio_in), C.pointer(audio_out), 1, 1,
+                          C.pointer(no_events), C.pointer(sink))
+        status = C.cast(p.process, ProcessFn)(plugin, C.byref(process))
+        assert status != 0, "process failed"
+        for b in outs:
+            out.extend(bytes(b))
+        steady += frames
+    C.cast(p.stop_processing, Deactivate)(plugin)
+    C.cast(p.deactivate, Deactivate)(plugin)
+    return bytes(out)
 
 
 
 def main():
-    plugin_path = sys.argv[1]
+    args = sys.argv[1:]
+    plugin_path = args.pop(0)
+    old_path = args[args.index("--compare") + 1] if "--compare" in args else None
+    only = args[args.index("--only") + 1] if "--only" in args else ""
     fixtures = Path(__file__).parent / "fixtures"
     failures = 0
+    blocks = test_signal() if old_path else None
     for fixture in sorted(fixtures.glob("state-*.json")):
         if ".expected" in fixture.name:
             continue
+        params_file = fixture.with_name(fixture.stem + ".expected-params.json")
+        changed = json.loads(params_file.read_bytes()) if params_file.exists() else {}
+        sounds = changed.pop("sounds", "the same")
         before = json.loads(fixture.read_bytes())
-        after = load_and_save(plugin_path, fixture.read_bytes())
+        if old_path and fixture.name.startswith(only):
+            after, new_sound = load_and_save(plugin_path, fixture.read_bytes(), blocks)
+            _, old_sound = load_and_save(old_path, fixture.read_bytes(), blocks)
+        else:
+            after, new_sound, old_sound = load_and_save(plugin_path, fixture.read_bytes()), None, None
         problems = []
         for key, value in before["params"].items():
-            if after["params"].get(key) != value:
+            if key not in changed and after["params"].get(key) != value:
                 problems.append(f"param {key}: {value} -> {after['params'].get(key)}")
         expected_file = fixture.with_name(fixture.stem + ".expected.json")
         if expected_file.exists():
@@ -139,14 +239,26 @@ def main():
                 problems.append(f"state: {state}, expected {expected}")
         else:
             problems.append(f"no {expected_file.name}")
-        # Parameters an older state doesn't have, set by the migration (Plugin::filter_state).
-        params_file = fixture.with_name(fixture.stem + ".expected-params.json")
-        if params_file.exists():
-            for key, value in json.loads(params_file.read_bytes()).items():
-                if after["params"].get(key) != value:
-                    problems.append(f"param {key}: {after['params'].get(key)}, expected {value}")
+        # Parameters the migration sets, changes or removes (Plugin::filter_state).
+        for key, value in changed.items():
+            if after["params"].get(key) != value:
+                problems.append(f"param {key}: {after['params'].get(key)}, expected {value}")
+        note = ""
+        if old_sound is not None:
+            same = old_sound == new_sound
+            peak = max(abs(x) for x in struct.unpack(f"<{len(new_sound) // 4}f", new_sound))
+            if sounds == "the same":
+                note = f"  (sound: bit-identical to the old build, {len(new_sound) // 8} frames, " \
+                       f"peak {peak:.3f})" if same else ""
+                if not same:
+                    a = struct.unpack(f"<{len(old_sound) // 4}f", old_sound)
+                    b = struct.unpack(f"<{len(new_sound) // 4}f", new_sound)
+                    worst = max(abs(x - y) for x, y in zip(a, b))
+                    problems.append(f"sound differs from the old build (largest difference {worst:.3g})")
+            else:
+                note = f"  (sound: {'the same' if same else 'differs'}, as expected: {sounds})"
         status = "ok" if not problems else "FAIL"
-        print(f"{status:4} {fixture.name}")
+        print(f"{status:4} {fixture.name}{note}")
         for problem in problems:
             print("     ", problem)
         failures += bool(problems)

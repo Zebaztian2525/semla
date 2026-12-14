@@ -135,6 +135,14 @@ impl Fade {
     }
 }
 
+/// The Mode knob's mix of the low-pass and the high-pass (SEM style): `(a, b)` in
+/// `a·LP + b·HP`, with `a = min(1, 2·(1 − mode))`, `b = min(1, 2·mode)`. Mode 0 is the low-pass,
+/// 0.5 the notch (LP + HP, at full level), 1 the high-pass, exactly.
+pub fn mode_weights(mode: f64) -> (f64, f64) {
+    let mode = mode.clamp(0.0, 1.0);
+    ((2.0 * (1.0 - mode)).min(1.0), (2.0 * mode).min(1.0))
+}
+
 /// One channel of the filter at a fixed cutoff (set it with [`Svf::set_cutoff`]; [`Cutoff`]
 /// smooths it).
 #[derive(Debug, Clone)]
@@ -202,9 +210,27 @@ impl Svf {
         self.s = s;
     }
 
-    /// One sample (`oberheimBlock`'s loop body).
+    /// One sample (`oberheimBlock`'s loop body): the output of the type set.
     #[inline]
     pub fn process(&mut self, x: f64) -> f64 {
+        let [hp, bp, lp] = self.taps(x);
+        let taps = self.filter_type.taps();
+        if self.fade.at < 1.0 {
+            self.fade.output(taps, [hp, bp, lp])
+        } else {
+            match self.filter_type {
+                FilterType::Bandpass => bp,
+                FilterType::Highpass => hp,
+                FilterType::Notch => hp + lp,
+                FilterType::Lowpass => lp,
+            }
+        }
+    }
+
+    /// One sample, all three outputs: [high-pass, band-pass, low-pass] (the plugin mixes them
+    /// itself, see `engine`). The type and its fade are not used.
+    #[inline]
+    pub fn taps(&mut self, x: f64) -> [f64; 3] {
         let (g, r, s) = (self.g, self.r, &mut self.s);
         // Implicit solve for the high-pass (zero-delay feedback).
         let hp = (x - 2.0 * r * s[0] - g * s[0] - s[1]) / (1.0 + 2.0 * r * g + g * g);
@@ -222,17 +248,7 @@ impl Svf {
         if s[0].abs() + s[1].abs() < DENORMAL {
             *s = [0.0; 2];
         }
-        let taps = self.filter_type.taps();
-        if self.fade.at < 1.0 {
-            self.fade.output(taps, [hp, bp, lp])
-        } else {
-            match self.filter_type {
-                FilterType::Bandpass => bp,
-                FilterType::Highpass => hp,
-                FilterType::Notch => hp + lp,
-                FilterType::Lowpass => lp,
-            }
-        }
+        [hp, bp, lp]
     }
 }
 

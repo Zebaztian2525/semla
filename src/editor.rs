@@ -1,7 +1,8 @@
 //! The window: a title strip (the kind of plugin, the name, help tips and the language), then the
-//! FILTER panel with the Cutoff, Resonance, Drive and Output knobs, the type buttons, the model
-//! and the oversampling, and the SCOPE panel: an
-//! oscilloscope of the output over the input, and under it the input's pitch and the levels.
+//! FILTER panel (the Cutoff, Resonance and Mode knobs and the BP switch; the Drive, Character
+//! and Output knobs; the model and the oversampling), and beside it the RESPONSE panel, the
+//! filter's low-level frequency response, over the SCOPE panel: an oscilloscope of the output
+//! over the input, and under it the input's pitch and the levels.
 //!
 //! The window can be resized from its bottom-right corner. Everything is laid out for
 //! [`WIDTH`] × [`HEIGHT`] and scaled with the window: sizes, gaps and text follow the smaller of
@@ -10,12 +11,13 @@
 use crate::i18n::{self, t, Lang};
 use crate::kind::{Kind, KIND};
 use crate::knob::{self, knob};
+use crate::response::Curve;
 use crate::scope::Scope;
 use crate::theme::{
     BACKGROUND, BLUE, BORDER, BUTTON_HOVER, DIM_TEXT, FIELD, ORANGE, ORANGE_DIM, PANEL, TEXT,
 };
-use crate::{ModelParam, OversamplingParam, SemlaParams, TypeParam};
-use nih_plug::prelude::{Editor, Enum, EnumParam, ParamSetter};
+use crate::{ModelParam, OversamplingParam, SemlaParams};
+use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2,
 };
@@ -24,11 +26,11 @@ use nih_plug_egui::{create_egui_editor, EguiState};
 use std::sync::Arc;
 
 /// Start size, and the size every layout constant below is designed for (scale 1).
-pub const WIDTH: u32 = 840;
-pub const HEIGHT: u32 = 340;
+pub const WIDTH: u32 = 800;
+pub const HEIGHT: u32 = 420;
 /// The smallest the window can be made (scale 0.75).
-const MIN_WIDTH: f32 = 630.0;
-const MIN_HEIGHT: f32 = 255.0;
+const MIN_WIDTH: f32 = 600.0;
+const MIN_HEIGHT: f32 = 315.0;
 
 const CORNER_RADIUS: u8 = 3;
 /// Space around the panels, and between them.
@@ -40,14 +42,27 @@ const PANEL_PADDING: f32 = 10.0;
 const PANEL_RADIUS: u8 = 6;
 const PANEL_TITLE_FONT_SIZE: f32 = 12.0;
 /// The FILTER panel's width; its rows of buttons, their captions, and the gaps between them.
-const FILTER_PANEL_WIDTH: f32 = 400.0;
+const FILTER_PANEL_WIDTH: f32 = 340.0;
 const BUTTON_HEIGHT: f32 = 20.0;
 const BUTTON_GAP_IN_ROW: f32 = 6.0;
+/// The BP switch under the Mode knob: its width, and the gaps above and below it.
+const BP_WIDTH: f32 = 44.0;
+const KNOB_TO_BP: f32 = 2.0;
+const BP_TO_KNOBS: f32 = 10.0;
 const KNOBS_TO_BUTTONS: f32 = 14.0;
-const ROW_GAP: f32 = 10.0;
 const CAPTION_HEIGHT: f32 = 16.0;
 /// Between the model's buttons and the oversampling's.
 const GROUP_GAP: f32 = 20.0;
+/// The RESPONSE panel's height (the SCOPE panel has the rest), the curve's range in dB and its
+/// grid, the frequencies across it, and the points it is drawn with.
+const RESPONSE_PANEL_HEIGHT: f32 = 140.0;
+const RESPONSE_TOP_DB: f64 = 42.0;
+const RESPONSE_BOTTOM_DB: f64 = -42.0;
+const RESPONSE_GRID_DB: [f64; 5] = [-40.0, -20.0, 0.0, 20.0, 40.0];
+const RESPONSE_LOW_HZ: f64 = 20.0;
+const RESPONSE_HIGH_HZ: f64 = 20_000.0;
+const RESPONSE_GRID_HZ: [(f64, &str); 3] = [(100.0, "100"), (1000.0, "1k"), (10_000.0, "10k")];
+const RESPONSE_POINTS: usize = 240;
 /// The meter line under the scope, and the gap above it.
 const METER_HEIGHT: f32 = 16.0;
 const METER_GAP: f32 = 6.0;
@@ -159,10 +174,15 @@ pub(crate) fn draw_editor(
 
     let below = area.with_min_y(title.bottom() + PANEL_GAP * s);
     let filter_panel = below.with_max_x(below.left() + FILTER_PANEL_WIDTH * s);
-    let scope_panel = below.with_min_x(filter_panel.right() + PANEL_GAP * s);
+    let right = below.with_min_x(filter_panel.right() + PANEL_GAP * s);
+    let response_panel = right.with_max_y(right.top() + RESPONSE_PANEL_HEIGHT * s);
+    let scope_panel = right.with_min_y(response_panel.bottom() + PANEL_GAP * s);
 
     let filter = panel(ui, filter_panel, s, t().filter_panel);
     filter_controls(ui, filter, s, params, setter);
+
+    let response = panel(ui, response_panel, s, t().response_panel);
+    draw_response(ui, response, s, &curve_of(params, scope.sample_rate()));
 
     let inside = panel(ui, scope_panel, s, t().scope_panel);
     measure(ui, scope, editor_ui);
@@ -176,8 +196,9 @@ pub(crate) fn draw_editor(
     );
 }
 
-/// The knobs (Cutoff, Resonance, Drive, Output) in a row; under them the type buttons; then the
-/// model and the oversampling, each under a caption.
+/// The filter's knobs (Cutoff, Resonance, Mode) in a row, the BP switch under Mode; the level's
+/// knobs (Drive, Character, Output) under them; then the model and the oversampling, each under
+/// a caption.
 fn filter_controls(
     ui: &mut egui::Ui,
     room: Rect,
@@ -185,45 +206,62 @@ fn filter_controls(
     params: &SemlaParams,
     setter: &ParamSetter,
 ) {
-    let height =
-        knob::HEIGHT + KNOBS_TO_BUTTONS + BUTTON_HEIGHT + ROW_GAP + CAPTION_HEIGHT + BUTTON_HEIGHT;
+    let height = 2.0 * knob::HEIGHT
+        + KNOB_TO_BP
+        + BUTTON_HEIGHT
+        + BP_TO_KNOBS
+        + KNOBS_TO_BUTTONS
+        + CAPTION_HEIGHT
+        + BUTTON_HEIGHT;
     let top = room.center().y - height * s / 2.0;
-    let knobs = [
-        ("Cutoff", &params.cutoff, t().cutoff_tip),
-        ("Resonance", &params.resonance, t().resonance_tip),
-        ("Drive", &params.drive, t().drive_tip),
-        ("Character", &params.character, t().character_tip),
-        ("Output", &params.output, t().output_tip),
-    ];
-    let each = room.width() / knobs.len() as f32;
-    for (i, (name, param, tip)) in knobs.into_iter().enumerate() {
-        let rect = Rect::from_min_size(
-            Pos2::new(room.left() + i as f32 * each, top),
-            Vec2::new(each, knob::HEIGHT * s),
-        );
-        knob(ui, rect, s, name, param, setter);
-        crate::help::tip_at(ui, rect, name, tip);
-    }
-
-    let types_top = top + (knob::HEIGHT + KNOBS_TO_BUTTONS) * s;
-    let types = Rect::from_min_size(
-        Pos2::new(room.left(), types_top),
-        Vec2::new(room.width(), BUTTON_HEIGHT * s),
-    );
-    choices(
+    let each = room.width() / 3.0;
+    let knob_row = |ui: &mut egui::Ui, top: f32, knobs: [(&str, &dyn KnobParam, &str); 3]| {
+        for (i, (name, param, tip)) in knobs.into_iter().enumerate() {
+            let rect = Rect::from_min_size(
+                Pos2::new(room.left() + i as f32 * each, top),
+                Vec2::new(each, knob::HEIGHT * s),
+            );
+            param.draw(ui, rect, s, name, setter);
+            crate::help::tip_at(ui, rect, name, tip);
+        }
+    };
+    knob_row(
         ui,
-        s,
-        types,
-        "type",
-        &TypeParam::ALL,
-        &t().types,
-        &params.filter_type,
-        setter,
-        t().type_tip,
+        top,
+        [
+            ("Cutoff", &params.cutoff, t().cutoff_tip),
+            ("Resonance", &params.resonance, t().resonance_tip),
+            ("Mode", &params.mode, t().mode_tip),
+        ],
+    );
+    // BP under Mode, as on the original.
+    let bp = Rect::from_center_size(
+        Pos2::new(
+            room.left() + 2.5 * each,
+            top + (knob::HEIGHT + KNOB_TO_BP + BUTTON_HEIGHT / 2.0) * s,
+        ),
+        Vec2::new(BP_WIDTH * s, BUTTON_HEIGHT * s),
+    );
+    let on = params.bp.value();
+    if crate::widgets::text_button(ui, s, "bp", bp, t().bp, on, true) {
+        setter.begin_set_parameter(&params.bp);
+        setter.set_parameter(&params.bp, !on);
+        setter.end_set_parameter(&params.bp);
+    }
+    crate::help::tip_at(ui, bp, "bp", t().bp_tip);
+    let second = bp.bottom() + BP_TO_KNOBS * s;
+    knob_row(
+        ui,
+        second,
+        [
+            ("Drive", &params.drive, t().drive_tip),
+            ("Character", &params.character, t().character_tip),
+            ("Output", &params.output, t().output_tip),
+        ],
     );
 
     // The model on the left, the oversampling on the right, each under its caption.
-    let caption_top = types.bottom() + ROW_GAP * s;
+    let caption_top = second + (knob::HEIGHT + KNOBS_TO_BUTTONS) * s;
     let half = (room.width() - GROUP_GAP * s) / 2.0;
     for (i, caption) in [t().model, t().oversampling].into_iter().enumerate() {
         let left = room.left() + i as f32 * (half + GROUP_GAP * s);
@@ -269,6 +307,111 @@ fn filter_controls(
             );
         }
     }
+}
+
+/// A knob's parameter, whatever its type (the knob is generic over it).
+trait KnobParam {
+    fn draw(&self, ui: &mut egui::Ui, rect: Rect, s: f32, name: &str, setter: &ParamSetter);
+}
+
+impl<P: Param> KnobParam for P {
+    fn draw(&self, ui: &mut egui::Ui, rect: Rect, s: f32, name: &str, setter: &ParamSetter) {
+        knob(ui, rect, s, name, self, setter);
+    }
+}
+
+/// The curve the RESPONSE panel shows for the parameters as they are, at the rate the filter
+/// runs at.
+fn curve_of(params: &SemlaParams, sample_rate: f32) -> Curve {
+    Curve {
+        model: params.model.value().model(),
+        cutoff: params.cutoff.value() as f64,
+        resonance: params.resonance.value() as f64,
+        mode: params.mode.value() as f64,
+        bp: params.bp.value(),
+        rate: sample_rate as f64 * params.oversampling.value().factor().times() as f64,
+    }
+}
+
+/// The filter's low-level response in `rect`: frequency across (20 Hz–20 kHz, logarithmic), dB
+/// up, with its grid, and labelled as the low-level response (it doesn't show the saturation).
+fn draw_response(ui: &egui::Ui, rect: Rect, s: f32, curve: &Curve) {
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        corner_radius(s),
+        BACKGROUND,
+        Stroke::new(1.0_f32, BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let plot = rect.shrink(2.0 * s);
+    let x_of = |hz: f64| {
+        plot.left()
+            + ((hz / RESPONSE_LOW_HZ).ln() / (RESPONSE_HIGH_HZ / RESPONSE_LOW_HZ).ln()) as f32
+                * plot.width()
+    };
+    let y_of = |db: f64| {
+        let db = db.clamp(RESPONSE_BOTTOM_DB - 6.0, RESPONSE_TOP_DB + 6.0);
+        plot.top()
+            + ((RESPONSE_TOP_DB - db) / (RESPONSE_TOP_DB - RESPONSE_BOTTOM_DB)) as f32
+                * plot.height()
+    };
+    let font = FontId::proportional(BUTTON_FONT_SIZE * s);
+    let inset = SCOPE_TEXT_INSET * s;
+    // The grid: 0 dB brighter.
+    for db in RESPONSE_GRID_DB {
+        let colour = if db == 0.0 { BORDER } else { FIELD };
+        painter.hline(plot.x_range(), y_of(db), Stroke::new(1.0_f32, colour));
+    }
+    for (hz, label) in RESPONSE_GRID_HZ {
+        let x = x_of(hz);
+        painter.vline(x, plot.y_range(), Stroke::new(1.0_f32, FIELD));
+        let drawn = painter.text(
+            Pos2::new(x + 3.0 * s, plot.bottom() - inset / 2.0),
+            Align2::LEFT_BOTTOM,
+            label,
+            font.clone(),
+            DIM_TEXT,
+        );
+        crate::widgets::log_text(label, rect, drawn, false);
+    }
+    for db in [20.0, -20.0] {
+        let label = format!("{db:+.0} dB").replace('-', "−");
+        let drawn = painter.text(
+            Pos2::new(plot.right() - inset, y_of(db)),
+            Align2::RIGHT_CENTER,
+            &label,
+            font.clone(),
+            DIM_TEXT,
+        );
+        crate::widgets::log_text(&label, rect, drawn, false);
+    }
+
+    let points: Vec<Pos2> = (0..RESPONSE_POINTS)
+        .map(|i| {
+            let hz = RESPONSE_LOW_HZ
+                * (RESPONSE_HIGH_HZ / RESPONSE_LOW_HZ)
+                    .powf(i as f64 / (RESPONSE_POINTS - 1) as f64);
+            let hz = hz.min(curve.rate * 0.4999);
+            Pos2::new(x_of(hz), y_of(curve.db_at(hz)))
+        })
+        .collect();
+    let clip = painter.with_clip_rect(rect.shrink(1.0));
+    clip.add(Shape::line(points, Stroke::new(OUT_WIDTH * s, ORANGE)));
+
+    // What it is, at the top left.
+    let drawn = painter.text(
+        Pos2::new(
+            rect.left() + inset,
+            rect.top() + inset + BUTTON_FONT_SIZE * s / 2.0,
+        ),
+        Align2::LEFT_CENTER,
+        t().response_legend,
+        font,
+        DIM_TEXT,
+    );
+    crate::widgets::log_text(t().response_legend, rect, drawn, false);
+    crate::help::tip_at(ui, rect, "response", t().response_tip);
 }
 
 /// A row of buttons across `row`, one per value of an enum parameter, the current one lit.
@@ -900,12 +1043,26 @@ mod tests {
         assert!(!crate::help::on());
         click(&ctx, &params, &scope, Id::new("help-tips"));
         assert!(crate::help::on());
-        // The type, model and oversampling buttons are drawn, one per value.
-        for (id, count) in [("type", 4), ("model", 2), ("oversampling", 3)] {
+        // The model and oversampling buttons are drawn, one per value, and the BP switch.
+        for (id, count) in [("model", 2), ("oversampling", 3)] {
             for i in 0..count {
                 assert!(ctx.read_response(Id::new((id, i))).is_some(), "{id} {i}");
             }
         }
+        assert!(ctx.read_response(Id::new("bp")).is_some());
+    }
+
+    /// The BP switch turns the parameter on and off.
+    #[test]
+    fn the_bp_switch_switches() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let (params, scope) = (SemlaParams::default(), Scope::default());
+        frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+        crate::preview::SET.with(|set| set.borrow_mut().clear());
+        click(&ctx, &params, &scope, Id::new("bp"));
+        let set = crate::preview::SET.with(|set| set.borrow().clone());
+        assert_eq!(set, [("BP".to_owned(), 1.0)]);
     }
 
     #[test]
@@ -956,7 +1113,7 @@ mod tests {
     /// The editor as a picture, for the README and the manual: `target/manual/overview.ppm`, with
     /// a 110 Hz saw through the low-pass at 800 Hz, resonance 0.8, OTA, Drive +6 dB, 2×. Run
     /// `cargo test render_manual_images -- --ignored`, then make a PNG with
-    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 840 340 1`.
+    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 800 420 1`.
     #[test]
     #[ignore]
     fn render_manual_images() {

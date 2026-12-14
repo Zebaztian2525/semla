@@ -3,10 +3,11 @@
 //! with the cutoff prewarped, which the TPT filter is exactly, for small signals). Used by the
 //! filter's tests and by `cargo run --bin measure`.
 
-use crate::engine::{Engine, Model, Settings};
+use crate::engine::{Engine, Mix, Model, Settings};
 use crate::filter::{FilterType, Svf};
 use crate::ota::OtaSvf;
 use crate::oversampling::Factor;
+use crate::response::Curve;
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::f64::consts::PI;
 
@@ -62,6 +63,69 @@ pub fn impulse_response_of(
             };
             y / SMALL_IMPULSE
         })
+        .collect()
+}
+
+/// The small-signal impulse response the curve stands for: the model's filter alone at `rate`
+/// (the rate it runs at), its three outputs mixed as the engine mixes them for Mode and BP,
+/// `samples` long, scaled back up by the impulse's level.
+pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
+    let mut clean = Svf::new(curve.rate);
+    let mut ota = OtaSvf::new(curve.rate);
+    let resonance = 1.0 - curve.damping();
+    clean.set_cutoff(curve.cutoff);
+    clean.set_resonance(resonance);
+    ota.set_cutoff(curve.cutoff);
+    ota.set_resonance(resonance);
+    let mix = Mix::new(curve.mode, if curve.bp { 1.0 } else { 0.0 });
+    (0..samples)
+        .map(|i| {
+            let x = if i == 0 { SMALL_IMPULSE } else { 0.0 };
+            let taps = match curve.model {
+                Model::Clean => clean.taps(x),
+                Model::Ota => ota.taps(x),
+            };
+            mix.apply(taps) / SMALL_IMPULSE
+        })
+        .collect()
+}
+
+/// The curve's response measured: [`impulse_response_of_curve`] one second long, by FFT, at each
+/// of `frequencies` (whole hertz), in dB.
+pub fn measured_curve_db(curve: &Curve, frequencies: &[f64]) -> Vec<f64> {
+    let response = impulse_response_of_curve(curve, curve.rate as usize);
+    let spectrum = Spectrum::of(&response, curve.rate);
+    frequencies.iter().map(|&hz| spectrum.db_at(hz)).collect()
+}
+
+/// Sines through the whole engine at once (each at `amplitude`, on whole hertz, after 0.5 s of
+/// settling, one second measured): the gain at each frequency, in dB.
+pub fn sines_through_engine_db(
+    settings: Settings,
+    factor: Factor,
+    sample_rate: f64,
+    frequencies: &[f64],
+    amplitude: f64,
+) -> Vec<f64> {
+    let mut engine = Engine::new(sample_rate, factor, settings);
+    let settle = (sample_rate / 2.0) as usize;
+    let n = sample_rate as usize;
+    let output: Vec<f64> = (0..settle + n)
+        .map(|i| {
+            let t = i as f64 / sample_rate;
+            let x: f64 = frequencies
+                .iter()
+                .map(|hz| amplitude * (2.0 * PI * hz * t).sin())
+                .sum();
+            engine.process(x, x).0
+        })
+        .skip(settle)
+        .collect();
+    let spectrum = Spectrum::of(&output, sample_rate);
+    let scale = 2.0 / n as f64 / amplitude;
+    frequencies
+        .iter()
+        .map(|&hz| db(spectrum.amplitude_at(hz) * scale))
         .collect()
 }
 

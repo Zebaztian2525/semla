@@ -1,0 +1,13 @@
+{
+  "mode": {
+    "f32": 1.0
+  },
+  "bp": {
+    "bool": false
+  },
+  "character": {
+    "f32": 3.0
+  },
+  "type": null,
+  "sounds": "different: Character 3.5 is held to 3"
+}

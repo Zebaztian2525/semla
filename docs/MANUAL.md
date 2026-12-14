@@ -33,10 +33,15 @@ is an audio effect, tagged as a filter.
 
 - At the top: what kind of plugin it is (an audio effect), and at the right **?** (help tips) and
   **EN / SV** (the language).
-- **FILTER**: the **Cutoff**, **Resonance**, **Drive**, **Character** (temporary) and **Output**
-  knobs; the type: **LP**
-  (low-pass), **BP** (band-pass), **HP** (high-pass), **Notch**; the **Model**: **Clean** or
-  **OTA**; and the **Oversampling**: **1×**, **2×** or **4×**.
+- **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
+  under Mode; the level's knobs **Drive**, **Character** and **Output**; the **Model**: **Clean**
+  or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×**.
+- **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
+  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, the model and the
+  oversampling, and redrawn as they change. It is the theory, which the tests check against the
+  filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
+  Drive, bends the response (in OTA the resonance peak is held down): listen, or look at the
+  scope.
 - **SCOPE**: an oscilloscope. The output is the orange trace, the input (the dry signal) the grey
   one behind it, delayed as much as the oversampling delays the output, so the two line up. The
   trace starts where the output crosses zero going up, so a steady tone stands still; it shows
@@ -63,23 +68,30 @@ Oversampling, see below).
 |-----------|-------|--------------|
 | **Cutoff** | 20 Hz–20 kHz (default 1 kHz) | The filter's frequency. A change glides there over 20 ms, evenly in pitch. Held at 0.49 × the (oversampled) sample rate. |
 | **Resonance** | 0–1 (default 0) | How much the filter rings at the cutoff. For small signals the gain there is 1/(2R), with R = 1 − Resonance: 0.5 (−6 dB) at 0. At 1: R = 0.02 in Clean (25, +28 dB), R = 0.005 in OTA (100, +40 dB, held down by the saturation at any real level). |
-| **Type** | LP, BP, HP, Notch | Which of the filter's outputs is heard. A change fades over 20 ms, so it doesn't click. |
+| **Mode** | 0–1 (default 0, LP) | Low-pass (0, shown LP), notch (0.5, Notch), high-pass (1, HP), and everything between: see [Mode and BP](#mode-and-bp). Glides per sample over 1 ms, so an LFO on it doesn't click. |
+| **BP** | off / on (default off) | The band-pass; Mode is ignored while it is on. Switching crossfades over 20 ms. |
 | **Model** | Clean, OTA (default OTA) | Which filter: see [The filter](#4-the-filter-two-models). A change hands the filter's state over and crossfades over 20 ms. |
 | **Drive** | 0 to +24 dB (default 0) | Level into the filter, taken off again after it: more saturation, not more volume. Glides over 20 ms. |
-| **Character** | 0.25–4 (default 1) | *Temporary, for listening; will be fixed at a value and removed.* The OTA model's linear range: lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. Not stored with any migration: older projects get 1. |
+| **Character** | 1–3 (default 2), logarithmic | How soon the OTA model saturates (its OTAs' linear range): lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. (2 chosen by listening: 1.5–2.6 sounded best.) |
 | **Output** | −12 to +12 dB (default 0) | The output level. Glides over 20 ms. |
 | **Oversampling** | 1×, 2×, 4× (default 2×) | How fast the filter runs. Not automatable: it changes the plugin's delay. |
 
-Projects saved with Semla 0.1 open as they were: Clean, Drive and Output 0 dB, 1× (new
-instances start in OTA at 2×).
+Older projects open as they sounded, bit for bit:
+
+- Their type becomes Mode and BP: LP Mode 0, Notch Mode 0.5, HP Mode 1, BP the switch on (Mode
+  0). The old Type parameter itself is gone, so automation of it in an old project no longer
+  plays.
+- Semla 0.2's Character is kept; outside 1–3 (0.2 allowed 0.25–4) it is held to the nearest end,
+  which changes the sound of those few.
+- Semla 0.1's projects get Clean, Drive and Output 0 dB, 1× (new instances start in OTA at 2×,
+  Character 2).
 
 ---
 
 ## 4 The filter: two models
 
 Both are the same 12 dB/octave state-variable filter in the manner of the SEM synthesizer's:
-one filter, whose four outputs are low-pass, band-pass, high-pass and notch (high-pass plus
-low-pass). Both are zero-delay-feedback filters (Zavalishin's TPT design: two trapezoidal
+one filter with three outputs, low-pass, band-pass and high-pass, mixed by Mode and BP (below). Both are zero-delay-feedback filters (Zavalishin's TPT design: two trapezoidal
 integrators), so they keep their shape up to the top of the range. At low levels the two are
 the same filter, exactly the analog one through the bilinear transform: low-pass, band-pass and
 high-pass all have the gain 1/(2R) at the cutoff, and the slopes are 12 dB per octave (tested:
@@ -106,6 +118,28 @@ on ringing by itself (Semla keeps R ≥ 0.02); and the package's cutoff glides a
 with the host's smoothing, Semla's sample by sample.
 
 Stereo: the left and right channels have a filter each, with the same settings.
+
+### Mode and BP
+
+As on the SEM, the **Mode** knob mixes the low-pass and the high-pass outputs: the output is
+`a·LP + b·HP` with
+
+- a = min(1, 2·(1 − Mode)), b = min(1, 2·Mode).
+
+So at 0 it is exactly the low-pass, at 1 exactly the high-pass, and at 0.5 exactly the notch
+(LP + HP) at full level; on the way, one output is at full level while the other comes in (from
+0 to 0.5 the high-pass, from 0.5 to 1 the low-pass going). Between, the notch's dip widens into
+a shelf, and the slope on one side flattens.
+
+The original's Mode is a crossfade pot, which has a level drop of about −6 dB in the middle (the
+notch is LP and HP at half level each). **Semla deliberately doesn't**: its notch is at full
+level, as 0.2's Notch was, so the level stays even across the knob.
+
+**BP** switches to the band-pass output, as the original's switch does: while it is on, Mode
+does nothing. The switch crossfades over 20 ms, so it doesn't click.
+
+Mode glides to a new value over 1 ms, per sample: it can be swept or modulated fast (an LFO in
+Bitwig) without clicks.
 
 ---
 
@@ -155,19 +189,21 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 
 | Option | Values | Default |
 |--------|--------|---------|
-| `--type` | `lp`, `bp`, `hp`, `notch` | `lp` |
+| `--mode` | 0–1 | 0 |
+| `--bp` | `on`, `off` | `off` |
+| `--type` | `lp`, `bp`, `hp`, `notch`: short for a Mode and BP (0, BP on, 1, 0.5) | |
 | `--fc` | Hz | 1000 |
 | `--resonance` | 0–1 (the knob's) | 0 |
 | `--model` | `clean`, `ota` | `ota` |
 | `--drive` | 0–24 dB | 0 |
 | `--output` | −12–12 dB | 0 |
-| `--character` | 0.25–4 (temporary) | 1 |
+| `--character` | 1–3 | 2 |
 | `--oversample` | `1`, `2`, `4` | `2` |
 | `--level` | dBFS of the test sines | −12 |
 | `--fs` | sample rate, Hz | 48000 |
 
-The table: the small-signal response (measured by FFT of the impulse response, next to the
-theory), and the response at `--level` through everything (Drive, oversampling, Output, the
+The table: the small-signal response (the filter alone, at the rate it runs at, measured by FFT
+of its impulse response), next to the theory (what the RESPONSE panel draws), and the response at `--level` through everything (Drive, oversampling, Output, the
 protection), a sine per frequency. Under it the THD of a 220 Hz sine at `--level`, at Drive 0,
 6, 12 and 24 dB.
 
@@ -215,8 +251,8 @@ changes; set it before playing.
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Drive 0 dB, Character 1, Output 0 dB) |
-| LP / BP / HP / Notch | Click | The filter type |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Drive 0 dB, Character 2, Output 0 dB) |
+| BP | Click | Band-pass on / off |
 | Clean / OTA | Click | The model |
 | 1× / 2× / 4× | Click | The oversampling (and the delay) |
 | **?** | Click | Help tips on / off |

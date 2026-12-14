@@ -56,7 +56,7 @@ Pictures for the README and the manual:
 
 ```
 cargo test render_manual_images -- --ignored
-python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 840 340 1
+python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 800 420 1
 ```
 
 ## A version
