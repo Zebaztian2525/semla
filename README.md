@@ -49,7 +49,7 @@ and distortion in the terminal:
 cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --drive 12
 ```
 
-(Options in the [manual](docs/MANUAL.md#7-measuring).) The
+(Options in the [manual](docs/MANUAL.md#9-measuring).) The
 reference output is made with node from the package: see `tools/make_reference.mjs`.
 
 ## License

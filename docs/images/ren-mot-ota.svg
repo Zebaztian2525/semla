@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 374" width="800" height="374" role="img" aria-labelledby="title">
+<title id="title">Clean and OTA: where the saturation sits</title>
+<style>
+  .l { stroke: #7a8491; stroke-width: 1.7; fill: none; stroke-linejoin: round; stroke-linecap: round }
+  .d { stroke: #7a8491; stroke-width: 1.2; fill: none; stroke-dasharray: 5 4 }
+  .t { stroke: #e07b2e; stroke-width: 2.2; fill: none; stroke-linejoin: round }
+  .tb { stroke: #e07b2e; stroke-width: 1.7; fill: none }
+  .ah, .dot { fill: #7a8491 }
+  text { fill: #7a8491; font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 500 }
+  .s { font-size: 11.5px }
+  .h { font-size: 14px; font-weight: 700 }
+  .i { font-style: italic }
+</style>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path class="ah" d="M0,0 L10,5 L0,10 z"/>
+  </marker>
+</defs>
+<text x="16" y="68" text-anchor="start" class="h">Clean (“Ren”): on the stored states</text>
+<polyline class="l" points="16,120 40,120" marker-end="url(#arrow)"/>
+<circle class="l" cx="56" cy="120" r="15"/>
+<text x="56" y="126" text-anchor="middle" class="h">Σ</text>
+<polyline class="l" points="71,120 88,120" marker-end="url(#arrow)"/>
+<rect class="l" x="90" y="98" width="40" height="44" rx="6"/>
+<text x="110" y="125" text-anchor="middle" class="h">∫</text>
+<polyline class="l" points="130,120 146,120" marker-end="url(#arrow)"/>
+<rect class="tb" x="148" y="103" width="44" height="34" rx="5"/>
+<path class="t" d="M155.0,130.0 L155.8,129.9 L156.5,129.9 L157.2,129.9 L158.0,129.8 L158.8,129.8 L159.5,129.7 L160.2,129.6 L161.0,129.5 L161.8,129.3 L162.5,129.1 L163.2,128.7 L164.0,128.3 L164.8,127.8 L165.5,127.2 L166.2,126.4 L167.0,125.4 L167.8,124.2 L168.5,122.9 L169.2,121.5 L170.0,120.0 L170.8,118.5 L171.5,117.1 L172.2,115.8 L173.0,114.6 L173.8,113.6 L174.5,112.8 L175.2,112.2 L176.0,111.7 L176.8,111.3 L177.5,110.9 L178.2,110.7 L179.0,110.5 L179.8,110.4 L180.5,110.3 L181.2,110.2 L182.0,110.2 L182.8,110.1 L183.5,110.1 L184.2,110.1 L185.0,110.0"/>
+<polyline class="l" points="192,120 212,120"/>
+<polyline class="l" points="212,120 228,120" marker-end="url(#arrow)"/>
+<rect class="l" x="230" y="98" width="40" height="44" rx="6"/>
+<text x="250" y="125" text-anchor="middle" class="h">∫</text>
+<polyline class="l" points="270,120 286,120" marker-end="url(#arrow)"/>
+<rect class="tb" x="288" y="103" width="44" height="34" rx="5"/>
+<path class="t" d="M295.0,130.0 L295.8,129.9 L296.5,129.9 L297.2,129.9 L298.0,129.8 L298.8,129.8 L299.5,129.7 L300.2,129.6 L301.0,129.5 L301.8,129.3 L302.5,129.1 L303.2,128.7 L304.0,128.3 L304.8,127.8 L305.5,127.2 L306.2,126.4 L307.0,125.4 L307.8,124.2 L308.5,122.9 L309.2,121.5 L310.0,120.0 L310.8,118.5 L311.5,117.1 L312.2,115.8 L313.0,114.6 L313.8,113.6 L314.5,112.8 L315.2,112.2 L316.0,111.7 L316.8,111.3 L317.5,110.9 L318.2,110.7 L319.0,110.5 L319.8,110.4 L320.5,110.3 L321.2,110.2 L322.0,110.2 L322.8,110.1 L323.5,110.1 L324.2,110.1 L325.0,110.0"/>
+<polyline class="l" points="332,120 352,120"/>
+<circle class="dot" cx="212" cy="120" r="3.5"/>
+<text x="212" y="108" text-anchor="middle" class="s">BP</text>
+<circle class="dot" cx="352" cy="120" r="3.5"/>
+<polyline class="l" points="352,120 376,120" marker-end="url(#arrow)"/>
+<text x="354" y="108" text-anchor="middle" class="s">LP</text>
+<polyline class="l" points="212,120 212,172 62,172 62,134" marker-end="url(#arrow)"/>
+<text x="148" y="166" text-anchor="middle" class="s">2R·BP</text>
+<polyline class="l" points="352,120 352,192 50,192 50,134" marker-end="url(#arrow)"/>
+<text x="420" y="68" text-anchor="start" class="h">OTA: on the current into each capacitor</text>
+<polyline class="l" points="420,120 444,120" marker-end="url(#arrow)"/>
+<circle class="l" cx="460" cy="120" r="15"/>
+<text x="460" y="126" text-anchor="middle" class="h">Σ</text>
+<polyline class="l" points="475,120 492,120" marker-end="url(#arrow)"/>
+<rect class="tb" x="494" y="103" width="44" height="34" rx="5"/>
+<path class="t" d="M501.0,130.0 L501.8,129.9 L502.5,129.9 L503.2,129.9 L504.0,129.8 L504.8,129.8 L505.5,129.7 L506.2,129.6 L507.0,129.5 L507.8,129.3 L508.5,129.1 L509.2,128.7 L510.0,128.3 L510.8,127.8 L511.5,127.2 L512.2,126.4 L513.0,125.4 L513.8,124.2 L514.5,122.9 L515.2,121.5 L516.0,120.0 L516.8,118.5 L517.5,117.1 L518.2,115.8 L519.0,114.6 L519.8,113.6 L520.5,112.8 L521.2,112.2 L522.0,111.7 L522.8,111.3 L523.5,110.9 L524.2,110.7 L525.0,110.5 L525.8,110.4 L526.5,110.3 L527.2,110.2 L528.0,110.2 L528.8,110.1 L529.5,110.1 L530.2,110.1 L531.0,110.0"/>
+<polyline class="l" points="538,120 554,120" marker-end="url(#arrow)"/>
+<rect class="l" x="556" y="98" width="40" height="44" rx="6"/>
+<text x="576" y="125" text-anchor="middle" class="h">∫</text>
+<polyline class="l" points="596,120 616,120"/>
+<polyline class="l" points="616,120 632,120" marker-end="url(#arrow)"/>
+<rect class="tb" x="634" y="103" width="44" height="34" rx="5"/>
+<path class="t" d="M641.0,130.0 L641.8,129.9 L642.5,129.9 L643.2,129.9 L644.0,129.8 L644.8,129.8 L645.5,129.7 L646.2,129.6 L647.0,129.5 L647.8,129.3 L648.5,129.1 L649.2,128.7 L650.0,128.3 L650.8,127.8 L651.5,127.2 L652.2,126.4 L653.0,125.4 L653.8,124.2 L654.5,122.9 L655.2,121.5 L656.0,120.0 L656.8,118.5 L657.5,117.1 L658.2,115.8 L659.0,114.6 L659.8,113.6 L660.5,112.8 L661.2,112.2 L662.0,111.7 L662.8,111.3 L663.5,110.9 L664.2,110.7 L665.0,110.5 L665.8,110.4 L666.5,110.3 L667.2,110.2 L668.0,110.2 L668.8,110.1 L669.5,110.1 L670.2,110.1 L671.0,110.0"/>
+<polyline class="l" points="678,120 694,120" marker-end="url(#arrow)"/>
+<rect class="l" x="696" y="98" width="40" height="44" rx="6"/>
+<text x="716" y="125" text-anchor="middle" class="h">∫</text>
+<polyline class="l" points="736,120 756,120"/>
+<circle class="dot" cx="616" cy="120" r="3.5"/>
+<text x="616" y="108" text-anchor="middle" class="s">BP</text>
+<circle class="dot" cx="756" cy="120" r="3.5"/>
+<polyline class="l" points="756,120 780,120" marker-end="url(#arrow)"/>
+<text x="758" y="108" text-anchor="middle" class="s">LP</text>
+<polyline class="l" points="616,120 616,172 466,172 466,134" marker-end="url(#arrow)"/>
+<text x="552" y="166" text-anchor="middle" class="s">2R·BP</text>
+<polyline class="l" points="756,120 756,192 454,192 454,134" marker-end="url(#arrow)"/>
+<line class="d" x1="400" y1="48" x2="400" y2="270"/>
+<text x="16" y="228" text-anchor="start" class="s">After each step, the state of each integrator</text>
+<text x="16" y="245" text-anchor="start" class="s">is squashed by tanh: loud signals are</text>
+<text x="16" y="262" text-anchor="start" class="s">rounded at any frequency.</text>
+<text x="420" y="228" text-anchor="start" class="s">The OTA can only deliver so much current:</text>
+<text x="420" y="245" text-anchor="start" class="s">H·tanh(v/H), H = Character. Inside the loop,</text>
+<text x="420" y="262" text-anchor="start" class="s">solved anew at every sample. Clean below cutoff.</text>
+<rect class="tb" x="16" y="292" width="56" height="40" rx="5"/>
+<path class="t" d="M23.0,324.9 L24.1,324.9 L25.1,324.9 L26.1,324.8 L27.2,324.8 L28.2,324.7 L29.3,324.6 L30.4,324.5 L31.4,324.3 L32.5,324.1 L33.5,323.8 L34.5,323.4 L35.6,322.8 L36.6,322.2 L37.7,321.3 L38.8,320.3 L39.8,319.0 L40.9,317.5 L41.9,315.8 L43.0,313.9 L44.0,312.0 L45.0,310.1 L46.1,308.2 L47.1,306.5 L48.2,305.0 L49.2,303.7 L50.3,302.7 L51.4,301.8 L52.4,301.2 L53.5,300.6 L54.5,300.2 L55.5,299.9 L56.6,299.7 L57.6,299.5 L58.7,299.4 L59.8,299.3 L60.8,299.2 L61.9,299.2 L62.9,299.1 L64.0,299.1 L65.0,299.1"/>
+<text x="84" y="308" text-anchor="start" class="s">tanh: straight for small signals (the two models are then the same filter),</text>
+<text x="84" y="325" text-anchor="start" class="s">levelling off toward a limit for large ones.</text>
+<text x="16" y="362" text-anchor="start" class="s i">Simplified block diagram – not a circuit diagram</text>
+</svg>
