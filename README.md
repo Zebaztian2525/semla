@@ -15,8 +15,10 @@ notch from the same filter, with an oscilloscope of what it does in its window.
 - Mix (dry/wet), the dry signal delayed as the filtered one so the two stay in phase
 - Noise into the filter, following the input's level (Follow) or constant (Free): with a high
   resonance the filter sings by itself
+- A step sequencer in time with the host: 16 steps with a Gate row (starts the envelope), a Cutoff row (±4
+  octaves) and a Mode row, with Rate, Length, Swing, Gate Length, Depths and Smooth; every step on its sample
 - A filter envelope (AHDSR, analog curves), from −8 to +8 octaves on the cutoff, started by notes
-  (sample-accurate, with velocity, keytrack and legato) or by hits in the sound
+  (sample-accurate, with velocity, keytrack and legato), by hits in the sound or by the sequencer
 - Vintage: the slow drift and small left/right differences of an analog unit, from a seed saved with the
   project (so it sounds the same every time); New unit draws another
 - Two models of the filter, both zero-delay-feedback (TPT) state-variable filters:

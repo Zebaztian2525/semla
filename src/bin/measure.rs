@@ -7,6 +7,9 @@
 //!       [--note C3 [--velocity 1–127] [--gate MS]] [--attack MS] [--hold MS] [--decay MS]
 //!       [--sustain 0–100] [--release MS] [--env-amount OCT] [--env-velocity 0–100]
 //!       [--keytrack 0–100] [--vintage 0–100] [--seed 0–4294967295]
+//!       [--pattern STEPS [--bpm BPM] [--start BEATS] [--rate 1/4|1/8|1/8T|1/16|1/16T|1/32]
+//!       [--swing 50–75] [--gate-length 10–100] [--cutoff-depth 0–100] [--mode-depth 0–100]
+//!       [--smooth 0–100]]
 //!
 //! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB,
 //! Character 2, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
@@ -26,6 +29,13 @@
 //!   time through the engine: a note at 0 ms, held for `--gate` (500 ms), and the cutoff it gives;
 //!   and the filter's response while it is held at Sustain, against the theory at that cutoff.
 //!
+//! - With `--pattern`: instead of the tables, the sequencer over time through the engine, with the
+//!   host playing at `--bpm` (120) from `--start` (0, in quarter notes from the song's start) for one
+//!   turn of the pattern, and then stopped: each step's sample, the gate, the envelope (with the
+//!   trigger Seq, if the pattern has gates), the cutoff and Mode. STEPS: up to 16, with spaces or
+//!   commas between (Length is their number), each `x` (a gate) or `-` (none), then, if wanted, octaves
+//!   with their sign and `m` with a Mode: `"x+1 - x-0.5m1 -m0.25"`.
+//!
 //! - With `--vintage` (and `--seed`, 1 if not given): the unit first: each channel's tolerances, and
 //!   its drift over ten minutes. After it, what goes through the engine (the response at `--level`,
 //!   THD, `--note`) is the left channel of that unit; the small-signal response and the theory are
@@ -38,11 +48,12 @@ use semla::analysis::{
     db, harmonics, measured_curve_db, rms, sine_through_engine, sines_through_db, thd,
 };
 use semla::engine::{effective_factor, modulated_cutoff, Engine, Model, Settings};
-use semla::envelope::Stage;
+use semla::envelope::{Stage, Trigger};
 use semla::filter::FilterType;
 use semla::noise::{self, NoiseMode};
 use semla::oversampling::Factor;
 use semla::response::Curve;
+use semla::sequencer::{self, Pattern, Rate, Transport};
 use semla::vintage::{self, Vintage, CHARACTER_TOLERANCE, CUTOFF_TOLERANCE, DAMPING_TOLERANCE};
 
 const FREQUENCIES: [f64; 22] = [
@@ -59,7 +70,11 @@ fn usage() -> ! {
          \x20              [--note C3 [--velocity 1-127] [--gate MS]] [--attack MS] [--hold MS]\n\
          \x20              [--decay MS] [--sustain 0-100] [--release MS] [--env-amount OCT]\n\
          \x20              [--env-velocity 0-100] [--keytrack 0-100]\n\
-         \x20              [--vintage 0-100] [--seed 0-4294967295]"
+         \x20              [--vintage 0-100] [--seed 0-4294967295]\n\
+         \x20              [--pattern \"x+1 - x-0.5m1 -m0.25\" [--bpm BPM] [--start BEATS]\n\
+         \x20              [--rate 1/4|1/8|1/8T|1/16|1/16T|1/32] [--swing 50-75]\n\
+         \x20              [--gate-length 10-100] [--cutoff-depth 0-100] [--mode-depth 0-100]\n\
+         \x20              [--smooth 0-100]]"
     );
     std::process::exit(2)
 }
@@ -142,9 +157,105 @@ fn show_unit(settings: &Settings, fs: f64) {
     println!();
 }
 
+/// One step: `x` or `-`, then octaves with their sign, then `m` and a Mode.
+fn parse_step(text: &str) -> Option<(bool, f32, Option<f32>)> {
+    let gate = match text.chars().next()? {
+        'x' => true,
+        '-' => false,
+        _ => return None,
+    };
+    let (octaves, mode) = match text[1..].split_once('m') {
+        Some((octaves, mode)) => (octaves, Some(mode.parse::<f32>().ok()?)),
+        None => (&text[1..], None),
+    };
+    let octaves = match octaves {
+        "" => 0.0,
+        octaves => octaves.parse::<f32>().ok()?,
+    };
+    let fits = octaves.abs() <= sequencer::MAX_OCTAVES
+        && mode.is_none_or(|mode| (0.0..=1.0).contains(&mode));
+    fits.then_some((gate, octaves, mode))
+}
+
+/// The steps, and how many they are.
+fn parse_pattern(text: &str) -> Option<(Pattern, usize)> {
+    let steps: Option<Vec<_>> = text
+        .split([' ', ','])
+        .filter(|step| !step.is_empty())
+        .map(parse_step)
+        .collect();
+    let steps = steps.filter(|steps| (1..=sequencer::STEPS).contains(&steps.len()))?;
+    let mut pattern = Pattern::default();
+    for (i, &(gate, octaves, mode)) in steps.iter().enumerate() {
+        pattern.gates[i] = gate;
+        pattern.cutoff[i] = octaves;
+        pattern.mode[i] = mode;
+    }
+    Some((pattern, steps.len()))
+}
+
+/// The sequencer over time: the host plays one turn of the pattern, then stops.
+fn play_pattern(settings: Settings, factor: Factor, fs: f64, bpm: f64, start: f64) {
+    let seq = settings.sequencer;
+    println!(
+        "{} steps of {:?} at {bpm} BPM from {start} quarter notes, Swing {} %, Gate Length {} %, \
+         Cutoff Depth {} %, Mode Depth {} %, Smooth {} %, fc {} Hz, Mode {}",
+        seq.length,
+        seq.rate,
+        100.0 * seq.swing,
+        100.0 * seq.gate,
+        100.0 * seq.cutoff_depth,
+        100.0 * seq.mode_depth,
+        100.0 * seq.smooth,
+        settings.cutoff,
+        settings.mode,
+    );
+    println!(
+        "{:>9}  {:>9}  {:>9}  {:>4}  {:>4}  {:>8}  {:>8}  {:>10}  {:>5}",
+        "sample", "ms", "quarter", "step", "gate", "envelope", "octaves", "cutoff", "Mode"
+    );
+    let mut engine = Engine::new(fs, factor, settings);
+    let per_frame = bpm / 60.0 / fs;
+    let playing = (seq.length as f64 / seq.rate.per_beat() / per_frame).round() as usize;
+    let stopped = ((settings.envelope.release + sequencer::SETTLE_SECONDS) * fs) as usize;
+    // A line when a step starts, when the gate closes, and six times a step besides.
+    let every = (playing / seq.length / 6).max(1);
+    let (mut step, mut open, mut since) = (None, false, 0);
+    for i in 0..playing + stopped {
+        // (In blocks of 512, as a host does.)
+        if i % 512 == 0 || i == playing {
+            engine.transport((i < playing).then_some(Transport {
+                beats: start + i as f64 * per_frame,
+                tempo: bpm,
+                loop_range: None,
+            }));
+        }
+        engine.process(0.0, 0.0);
+        let now = engine.sequencer();
+        since += 1;
+        if now.playing_step() == step && now.is_open() == open && since < every {
+            continue;
+        }
+        (step, open, since) = (now.playing_step(), now.is_open(), 0);
+        let octaves = octaves_left(&engine);
+        println!(
+            "{i:>9}  {:>9.3}  {:>9.4}  {:>4}  {:>4}  {:>8.4}  {octaves:>+8.4}  {:>7.1} Hz  {:>5.3}",
+            1000.0 * i as f64 / fs,
+            start + i as f64 * per_frame,
+            step.map_or("–".to_owned(), |step| (step + 1).to_string()),
+            if open { "on" } else { "" },
+            engine.modulator().envelope().level(),
+            modulated_cutoff(settings.cutoff, octaves),
+            now.rows().mode_from(settings.mode),
+        );
+    }
+}
+
 /// All the octaves on the left channel's cutoff.
 fn octaves_left(engine: &Engine) -> f64 {
-    engine.modulator().octaves() + engine.vintage().offsets()[0].octaves
+    engine.sequencer().rows().octaves
+        + engine.modulator().octaves()
+        + engine.vintage().offsets()[0].octaves
 }
 
 /// The envelope over time, from a note through the engine, and the response at Sustain.
@@ -245,6 +356,7 @@ fn main() {
     let mut settings = Settings::default();
     let (mut factor, mut level_db, mut fs) = (Factor::X2, -12.0, 48000.0);
     let (mut note, mut velocity, mut gate) = (None, 100.0, 0.5);
+    let (mut pattern, mut bpm, mut start) = (false, 120.0, 0.0);
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().unwrap_or_else(|| usage());
@@ -309,12 +421,41 @@ fn main() {
             "--keytrack" => settings.envelope.keytrack = number() / 100.0,
             "--vintage" => settings.vintage = number() / 100.0,
             "--seed" => settings.seed = value.parse().unwrap_or_else(|_| usage()),
+            "--pattern" => {
+                let (steps, length) = parse_pattern(&value).unwrap_or_else(|| usage());
+                settings.sequencer.on = true;
+                settings.sequencer.pattern = steps;
+                settings.sequencer.length = length;
+                if steps.gates.contains(&true) {
+                    settings.envelope.trigger = Trigger::Seq;
+                }
+                pattern = true;
+            }
+            "--bpm" => bpm = number(),
+            "--start" => start = number(),
+            "--rate" => {
+                settings.sequencer.rate = match value.to_uppercase().as_str() {
+                    "1/4" => Rate::Quarter,
+                    "1/8" => Rate::Eighth,
+                    "1/8T" => Rate::EighthTriplet,
+                    "1/16" => Rate::Sixteenth,
+                    "1/16T" => Rate::SixteenthTriplet,
+                    "1/32" => Rate::ThirtySecond,
+                    _ => usage(),
+                }
+            }
+            "--swing" => settings.sequencer.swing = number() / 100.0,
+            "--gate-length" => settings.sequencer.gate = number() / 100.0,
+            "--cutoff-depth" => settings.sequencer.cutoff_depth = number() / 100.0,
+            "--mode-depth" => settings.sequencer.mode_depth = number() / 100.0,
+            "--smooth" => settings.sequencer.smooth = number() / 100.0,
             "--level" => level_db = number(),
             "--fs" => fs = number(),
             _ => usage(),
         }
     }
     let envelope = settings.envelope;
+    let seq = settings.sequencer;
     if !(settings.cutoff > 0.0
         && (0.0005..=10.0).contains(&envelope.attack)
         && (0.0..=2.0).contains(&envelope.hold)
@@ -334,6 +475,13 @@ fn main() {
         && (0.0..=1.0).contains(&settings.mix)
         && (0.0..=1.0).contains(&settings.noise)
         && (0.0..=1.0).contains(&settings.vintage)
+        && (sequencer::MIN_SWING..=sequencer::MAX_SWING).contains(&seq.swing)
+        && (sequencer::MIN_GATE..=1.0).contains(&seq.gate)
+        && (0.0..=1.0).contains(&seq.cutoff_depth)
+        && (0.0..=1.0).contains(&seq.mode_depth)
+        && (0.0..=1.0).contains(&seq.smooth)
+        && (1.0..=999.0).contains(&bpm)
+        && start.abs() <= 1e6
         && level_db <= 6.0
         && fs >= 8000.0)
     {
@@ -341,6 +489,10 @@ fn main() {
     }
     if settings.vintage > 0.0 {
         show_unit(&settings, fs);
+    }
+    if pattern {
+        play_pattern(settings, factor, fs, bpm, start);
+        return;
     }
     if let Some(note) = note {
         play_note(settings, factor, fs, note, velocity / 127.0, gate);

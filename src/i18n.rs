@@ -106,6 +106,10 @@ pub struct Text {
     pub scope_panel: &'static str,
     pub response_panel: &'static str,
     pub envelope_panel: &'static str,
+    pub sequencer_panel: &'static str,
+    /// What is beside the filter.
+    pub scope_tab: &'static str,
+    pub sequencer_tab: &'static str,
     /// The kinds of plugin, at the top left.
     pub effect: &'static str,
     pub instrument: &'static str,
@@ -116,12 +120,16 @@ pub struct Text {
     pub response_legend: &'static str,
     /// The noise's mode: following the input, or free.
     pub noise_modes: [&'static str; 2],
-    /// What starts the envelope (a note, or the sound), with its caption, and the Legato switch.
+    /// What starts the envelope (a note, the sound, or the sequencer), with its caption, and the Legato switch.
     pub trigger: &'static str,
-    pub triggers: [&'static str; 2],
+    pub triggers: [&'static str; 3],
     pub legato: &'static str,
     /// The button that makes it another analog unit (a new seed for Vintage).
     pub new_unit: &'static str,
+    /// The sequencer's switch, and the buttons of each row.
+    pub seq_on: &'static str,
+    pub clear_row: &'static str,
+    pub random_row: &'static str,
     /// The model buttons (Clean, OTA) and the oversampling buttons, with their captions.
     pub model: &'static str,
     pub models: [&'static str; 2],
@@ -161,10 +169,29 @@ pub struct Text {
     pub trigger_tip: &'static str,
     pub threshold_tip: &'static str,
     pub legato_tip: &'static str,
-    /// Velocity, Keytrack and Legato with the trigger Audio, and Threshold with Note.
+    /// Velocity, Keytrack and Legato without the trigger Note, and Threshold without Audio.
     pub only_note_tip: &'static str,
     pub only_audio_tip: &'static str,
     pub envelope_tip: &'static str,
+    pub scope_tab_tip: &'static str,
+    pub sequencer_tab_tip: &'static str,
+    pub seq_on_tip: &'static str,
+    pub seq_rate_tip: &'static str,
+    pub seq_length_tip: &'static str,
+    pub seq_swing_tip: &'static str,
+    pub seq_gate_length_tip: &'static str,
+    pub seq_cutoff_depth_tip: &'static str,
+    pub seq_mode_depth_tip: &'static str,
+    pub seq_smooth_tip: &'static str,
+    pub gate_row_tip: &'static str,
+    /// The Gate row while the trigger isn't Seq.
+    pub gate_row_off_tip: &'static str,
+    pub cutoff_row_tip: &'static str,
+    pub mode_row_tip: &'static str,
+    /// The Mode row while BP is on.
+    pub mode_row_bp_tip: &'static str,
+    pub clear_row_tip: &'static str,
+    pub random_row_tip: &'static str,
     pub oversampling_tip: &'static str,
     /// The 1× button while the model is OTA (which runs at 2× at least).
     pub oversampling_ota_tip: &'static str,
@@ -179,6 +206,9 @@ pub static EN: Text = Text {
     scope_panel: "SCOPE",
     response_panel: "RESPONSE",
     envelope_panel: "ENVELOPE",
+    sequencer_panel: "SEQUENCER",
+    scope_tab: "Scope",
+    sequencer_tab: "Sequencer",
     effect: "Audio effect",
     instrument: "Instrument",
     note_fx: "Note effect",
@@ -187,9 +217,12 @@ pub static EN: Text = Text {
     response_legend: "Low-level response (not the saturation)",
     noise_modes: ["Follow", "Free"],
     trigger: "Trigger",
-    triggers: ["Note", "Audio"],
+    triggers: ["Note", "Audio", "Seq"],
     legato: "Legato",
     new_unit: "New unit",
+    seq_on: "Seq",
+    clear_row: "Clear",
+    random_row: "Random",
     model: "Model",
     models: ["Clean", "OTA"],
     oversampling: "Oversampling",
@@ -204,17 +237,18 @@ pub static EN: Text = Text {
                the plugin is built (src/kind.rs).",
     cutoff_tip: "The cutoff frequency, 20 Hz to 20 kHz; a change glides there in 20 ms. Drag up \
                  or down (Shift: finer), or use the mouse wheel. Double-click: 1 kHz. The blue ring \
-                 shows where the envelope, Keytrack and Vintage have it now.",
+                 shows where the envelope, Keytrack, the sequencer and Vintage have it now.",
     resonance_tip: "How much the filter rings at the cutoff: from none (0) to the most (1, a \
                     gain of 25, +28 dB, at the cutoff). Double-click: 0.",
     mode_tip: "From low-pass (0) through notch (0.5) to high-pass (1), as on the SEM: a mix of \
                the filter's low-pass and high-pass outputs. Glides, so it can be modulated fast \
-               without clicks. Ignored while BP is on. Double-click: LP.",
+               without clicks. Ignored while BP is on. The blue ring \
+               shows where the sequencer has it now. Double-click: LP.",
     bp_tip: "Band-pass: on, the filter's band-pass output is heard and Mode is ignored, as on \
              the original. Switching fades over 20 ms.",
     response_tip: "The filter's frequency response for small signals, from Cutoff, Resonance, \
                    Mode, BP, Mix, the model and the oversampling, 20 Hz to 20 kHz. It \
-                   moves with the envelope. Louder signals saturate, which the curve doesn't \
+                   moves with the envelope and the sequencer. Louder signals saturate, which the curve doesn't \
                    show: listen, or look at the scope.",
     drive_tip: "Level into the filter, 0 to +24 dB, taken off again after it: more Drive, more \
                 saturation, not more volume. Double-click: 0 dB.",
@@ -258,16 +292,51 @@ pub static EN: Text = Text {
     keytrack_tip: "The cutoff follows the note, from C3: at 100 % an octave higher note has twice \
                    the cutoff. Double-click: 0 %.",
     trigger_tip: "What starts the envelope. Note: notes to the plugin (put it after the \
-                  instrument on an instrument track). Audio: hits in the sound, over Threshold.",
+                  instrument on an instrument track). Audio: hits in the sound, over Threshold. \
+                  Seq: the sequencer's Gate row.",
     threshold_tip: "The level that starts the envelope, −60 to 0 dBFS. It is let go when the \
                     sound has fallen 6 dB under it. Double-click: −24 dB.",
     legato_tip: "On: a note played while another is held doesn't start the envelope again. Off: \
                  every note does.",
-    only_note_tip: "Only with the trigger Note: hits in the sound have no pitch or velocity, and \
-                    don't overlap.",
+    only_note_tip: "Only with the trigger Note: hits in the sound and the sequencer's steps have no \
+                    pitch or velocity, and don't overlap.",
     only_audio_tip: "Only with the trigger Audio.",
     envelope_tip: "The envelope's shape. The dot is where it is now. Each part is as wide as its \
                    knob is turned up, not to a common time scale.",
+    scope_tab_tip: "The filter's frequency response, and the scope.",
+    sequencer_tab_tip: "The step sequencer, in place of the response and the scope. The dot: \
+                        Seq is on, and it plays whichever is shown.",
+    seq_on_tip: "The sequencer on or off. It plays only while the host does, in time with the \
+                 song: from anywhere in it, the step is the one that belongs there. Off, it \
+                 does nothing to the sound.",
+    seq_rate_tip: "How long a step is, as a note value (T: a triplet). Steps are counted from \
+                   the start of the song.",
+    seq_length_tip: "How many steps are played before it starts over, 1 to 16. The ones past \
+                     it are faded. Double-click: 16.",
+    seq_swing_tip: "Every second step comes later: 50 % straight, 66.7 % as in triplets, 75 % \
+                    halfway to the next step. Double-click: 50 %.",
+    seq_gate_length_tip: "How long a gate holds the envelope open, 10 to 100 % of its step. \
+                          The release starts there. Double-click: 50 %.",
+    seq_cutoff_depth_tip: "How much of the Cutoff row is used: at 100 % the octaves drawn, at \
+                           0 % none. Double-click: 100 %.",
+    seq_mode_depth_tip: "How far the Mode row takes Mode from its knob: at 100 % all the way \
+                         to the step's value, at 0 % not at all. Double-click: 100 %.",
+    seq_smooth_tip: "How much of a step the Cutoff and Mode rows take to glide to its value: 0 \
+                     % a jump (in 1 ms, so that it doesn't click), 100 % all of it. \
+                     Double-click: 0 %.",
+    gate_row_tip: "A lit step starts the envelope and holds it for Gate Length. Click, or drag \
+                   over several.",
+    gate_row_off_tip: "A lit step starts the envelope, but only with the envelope's trigger \
+                       Seq, which isn't chosen now. Click, or drag over several.",
+    cutoff_row_tip: "Moves the cutoff while the step plays, −4 to +4 octaves in semitones, \
+                     added to the envelope and the rest. Drag over the steps to draw. \
+                     Double-click: 0.",
+    mode_row_tip: "Mode while the step plays, from LP at the bottom to HP at the top, in place \
+                   of the knob. –: the knob's. Drag over the steps to draw. Double-click: –.",
+    mode_row_bp_tip: "The Mode row does nothing while BP is on, as the Mode knob.",
+    clear_row_tip: "Empties all 16 steps of this row. Can't be undone.",
+    random_row_tip: "New random steps in all 16 of this row: half of the gates lit, the cutoff \
+                     within ±2 octaves, any Mode. Can't be undone.",
     oversampling_tip: "Runs the filter at 2 or 4 times the sample rate, so that its distortion \
                        doesn't fold back as inharmonic tones. Delays the sound a little \
                        (reported to the host). 1× is for Clean only.",
@@ -287,6 +356,9 @@ pub static SV: Text = Text {
     scope_panel: "SKOP",
     response_panel: "FREKVENSSVAR",
     envelope_panel: "ENVELOPE",
+    sequencer_panel: "SEQUENCER",
+    scope_tab: "Skop",
+    sequencer_tab: "Sequencer",
     effect: "Ljudeffekt",
     instrument: "Instrument",
     note_fx: "Noteffekt",
@@ -295,9 +367,12 @@ pub static SV: Text = Text {
     response_legend: "Lågnivåsvar (visar inte mättningen)",
     noise_modes: ["Följ", "Fritt"],
     trigger: "Trigger",
-    triggers: ["Not", "Ljud"],
+    triggers: ["Not", "Ljud", "Seq"],
     legato: "Legato",
     new_unit: "Nytt exemplar",
+    seq_on: "Seq",
+    clear_row: "Rensa",
+    random_row: "Slumpa",
     model: "Modell",
     models: ["Ren", "OTA"],
     oversampling: "Översampling",
@@ -312,16 +387,17 @@ pub static SV: Text = Text {
                pluginet byggs (src/kind.rs).",
     cutoff_tip: "Brytfrekvensen, 20 Hz till 20 kHz; en ändring glider dit på 20 ms. Dra uppåt \
                  eller nedåt (Shift: finare), eller använd mushjulet. Dubbelklick: 1 kHz. \
-                 Den blå ringen visar var envelopet, Keytrack och Vintage har den just nu.",
+                 Den blå ringen visar var envelopet, Keytrack, sequencern och Vintage har den just nu.",
     resonance_tip: "Hur mycket filtret ringar vid brytfrekvensen: från inget (0) till mest (1, \
                     25 gångers förstärkning, +28 dB, vid brytfrekvensen). Dubbelklick: 0.",
     mode_tip: "Från lågpass (0) via notch (0,5) till högpass (1), som på SEM: en blandning av \
                filtrets lågpass- och högpassutgångar. Glider, så den kan moduleras snabbt utan \
-               klick. Gäller inte när BP är på. Dubbelklick: LP.",
+               klick. Gäller inte när BP är på. Den blå ringen visar var sequencern har den just nu. \
+               Dubbelklick: LP.",
     bp_tip: "Bandpass: på hörs filtrets bandpassutgång och Mode gäller inte, som på \
              originalet. Bytet tonas över på 20 ms.",
     response_tip: "Filtrets frekvenssvar för svaga signaler, från Cutoff, Resonance, Mode, BP, \
-                   Mix, modellen och översamplingen, 20 Hz till 20 kHz. Den rör sig med envelopet. \
+                   Mix, modellen och översamplingen, 20 Hz till 20 kHz. Den rör sig med envelopet och sequencern. \
                    Starkare signaler mättas, vilket kurvan inte visar: lyssna, eller titta på \
                    skopet.",
     drive_tip: "Nivån in i filtret, 0 till +24 dB, som tas bort igen efter det: mer Drive ger mer \
@@ -369,17 +445,51 @@ pub static SV: Text = Text {
     keytrack_tip: "Brytfrekvensen följer noten, räknat från C3: på 100 % får en oktav högre not \
                    dubbla brytfrekvensen. Dubbelklick: 0 %.",
     trigger_tip: "Vad som startar envelopet. Not: noter till pluginet (lägg det efter \
-                  instrumentet på ett instrumentspår). Ljud: slag i ljudet, över Threshold.",
+                  instrumentet på ett instrumentspår). Ljud: slag i ljudet, över Threshold. Seq: \
+                  sequencerns Gate-rad.",
     threshold_tip:
         "Nivån som startar envelopet, −60 till 0 dBFS. Det släpps när ljudet har fallit \
                     6 dB under den. Dubbelklick: −24 dB.",
     legato_tip: "På: en not som spelas medan en annan hålls startar inte om envelopet. Av: varje \
                  not gör det.",
-    only_note_tip: "Bara med triggern Not: slag i ljudet har ingen tonhöjd eller anslagsstyrka, \
-                    och överlappar inte.",
+    only_note_tip: "Bara med triggern Not: slag i ljudet och sequencerns steg har ingen \
+                    tonhöjd eller anslagsstyrka, och överlappar inte.",
     only_audio_tip: "Bara med triggern Ljud.",
     envelope_tip: "Envelopets form. Pricken är var det är just nu. Varje del är så bred som dess \
                    ratt är uppvriden, inte i en gemensam tidsskala.",
+    scope_tab_tip: "Filtrets frekvenssvar, och skopet.",
+    sequencer_tab_tip: "Step-sequencern, i stället för frekvenssvaret och skopet. Pricken: Seq \
+                        är på, och den spelar vilket som än visas.",
+    seq_on_tip: "Sequencern av eller på. Den går bara när värden spelar, i takt med låten: var \
+                 man än startar är det steget som hör dit. Av gör den inget med ljudet.",
+    seq_rate_tip: "Hur långt ett steg är, som notvärde (T: triol). Stegen räknas från låtens \
+                   början.",
+    seq_length_tip: "Hur många steg som spelas innan det börjar om, 1 till 16. Stegen efter är \
+                     nedtonade. Dubbelklick: 16.",
+    seq_swing_tip: "Vartannat steg kommer senare: 50 % rakt, 66,7 % som i trioler, 75 % \
+                    halvvägs till nästa steg. Dubbelklick: 50 %.",
+    seq_gate_length_tip: "Hur länge en gate håller envelopet öppet, 10 till 100 % av steget. \
+                          Där börjar Release. Dubbelklick: 50 %.",
+    seq_cutoff_depth_tip: "Hur mycket av Cutoff-raden som används: på 100 % de oktaver som är \
+                           ritade, på 0 % inga. Dubbelklick: 100 %.",
+    seq_mode_depth_tip: "Hur långt Mode-raden för Mode från ratten: på 100 % ända till stegets \
+                         värde, på 0 % inte alls. Dubbelklick: 100 %.",
+    seq_smooth_tip: "Hur stor del av steget som Cutoff- och Mode-raderna tar på sig att glida \
+                     till dess värde: 0 % ett hopp (på 1 ms, så att det inte klickar), 100 % \
+                     hela. Dubbelklick: 0 %.",
+    gate_row_tip: "Ett tänt steg startar envelopet och håller det under Gate Length. Klicka, \
+                   eller dra över flera.",
+    gate_row_off_tip: "Ett tänt steg startar envelopet, men bara med envelopets trigger Seq, \
+                       som inte är vald nu. Klicka, eller dra över flera.",
+    cutoff_row_tip: "Flyttar brytfrekvensen medan steget spelas, −4 till +4 oktaver i \
+                     halvtoner, ovanpå envelopet och resten. Dra över stegen för att rita. \
+                     Dubbelklick: 0.",
+    mode_row_tip: "Mode medan steget spelas, från LP längst ner till HP längst upp, i stället \
+                   för ratten. –: rattens. Dra över stegen för att rita. Dubbelklick: –.",
+    mode_row_bp_tip: "Mode-raden gör inget medan BP är på, precis som Mode-ratten.",
+    clear_row_tip: "Tömmer radens alla 16 steg. Kan inte ångras.",
+    random_row_tip: "Nya slumpade steg i radens alla 16: hälften av gaterna tända, \
+                     brytfrekvensen inom ±2 oktaver, valfritt Mode. Kan inte ångras.",
     oversampling_tip: "Kör filtret på 2 eller 4 gånger samplingsfrekvensen, så att dess \
                        distorsion inte viks tillbaka som oharmoniska toner. Fördröjer ljudet lite \
                        (rapporteras till värden). 1× gäller bara Ren.",

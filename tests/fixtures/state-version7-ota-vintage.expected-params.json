@@ -1,0 +1,26 @@
+{
+  "seq_on": {
+    "bool": false
+  },
+  "seq_rate": {
+    "string": "16"
+  },
+  "seq_length": {
+    "i32": 16
+  },
+  "seq_swing": {
+    "f32": 0.5
+  },
+  "seq_gate_length": {
+    "f32": 0.5
+  },
+  "seq_cutoff_depth": {
+    "f32": 1.0
+  },
+  "seq_mode_depth": {
+    "f32": 1.0
+  },
+  "seq_smooth": {
+    "f32": 0.0
+  }
+}

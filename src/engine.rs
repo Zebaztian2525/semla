@@ -23,6 +23,9 @@
 //! - **Vintage** ([`crate::vintage`]): each channel's slow drift and fixed tolerances: octaves on the
 //!   cutoff, with the envelope's and before the clamp, and factors on the damping R and Character.
 //!   At 0 nothing is changed.
+//! - **The sequencer** ([`crate::sequencer`]): its Gate row starts the envelope (with that trigger),
+//!   its Cutoff row adds octaves with the envelope's, its Mode row replaces the Mode knob; delayed
+//!   as the envelope is. Off, or with the host stopped, nothing is changed.
 //! - **The protection** ([`protect`]): a soft limit that leaves everything up to +6 dBFS alone and
 //!   rounds off what is above, so that nothing over [`CEILING`] (+9 dBFS) can come out, whatever
 //!   the resonance does.
@@ -41,6 +44,7 @@ use crate::filter::{mode_weights, Cutoff, FilterType, Svf, FADE_SECONDS};
 use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
 use crate::oversampling::{Factor, Oversampler};
+use crate::sequencer::{self, Rows, Sequencer, Transport};
 use crate::vintage::{self, Offsets, Vintage};
 
 /// The ranges of Drive and Output, in dB.
@@ -98,6 +102,7 @@ pub struct Settings {
     /// The Vintage knob, 0–1, and which unit it is (see [`crate::vintage`]).
     pub vintage: f64,
     pub seed: u32,
+    pub sequencer: sequencer::Settings,
 }
 
 impl Default for Settings {
@@ -117,6 +122,7 @@ impl Default for Settings {
             envelope: envelope::Settings::default(),
             vintage: 0.0,
             seed: vintage::DEFAULT_SEED,
+            sequencer: sequencer::Settings::default(),
         }
     }
 }
@@ -370,6 +376,14 @@ impl Ramp {
         }
     }
 
+    /// As [`Ramp::set`], but in `steps` samples from here on.
+    pub(crate) fn set_over(&mut self, target: f64, steps: u32) {
+        if target != self.target {
+            self.steps = steps.max(1);
+            self.set(target);
+        }
+    }
+
     pub(crate) fn target(&self) -> f64 {
         self.target
     }
@@ -399,6 +413,49 @@ impl Ramp {
             };
         }
         self.value
+    }
+}
+
+/// Room for what happened at the latest frames: half the longest latency and two more (for the
+/// interpolation), as a power of two.
+pub(crate) const HISTORY: usize = 64;
+
+/// The latest frames of `N` values at the host's rate, read between frames at the filter's: what
+/// moves the filter waits here for the sound it came with.
+#[derive(Debug, Clone)]
+pub(crate) struct History<const N: usize> {
+    values: [[f64; N]; HISTORY],
+    at: usize,
+}
+
+impl<const N: usize> History<N> {
+    pub(crate) fn new() -> History<N> {
+        History {
+            values: [[0.0; N]; HISTORY],
+            at: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, values: [f64; N]) {
+        self.at = (self.at + 1) % HISTORY;
+        self.values[self.at] = values;
+    }
+
+    /// The values `back / times` frames before the latest (between two frames: a straight line
+    /// between them).
+    #[inline]
+    pub(crate) fn before(&self, back: usize, times: usize) -> [f64; N] {
+        let whole = back.div_ceil(times);
+        let part = whole * times - back;
+        let mut values = self.values[(self.at + HISTORY - whole) % HISTORY];
+        if part != 0 {
+            let after = self.values[(self.at + HISTORY - whole + 1) % HISTORY];
+            for (before, after) in values.iter_mut().zip(after) {
+                *before += part as f64 / times as f64 * (after - *before);
+            }
+        }
+        values
     }
 }
 
@@ -438,9 +495,16 @@ impl Mixer {
         self.bp = self.bp_target;
     }
 
-    #[inline]
+    /// Tests: the knobs alone, as the engine was before the sequencer.
+    #[cfg(test)]
     fn advance(&mut self) -> Mix {
-        let mode = self.mode.advance();
+        self.advance_with(&Rows::NONE)
+    }
+
+    /// The next sample, with the sequencer's Mode row over the knob.
+    #[inline]
+    fn advance_with(&mut self, rows: &Rows) -> Mix {
+        let mode = rows.mode_from(self.mode.advance());
         if self.bp != self.bp_target {
             self.bp = if self.bp < self.bp_target {
                 (self.bp + self.bp_step).min(1.0)
@@ -518,6 +582,7 @@ pub struct Engine {
     /// the octaves the filters have now.
     modulator: Modulator,
     vintage: Vintage,
+    sequencer: Sequencer,
     octaves: [f64; 2],
     /// Mode and BP, on the filter's clock.
     mixer: Mixer,
@@ -545,6 +610,7 @@ impl Engine {
             oversamplers: [Oversampler::default(), Oversampler::default()],
             cutoff: Cutoff::new(rate, settings.cutoff),
             modulator: Modulator::new(sample_rate, &settings.envelope),
+            sequencer: Sequencer::new(sample_rate, &settings.sequencer),
             vintage,
             octaves: [0.0; 2],
             mixer: Mixer::new(rate, &settings),
@@ -607,6 +673,7 @@ impl Engine {
         let settings = self.settings;
         self.cutoff.jump(settings.cutoff);
         self.modulator.reset();
+        self.sequencer.reset();
         self.vintage.reset();
         self.octaves = [0.0; 2];
         self.mixer.jump();
@@ -633,6 +700,7 @@ impl Engine {
         self.run_at(effective_factor(self.chosen, settings.model));
         self.cutoff.set_target(settings.cutoff);
         self.modulator.set(&settings.envelope);
+        self.sequencer.set(&settings.sequencer);
         self.mixer.set(&settings);
         self.drive.set(settings.drive_db.clamp(0.0, MAX_DRIVE_DB));
         self.output
@@ -663,6 +731,17 @@ impl Engine {
         self.modulator.all_notes_off();
     }
 
+    /// Where the host is at the next frame, `None` when it doesn't play: at the start of every block,
+    /// after [`Engine::set`]. The sequencer goes by it.
+    pub fn transport(&mut self, host: Option<Transport>) {
+        self.sequencer.transport(host);
+    }
+
+    /// The sequencer, after the latest frame.
+    pub fn sequencer(&self) -> &Sequencer {
+        &self.sequencer
+    }
+
     /// The envelope and the octaves on the cutoff, after the latest frame.
     pub fn modulator(&self) -> &Modulator {
         &self.modulator
@@ -675,7 +754,7 @@ impl Engine {
 
     /// All the octaves on the cutoff after the latest frame, the mean of the channels.
     pub fn octaves(&self) -> f64 {
-        self.modulator.octaves() + self.vintage.octaves()
+        self.modulator.octaves() + self.sequencer.rows().octaves + self.vintage.octaves()
     }
 
     /// One stereo frame at the host's rate.
@@ -685,6 +764,9 @@ impl Engine {
         let output = self.output.advance();
         let mix = self.mix.advance();
         let noise = self.noise.next([left, right]);
+        if let Some(open) = self.sequencer.advance() {
+            self.modulator.gate(open);
+        }
         self.modulator.advance([left, right]);
         if self.vintage.advance() {
             self.set_channels();
@@ -708,7 +790,9 @@ impl Engine {
         #[allow(clippy::needless_range_loop)]
         for i in 0..times {
             // (The envelope's are the sound's, so they wait for it; the drift is too slow to matter.)
-            let octaves = self.modulator.octaves_before(way_in - i.min(way_in), times);
+            let back = way_in - i.min(way_in);
+            let rows = self.sequencer.before(back, times);
+            let octaves = self.modulator.octaves_before(back, times) + rows.octaves;
             let octaves = [octaves + left_offset, octaves + right_offset];
             if self.cutoff.is_moving() || octaves != self.octaves {
                 self.octaves = octaves;
@@ -717,7 +801,7 @@ impl Engine {
                     channel.set_cutoff(modulated_cutoff(hz, octaves));
                 }
             }
-            let outputs = self.mixer.advance();
+            let outputs = self.mixer.advance_with(&rows);
             for (ch, channel) in self.channels.iter_mut().enumerate() {
                 high[ch][i] = channel.process(high[ch][i], &outputs);
             }

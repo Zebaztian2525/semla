@@ -14,7 +14,7 @@
 //! the cutoff, past the Cutoff knob's 20 ms glide. With Env Amount and Keytrack at 0 the octaves
 //! are exactly 0, and the engine does what it did without all this.
 
-use crate::engine::Ramp;
+use crate::engine::{History, Ramp};
 
 /// The note Keytrack is measured from: C3, MIDI note 60 (as Bitwig names it).
 pub const KEYTRACK_CENTRE: u8 = 60;
@@ -34,6 +34,8 @@ const NOTE_SECONDS: f64 = 0.001;
 pub enum Trigger {
     Note,
     Audio,
+    /// The sequencer's Gate row ([`Modulator::gate`]).
+    Seq,
 }
 
 /// The envelope's settings. Times in seconds.
@@ -386,10 +388,6 @@ impl Detector {
     }
 }
 
-/// Room for the octaves of the latest samples: half the longest latency and two more (for the
-/// interpolation), as a power of two.
-const HISTORY: usize = 64;
-
 /// The notes, the hits and the envelope: the octaves to move the cutoff by.
 #[derive(Debug, Clone)]
 pub struct Modulator {
@@ -405,8 +403,7 @@ pub struct Modulator {
     /// The velocity's part of the amount, and the keytrack in octaves.
     depth: Ramp,
     track: Ramp,
-    history: [f64; HISTORY],
-    at: usize,
+    history: History<1>,
 }
 
 impl Modulator {
@@ -422,8 +419,7 @@ impl Modulator {
             amount: Ramp::new(steps(AMOUNT_SECONDS), settings.amount),
             depth: Ramp::new(steps(NOTE_SECONDS), 1.0),
             track: Ramp::new(steps(NOTE_SECONDS), 0.0),
-            history: [0.0; HISTORY],
-            at: 0,
+            history: History::new(),
         }
     }
 
@@ -436,7 +432,7 @@ impl Modulator {
             Trigger::Note => {
                 self.settings.keytrack * (self.key as f64 - KEYTRACK_CENTRE as f64) / 12.0
             }
-            Trigger::Audio => 0.0,
+            Trigger::Audio | Trigger::Seq => 0.0,
         }
     }
 
@@ -467,7 +463,7 @@ impl Modulator {
         self.amount.jump(self.settings.amount);
         self.depth.jump(self.depth_wanted());
         self.track.jump(self.track_wanted());
-        self.history = [0.0; HISTORY];
+        self.history = History::new();
     }
 
     fn start(&mut self, velocity: f64) {
@@ -521,6 +517,19 @@ impl Modulator {
         self.let_go();
     }
 
+    /// The sequencer's gate opens or closes: with the trigger Seq it starts the envelope (at full
+    /// velocity) or lets it go.
+    pub fn gate(&mut self, open: bool) {
+        if self.settings.trigger != Trigger::Seq {
+            return;
+        }
+        if open {
+            self.start(1.0);
+        } else {
+            self.envelope.release();
+        }
+    }
+
     fn let_go(&mut self) {
         if self.settings.trigger == Trigger::Note {
             self.envelope.release();
@@ -539,27 +548,19 @@ impl Modulator {
         }
         let level = self.envelope.advance();
         let octaves = self.amount.advance() * self.depth.advance() * level + self.track.advance();
-        self.at = (self.at + 1) % HISTORY;
-        self.history[self.at] = octaves;
+        self.history.push([octaves]);
     }
 
     /// The octaves for the latest frame.
     pub fn octaves(&self) -> f64 {
-        self.history[self.at]
+        self.octaves_before(0, 1)
     }
 
     /// The octaves `back / times` frames before the latest one (between two frames: a straight line
     /// between them).
     #[inline]
     pub fn octaves_before(&self, back: usize, times: usize) -> f64 {
-        let whole = back.div_ceil(times);
-        let part = whole * times - back;
-        let before = self.history[(self.at + HISTORY - whole) % HISTORY];
-        if part == 0 {
-            return before;
-        }
-        let after = self.history[(self.at + HISTORY - whole + 1) % HISTORY];
-        before + part as f64 / times as f64 * (after - before)
+        self.history.before(back, times)[0]
     }
 
     /// Tests: everything at once where it is going, to hear what the smoothing saves.

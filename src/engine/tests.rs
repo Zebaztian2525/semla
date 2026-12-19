@@ -1325,6 +1325,7 @@ fn without_amount_and_keytrack_it_is_0_4_exactly() {
                     noise: (rng.next() - 0.3).max(0.0),
                     vintage: 0.0,
                     seed: settings.seed + 1,
+                    sequencer: Default::default(),
                 };
             }
             new.set(settings);
@@ -1357,14 +1358,21 @@ fn off_from_theory(
     velocity: f64,
     cutoff: f64,
 ) -> f64 {
-    let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
     let mut engine = Engine::new(FS, factor, settings);
     engine.note_on(0, note, velocity);
+    engine_off_from_theory(engine, &settings, cutoff, settings.mode)
+}
+
+/// The response of `engine` as it is, at most this far (dB) from the theory with the cutoff and Mode
+/// there.
+fn engine_off_from_theory(engine: Engine, settings: &Settings, cutoff: f64, mode: f64) -> f64 {
+    let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
+    let factor = engine.chosen_factor();
     let curve = Curve {
         model: settings.model,
         cutoff,
         resonance: settings.resonance,
-        mode: settings.mode,
+        mode,
         bp: settings.bp,
         mix: settings.mix,
         rate: FS * effective_factor(factor, settings.model).times() as f64,
@@ -1744,6 +1752,7 @@ fn at_vintage_0_it_is_0_5_exactly() {
                         noise: 0.0,
                         vintage: 0.0,
                         seed: (1e6 * rng.next()) as u32,
+                        sequencer: Default::default(),
                     };
                 }
                 new.set(settings);
@@ -2075,5 +2084,525 @@ fn the_peaks_differ_as_much_at_every_resonance() {
                 assert!(difference.abs() < 0.35, "±2 % each way: {difference}");
             }
         }
+    }
+}
+
+/// `Engine::process` as Semla 0.6 had it (commit 658d17b), word for word: no sequencer.
+fn process_of_0_6(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
+    let drive = engine.drive.advance();
+    let output = engine.output.advance();
+    let mix = engine.mix.advance();
+    let noise = engine.noise.next([left, right]);
+    engine.modulator.advance([left, right]);
+    if engine.vintage.advance() {
+        engine.set_channels();
+    }
+    let [left_offset, right_offset] = engine.vintage.offsets().map(|o| o.octaves);
+    let latency = engine.latency() as usize;
+    let times = engine.factor.times();
+    // The way into the filter: half the latency, in samples at the filter's rate.
+    let way_in = latency * times / 2;
+    let mut high = [[0.0; 4]; 2];
+    let mut dry = [0.0; 2];
+    for (ch, x) in [left, right].into_iter().enumerate() {
+        dry[ch] = engine.dry[ch].next(x, latency);
+        let mut filtered = x * drive;
+        if let Some(noise) = noise {
+            filtered += noise[ch];
+        }
+        engine.oversamplers[ch].up(engine.factor, filtered, &mut high[ch]);
+    }
+    // (Sample by sample across both channels: the cutoff's glide is shared.)
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..times {
+        // (The envelope's are the sound's, so they wait for it; the drift is too slow to matter.)
+        let octaves = engine
+            .modulator
+            .octaves_before(way_in - i.min(way_in), times);
+        let octaves = [octaves + left_offset, octaves + right_offset];
+        if engine.cutoff.is_moving() || octaves != engine.octaves {
+            engine.octaves = octaves;
+            let hz = engine.cutoff.advance();
+            for (channel, octaves) in engine.channels.iter_mut().zip(octaves) {
+                channel.set_cutoff(modulated_cutoff(hz, octaves));
+            }
+        }
+        let outputs = engine.mixer.advance();
+        for (ch, channel) in engine.channels.iter_mut().enumerate() {
+            high[ch][i] = channel.process(high[ch][i], &outputs);
+        }
+    }
+    let gain = output / drive;
+    let mut out = [0.0; 2];
+    for (ch, y) in out.iter_mut().enumerate() {
+        // (Output is in both terms, which is the same as after the sum: so that at Mix 1 this is
+        // the wet signal alone, and at Mix 0 the dry one, to the last bit.)
+        let wet = engine.oversamplers[ch].down(engine.factor, &high[ch]) * gain;
+        *y = protect(if mix == 1.0 {
+            wet
+        } else if mix == 0.0 {
+            dry[ch] * output
+        } else {
+            (1.0 - mix) * (dry[ch] * output) + mix * wet
+        });
+    }
+    (out[0], out[1])
+}
+
+/// With Seq off, whatever its other settings and the pattern are, the engine gives 0.6's samples, bit
+/// for bit, while the host plays and stops, with notes and without; and so it does with Seq on while
+/// the host is stopped, and with an empty pattern.
+#[test]
+fn without_the_sequencer_it_is_0_6_exactly() {
+    use crate::sequencer::{Pattern, Rate, Transport};
+    for (model, factor) in models_and_factors() {
+        for notes in [false, true] {
+            let mut rng = Lcg(31);
+            let mut settings = Settings {
+                model,
+                ..Settings::default()
+            };
+            let mut new = Engine::new(FS, factor, settings);
+            let mut old = new.clone();
+            let mut plays = false;
+            for block in 0..500 {
+                if block % 8 == 0 {
+                    let mut chance = |p: f64| rng.next() < p;
+                    plays = chance(0.6);
+                    // Off; or on, but stopped, or empty.
+                    let on = chance(0.5);
+                    let empty = on && plays;
+                    settings = Settings {
+                        bp: chance(0.3),
+                        model: if chance(0.8) { model } else { Model::Clean },
+                        envelope: crate::envelope::Settings {
+                            trigger: if chance(0.7) {
+                                crate::envelope::Trigger::Note
+                            } else {
+                                crate::envelope::Trigger::Audio
+                            },
+                            legato: chance(0.5),
+                            decay: 0.05,
+                            sustain: rng.next(),
+                            amount: 16.0 * rng.next() - 8.0,
+                            keytrack: rng.next(),
+                            ..Default::default()
+                        },
+                        cutoff: 20.0 * 1000.0_f64.powf(rng.next()),
+                        resonance: rng.next(),
+                        mode: rng.next(),
+                        drive_db: 24.0 * rng.next(),
+                        mix: (1.5 * rng.next()).min(1.0),
+                        noise: (rng.next() - 0.5).max(0.0),
+                        vintage: (2.0 * rng.next() - 1.0).max(0.0),
+                        seed: (1e6 * rng.next()) as u32,
+                        sequencer: crate::sequencer::Settings {
+                            on,
+                            rate: Rate::ALL[(6.0 * rng.next()) as usize],
+                            length: 1 + (16.0 * rng.next()) as usize,
+                            swing: 0.5 + 0.25 * rng.next(),
+                            smooth: rng.next(),
+                            pattern: if empty {
+                                Pattern::default()
+                            } else {
+                                wild_pattern(&mut rng)
+                            },
+                            ..Default::default()
+                        },
+                        ..Settings::default()
+                    };
+                }
+                new.set(settings);
+                old.set(settings);
+                new.transport(plays.then_some(Transport {
+                    beats: block as f64 * 64.0 / 24_000.0,
+                    tempo: 120.0,
+                    loop_range: None,
+                }));
+                if notes {
+                    let (note, velocity) = ((128.0 * rng.next()) as u8, rng.next());
+                    for engine in [&mut new, &mut old] {
+                        match block % 10 {
+                            0 | 3 | 6 => engine.note_on(0, note, velocity),
+                            9 => engine.all_notes_off(),
+                            _ => {}
+                        }
+                    }
+                }
+                for _ in 0..64 {
+                    let (l, r) = (4.0 * (rng.next() - 0.5), 4.0 * (rng.next() - 0.5));
+                    let (a, b) = (process_of_0_6(&mut old, l, r), new.process(l, r));
+                    assert_eq!(
+                        (a.0.to_bits(), a.1.to_bits()),
+                        (b.0.to_bits(), b.1.to_bits()),
+                        "{model:?} {factor:?} block {block}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A pattern with everything in it.
+fn wild_pattern(rng: &mut Lcg) -> crate::sequencer::Pattern {
+    crate::sequencer::Pattern {
+        gates: [(); 16].map(|_| rng.next() < 0.6),
+        cutoff: [(); 16].map(|_| 8.0 * rng.next() as f32 - 4.0),
+        mode: [(); 16].map(|_| (rng.next() < 0.7).then_some(rng.next() as f32)),
+    }
+}
+
+/// The host at `beats`, at 120 BPM.
+fn host_at(beats: f64) -> Option<crate::sequencer::Transport> {
+    Some(crate::sequencer::Transport {
+        beats,
+        tempo: 120.0,
+        loop_range: None,
+    })
+}
+
+/// The Cutoff row at Depth 100 %: a step with +1, +2 or −1 octaves gives the response of twice, four
+/// times or half the cutoff, within 0.1 dB, and at 50 % half the octaves; the Mode row that of its
+/// Mode, whatever the knob is, and of the knob where it has none.
+#[test]
+fn the_rows_put_the_cutoff_and_mode_where_they_say() {
+    let mut worst = 0.0_f64;
+    for (model, factor) in models_and_factors() {
+        let mut pattern = crate::sequencer::Pattern::default();
+        pattern.cutoff[..4].copy_from_slice(&[1.0, 2.0, -1.0, 0.0]);
+        pattern.mode[..6].copy_from_slice(&[None, None, None, Some(0.5), Some(1.0), Some(0.25)]);
+        for (step, depth, cutoff, mode) in [
+            (0, 1.0, 1600.0, 0.1),
+            (1, 1.0, 3200.0, 0.1),
+            (2, 1.0, 400.0, 0.1),
+            (1, 0.5, 1600.0, 0.1),
+            (3, 1.0, 800.0, 0.5),
+            (4, 1.0, 800.0, 1.0),
+            (5, 0.5, 800.0, 0.175),
+        ] {
+            let settings = Settings {
+                cutoff: 800.0,
+                resonance: 0.8,
+                mode: 0.1,
+                model,
+                sequencer: crate::sequencer::Settings {
+                    on: true,
+                    rate: crate::sequencer::Rate::Quarter,
+                    cutoff_depth: depth,
+                    mode_depth: depth,
+                    pattern,
+                    ..Default::default()
+                },
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            // (At 10 BPM a step is 6 seconds: room to measure in.)
+            engine.transport(Some(crate::sequencer::Transport {
+                beats: step as f64,
+                tempo: 10.0,
+                loop_range: None,
+            }));
+            let off = engine_off_from_theory(engine, &settings, cutoff, mode);
+            assert!(off < 0.1, "{model:?} {factor:?} step {step}: {off}");
+            worst = worst.max(off);
+        }
+    }
+    eprintln!("the rows against the theory: at most {worst:.4} dB off");
+}
+
+/// With the trigger Seq the gates start the envelope, each on its step's sample, as a note there
+/// would; notes and the sound don't, and with the other triggers the gates don't. With BP on the Mode
+/// row does nothing.
+#[test]
+fn the_gates_start_the_envelope_only_with_the_trigger_seq() {
+    use crate::envelope::{Stage, Trigger};
+    let mut pattern = crate::sequencer::Pattern::default();
+    for step in [0, 3, 6, 7] {
+        pattern.gates[step] = true;
+    }
+    for (model, factor) in models_and_factors() {
+        let with = |trigger| Settings {
+            model,
+            envelope: crate::envelope::Settings {
+                trigger,
+                keytrack: 1.0,
+                ..held(3.0)
+            },
+            sequencer: crate::sequencer::Settings {
+                on: true,
+                length: 8,
+                pattern,
+                ..Default::default()
+            },
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, factor, with(Trigger::Seq));
+        // The same gates as notes (C3, so Keytrack adds nothing), without the sequencer.
+        let mut noted = Engine::new(
+            FS,
+            factor,
+            Settings {
+                sequencer: Default::default(),
+                ..with(Trigger::Note)
+            },
+        );
+        let mut rng = Lcg(2);
+        let mut starts = 0;
+        for i in 0..96_000_usize {
+            if i % 480 == 0 {
+                engine.transport(host_at(i as f64 / 24_000.0));
+                // (These do nothing.)
+                engine.note_on(0, 80, 1.0);
+                engine.all_notes_off();
+            }
+            let (step, at) = (i / 6000 % 8, i % 6000);
+            if pattern.gates[step] && at == 0 {
+                noted.note_on(0, 60, 1.0);
+                starts += 1;
+            } else if pattern.gates[step] && at == 3000 {
+                noted.note_off(0, 60);
+            }
+            let x = rng.next() - 0.5;
+            assert_eq!(
+                engine.process(x, -x),
+                noted.process(x, -x),
+                "{model:?} {factor:?} {i}"
+            );
+        }
+        assert_eq!(starts, 8);
+        for trigger in [Trigger::Note, Trigger::Audio] {
+            let mut engine = Engine::new(FS, factor, with(trigger));
+            engine.transport(host_at(0.0));
+            for _ in 0..20_000 {
+                engine.process(0.0, 0.0);
+                assert_eq!(engine.modulator().envelope().stage(), Stage::Idle);
+            }
+        }
+        // BP on: the Mode row changes nothing.
+        let mut bp = with(Trigger::Seq);
+        bp.bp = true;
+        let mut plain = Engine::new(FS, factor, bp);
+        bp.sequencer.pattern.mode = [Some(0.9); 16];
+        let mut rows = Engine::new(FS, factor, bp);
+        plain.transport(host_at(0.0));
+        rows.transport(host_at(0.0));
+        for _ in 0..20_000 {
+            let x = rng.next() - 0.5;
+            assert_eq!(plain.process(x, x), rows.process(x, x));
+        }
+    }
+}
+
+/// The host stops in the middle of it all: the envelope is let go and falls to nothing, the rows go
+/// back, and once the filter has rung out it is bit for bit an engine that never had a sequencer.
+#[test]
+fn after_a_stop_nothing_hangs_on() {
+    use crate::envelope::Stage;
+    let mut rng = Lcg(12);
+    for (model, factor) in models_and_factors() {
+        let settings = Settings {
+            model,
+            resonance: 0.5,
+            mode: 0.3,
+            envelope: crate::envelope::Settings {
+                trigger: crate::envelope::Trigger::Seq,
+                release: 0.05,
+                ..held(3.0)
+            },
+            sequencer: crate::sequencer::Settings {
+                on: true,
+                gate: 1.0,
+                smooth: 0.7,
+                pattern: crate::sequencer::Pattern {
+                    gates: [true; 16],
+                    cutoff: [(); 16].map(|_| 8.0 * rng.next() as f32 - 4.0),
+                    mode: [(); 16].map(|_| Some(rng.next() as f32)),
+                },
+                ..Default::default()
+            },
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, factor, settings);
+        let mut plain = engine.clone();
+        engine.transport(host_at(0.0));
+        for _ in 0..40_000 {
+            engine.process(rng.next() - 0.5, 0.0);
+        }
+        assert_ne!(engine.modulator().envelope().stage(), Stage::Idle);
+        assert!(engine.sequencer().is_open() && engine.octaves() != 0.0);
+        engine.transport(None);
+        engine.process(0.0, 0.0);
+        assert_eq!(engine.modulator().envelope().stage(), Stage::Release);
+        for _ in 0..FS as usize {
+            engine.process(0.0, 0.0);
+        }
+        assert_eq!(engine.modulator().envelope().stage(), Stage::Idle);
+        assert!(engine.sequencer().is_idle() && !engine.sequencer().is_open());
+        assert_eq!((engine.octaves(), engine.octaves), (0.0, [0.0; 2]));
+        // (Until the last of the ringing is gone, which stops dead under the smallest numbers.)
+        while engine.process(0.0, 0.0) != (0.0, 0.0) {}
+        for _ in 0..FS as usize {
+            engine.process(0.0, 0.0);
+        }
+        for _ in 0..20_000 {
+            let x = rng.next() - 0.5;
+            assert_eq!(
+                engine.process(x, -x),
+                plain.process(x, -x),
+                "{model:?} {factor:?}"
+            );
+        }
+    }
+}
+
+/// No clicks where the rows jump (Smooth 0) or glide: what they add above 8 kHz to a 110 Hz sine is
+/// far under what the same steps without the 1 ms glide give.
+#[test]
+fn the_rows_dont_click() {
+    for (model, factor) in models_and_factors() {
+        let mut cutoff = crate::sequencer::Pattern::default();
+        let mut mode = crate::sequencer::Pattern::default();
+        for i in 0..16 {
+            cutoff.cutoff[i] = [0.0, 3.0, -1.0, 4.0, 1.0][i % 5];
+            mode.mode[i] = [Some(0.0), Some(1.0), None, Some(0.5), Some(1.0)][i % 5];
+        }
+        for (row, pattern) in [("Cutoff", cutoff), ("Mode", mode)] {
+            let highs = |smooth: f64, steps: bool| {
+                let settings = Settings {
+                    cutoff: 200.0,
+                    resonance: 0.3,
+                    model,
+                    sequencer: crate::sequencer::Settings {
+                        on: true,
+                        smooth,
+                        pattern,
+                        ..Default::default()
+                    },
+                    ..Settings::default()
+                };
+                let mut engine = Engine::new(FS, factor, settings);
+                let mut filters = [(); 2].map(|_| {
+                    let mut filter = crate::filter::Svf::new(FS);
+                    filter.set_cutoff(8000.0);
+                    filter.set_type(FilterType::Highpass);
+                    filter.reset();
+                    filter
+                });
+                let mut largest = 0.0_f64;
+                // (Steps of 2477 samples, so that they come everywhere in the sine.)
+                let per_frame = 0.25 / 2477.0;
+                for i in 0..96_000 {
+                    if i == 12_000 {
+                        engine.transport(Some(crate::sequencer::Transport {
+                            beats: 0.0,
+                            tempo: per_frame * 60.0 * FS,
+                            loop_range: None,
+                        }));
+                    }
+                    if steps && i > 12_000 && (i - 12_000) % 2477 == 1 {
+                        engine.sequencer.jump();
+                    }
+                    let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                    let mut y = engine.process(x, x).0;
+                    for filter in &mut filters {
+                        y = filter.process(y);
+                    }
+                    if i > 6000 {
+                        largest = largest.max(y.abs());
+                    }
+                }
+                db(largest)
+            };
+            let (jump, glide, steps) = (highs(0.0, false), highs(0.6, false), highs(0.0, true));
+            eprintln!(
+                "{model:?} {factor:?} {row}: over 8 kHz {jump:.1} dBFS at Smooth 0, {glide:.1} at \
+                 60 %, {steps:.1} without the glide"
+            );
+            assert!(
+                jump < steps - 12.0 && jump < -50.0,
+                "{model:?} {factor:?} {row}: {jump} {steps}"
+            );
+            assert!(
+                glide <= jump + 1.0,
+                "{model:?} {factor:?} {row}: {glide} {jump}"
+            );
+        }
+    }
+}
+
+/// All the rows, the envelope, Vintage, full resonance and Drive at once, at every Rate, with
+/// settings, transport and tempo changing: finite, under the ceiling, and silent once it stops.
+#[test]
+fn a_wild_sequencer_stays_finite() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(6);
+        let mut settings = Settings {
+            model,
+            resonance: 1.0,
+            drive_db: 24.0,
+            output_db: 12.0,
+            character: 1.0,
+            vintage: 1.0,
+            seed: 7,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, factor, settings);
+        let fine = |(l, r): (f64, f64)| {
+            for y in [l, r] {
+                assert!(y.is_finite() && y.abs() <= CEILING, "{y}");
+                assert!(y == 0.0 || y.is_normal(), "{y}");
+            }
+        };
+        let mut beats = 0.0;
+        for block in 0..3000 {
+            if block % 10 == 0 {
+                settings.cutoff = 20.0 * 1000.0_f64.powf(rng.next());
+                settings.envelope = crate::envelope::Settings {
+                    attack: 0.0005,
+                    decay: 0.001 + 0.01 * rng.next(),
+                    sustain: rng.next(),
+                    release: 0.001 + 0.01 * rng.next(),
+                    amount: if rng.next() < 0.5 { 8.0 } else { -8.0 },
+                    trigger: crate::envelope::Trigger::Seq,
+                    ..Default::default()
+                };
+                settings.sequencer = crate::sequencer::Settings {
+                    on: rng.next() < 0.9,
+                    rate: crate::sequencer::Rate::ALL[(6.0 * rng.next()) as usize],
+                    length: 1 + (16.0 * rng.next()) as usize,
+                    swing: 0.5 + 0.25 * rng.next(),
+                    gate: 0.1 + 0.9 * rng.next(),
+                    smooth: rng.next(),
+                    cutoff_depth: rng.next(),
+                    mode_depth: rng.next(),
+                    pattern: wild_pattern(&mut rng),
+                };
+                if rng.next() < 0.1 {
+                    beats = 100.0 * rng.next() - 10.0;
+                }
+            }
+            let tempo = 60.0 + 400.0 * rng.next();
+            engine.set(settings);
+            engine.transport((rng.next() < 0.95).then_some(crate::sequencer::Transport {
+                beats,
+                tempo,
+                loop_range: Some((1.0, 1.7)),
+            }));
+            beats += 64.0 * tempo / 60.0 / FS;
+            let loud = (block / 20 % 2) as f64;
+            for _ in 0..64 {
+                let x = 2.0 * loud * (rng.next() - 0.5);
+                fine(engine.process(x, -x));
+            }
+        }
+        // (To a cutoff where full resonance dies out in seconds.)
+        settings.cutoff = 5000.0;
+        engine.set(settings);
+        engine.transport(None);
+        for _ in 0..5 * FS as usize {
+            fine(engine.process(0.0, 0.0));
+        }
+        assert_eq!(engine.process(0.0, 0.0), (0.0, 0.0), "{model:?} {factor:?}");
+        assert!(engine.sequencer().is_idle());
     }
 }

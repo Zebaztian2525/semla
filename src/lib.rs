@@ -7,6 +7,8 @@
 //!   on nih-plug.
 //! - `envelope`: notes (or hits in the sound) to an AHDSR envelope to octaves on the cutoff;
 //!   `live`: where it is, from the audio thread to the window.
+//! - `sequencer`: 16 steps in time with the host: gates to the envelope, octaves on the cutoff and
+//!   Mode.
 //! - `vintage`: the analog unit: slow drift and fixed tolerances, from a seed.
 //! - `analysis`: measuring them (the tests, `cargo run --bin measure`).
 //! - `scope`: audio from the audio thread to the window, lock-free; `meter`: the window's trigger,
@@ -40,6 +42,7 @@ pub mod oversampling;
 mod preview;
 pub mod response;
 mod scope;
+pub mod sequencer;
 mod state;
 mod theme;
 pub mod vintage;
@@ -52,6 +55,7 @@ use live::Live;
 use noise::NoiseMode;
 use oversampling::Factor;
 use scope::Scope;
+use sequencer::{Rate, Transport};
 
 /// The cutoff's range in Hz (the package's), and where it starts.
 pub const MIN_CUTOFF: f32 = 20.0;
@@ -155,15 +159,64 @@ pub enum TriggerParam {
     #[id = "audio"]
     #[name = "Audio"]
     Audio,
+    #[id = "seq"]
+    #[name = "Seq"]
+    Seq,
 }
 
 impl TriggerParam {
-    pub const ALL: [TriggerParam; 2] = [TriggerParam::Note, TriggerParam::Audio];
+    pub const ALL: [TriggerParam; 3] = [TriggerParam::Note, TriggerParam::Audio, TriggerParam::Seq];
 
     pub fn trigger(self) -> Trigger {
         match self {
             TriggerParam::Note => Trigger::Note,
             TriggerParam::Audio => Trigger::Audio,
+            TriggerParam::Seq => Trigger::Seq,
+        }
+    }
+}
+
+/// How long the sequencer's steps are, as a parameter.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateParam {
+    #[id = "4"]
+    #[name = "1/4"]
+    Quarter,
+    #[id = "8"]
+    #[name = "1/8"]
+    Eighth,
+    #[id = "8t"]
+    #[name = "1/8T"]
+    EighthTriplet,
+    #[id = "16"]
+    #[name = "1/16"]
+    Sixteenth,
+    #[id = "16t"]
+    #[name = "1/16T"]
+    SixteenthTriplet,
+    #[id = "32"]
+    #[name = "1/32"]
+    ThirtySecond,
+}
+
+impl RateParam {
+    pub const ALL: [RateParam; 6] = [
+        RateParam::Quarter,
+        RateParam::Eighth,
+        RateParam::EighthTriplet,
+        RateParam::Sixteenth,
+        RateParam::SixteenthTriplet,
+        RateParam::ThirtySecond,
+    ];
+
+    pub fn rate(self) -> Rate {
+        match self {
+            RateParam::Quarter => Rate::Quarter,
+            RateParam::Eighth => Rate::Eighth,
+            RateParam::EighthTriplet => Rate::EighthTriplet,
+            RateParam::Sixteenth => Rate::Sixteenth,
+            RateParam::SixteenthTriplet => Rate::SixteenthTriplet,
+            RateParam::ThirtySecond => Rate::ThirtySecond,
         }
     }
 }
@@ -242,7 +295,29 @@ pub struct SemlaParams {
     #[id = "vintage"]
     pub vintage: FloatParam,
 
-    /// The plugin's own state, saved with the host project (see [`state`]): which unit it is.
+    /// The sequencer ([`sequencer`]). Its steps are not parameters: they are in the state.
+    #[id = "seq_on"]
+    pub seq_on: BoolParam,
+    #[id = "seq_rate"]
+    pub seq_rate: EnumParam<RateParam>,
+    #[id = "seq_length"]
+    pub seq_length: IntParam,
+    /// 0.5–0.75, shown in percent: 66.7 % is a triplet feel.
+    #[id = "seq_swing"]
+    pub seq_swing: FloatParam,
+    /// The part of a step the gate is open.
+    #[id = "seq_gate_length"]
+    pub seq_gate_length: FloatParam,
+    #[id = "seq_cutoff_depth"]
+    pub seq_cutoff_depth: FloatParam,
+    #[id = "seq_mode_depth"]
+    pub seq_mode_depth: FloatParam,
+    /// The part of a step the rows take to glide to its value.
+    #[id = "seq_smooth"]
+    pub seq_smooth: FloatParam,
+
+    /// The plugin's own state, saved with the host project (see [`state`]): which unit it is, and the
+    /// sequencer's steps.
     #[persist = "state"]
     pub state: state::Saved,
 
@@ -283,6 +358,14 @@ impl Default for SemlaParams {
             env_threshold: decibel_param("Threshold", DEFAULT_THRESHOLD, -60.0, 0.0),
             env_legato: BoolParam::new("Legato", false),
             vintage: percent_param("Vintage", 0.0),
+            seq_on: BoolParam::new("Seq On", false),
+            seq_rate: EnumParam::new("Seq Rate", RateParam::Sixteenth),
+            seq_length: length_param(sequencer::STEPS as i32),
+            seq_swing: swing_param(0.5),
+            seq_gate_length: gate_length_param(0.5),
+            seq_cutoff_depth: percent_param("Seq Cutoff Depth", 1.0),
+            seq_mode_depth: percent_param("Seq Mode Depth", 1.0),
+            seq_smooth: percent_param("Seq Smooth", 0.0),
             // (A saved project's replaces it.)
             state: state::Saved::new_unit(),
             editor_state: EguiState::from_size(editor::WIDTH, editor::HEIGHT),
@@ -456,6 +539,48 @@ fn percent_param(name: &str, value: f32) -> FloatParam {
         .with_string_to_value(formatters::s2v_f32_percentage())
 }
 
+/// The sequencer's Length, 1–16 steps.
+fn length_param(steps: i32) -> IntParam {
+    IntParam::new(
+        "Seq Length",
+        steps,
+        IntRange::Linear {
+            min: 1,
+            max: sequencer::STEPS as i32,
+        },
+    )
+}
+
+/// The sequencer's Swing, 50–75 %.
+fn swing_param(swing: f32) -> FloatParam {
+    FloatParam::new(
+        "Seq Swing",
+        swing,
+        FloatRange::Linear {
+            min: sequencer::MIN_SWING as f32,
+            max: sequencer::MAX_SWING as f32,
+        },
+    )
+    .with_unit(" %")
+    .with_value_to_string(formatters::v2s_f32_percentage(1))
+    .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
+/// The sequencer's Gate Length, 10–100 % of a step.
+fn gate_length_param(part: f32) -> FloatParam {
+    FloatParam::new(
+        "Seq Gate Length",
+        part,
+        FloatRange::Linear {
+            min: sequencer::MIN_GATE as f32,
+            max: 1.0,
+        },
+    )
+    .with_unit(" %")
+    .with_value_to_string(formatters::v2s_f32_percentage(0))
+    .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
 #[cfg(test)]
 impl SemlaParams {
     /// Parameters at these values (for the manual's picture).
@@ -487,6 +612,7 @@ impl SemlaParams {
             envelope: self.envelope_settings(),
             vintage: self.vintage.value() as f64,
             seed: self.state.seed(),
+            sequencer: self.sequencer_settings(),
         }
     }
 }
@@ -506,6 +632,20 @@ impl SemlaParams {
             trigger: self.env_trigger.value().trigger(),
             threshold_db: self.env_threshold.value() as f64,
             legato: self.env_legato.value(),
+        }
+    }
+
+    fn sequencer_settings(&self) -> sequencer::Settings {
+        sequencer::Settings {
+            on: self.seq_on.value(),
+            rate: self.seq_rate.value().rate(),
+            length: self.seq_length.value() as usize,
+            swing: self.seq_swing.value() as f64,
+            gate: self.seq_gate_length.value() as f64,
+            cutoff_depth: self.seq_cutoff_depth.value() as f64,
+            mode_depth: self.seq_mode_depth.value() as f64,
+            smooth: self.seq_smooth.value() as f64,
+            pattern: self.state.pattern().get(),
         }
     }
 }
@@ -663,8 +803,18 @@ impl Plugin for Semla {
             context.set_latency_samples(self.engine.latency());
         }
         let latency = self.engine.latency() as usize;
+        // The sequencer goes by the song position at the block's start (of every part of it, where
+        // automation splits it: nih-plug counts the position on).
+        let host = context.transport();
+        let playing = host.playing;
+        let place = host.pos_beats().zip(host.tempo).filter(|_| playing);
+        let loop_range = host.loop_range_beats();
+        self.engine.transport(place.map(|(beats, tempo)| Transport {
+            beats,
+            tempo,
+            loop_range,
+        }));
         // The transport stopped: nothing held stays held (a note's end may never come).
-        let playing = context.transport().playing;
         if self.playing && !playing {
             self.engine.all_notes_off();
         }
@@ -704,10 +854,12 @@ impl Plugin for Semla {
             next_event = context.next_event();
         }
         self.live.publish(&self.engine);
-        // Free noise sounds with no input, and an envelope must reach its end: the host must not
-        // stop processing on a silent track.
+        // Free noise sounds with no input, an envelope must reach its end, and the sequencer must be
+        // there when its steps start: the host must not stop processing on a silent track.
         if self.params.noise_mode.value() == NoiseModeParam::Free
             || self.engine.modulator().envelope().stage() != envelope::Stage::Idle
+            || self.engine.sequencer().is_running()
+            || !self.engine.sequencer().is_idle()
         {
             ProcessStatus::KeepAlive
         } else {
@@ -844,7 +996,7 @@ mod tests {
         assert_eq!(params.env_amount.preview_plain(1.0), 8.0);
         assert_eq!(
             TriggerParam::ALL.map(|t| t.trigger()),
-            [Trigger::Note, Trigger::Audio]
+            [Trigger::Note, Trigger::Audio, Trigger::Seq]
         );
     }
 

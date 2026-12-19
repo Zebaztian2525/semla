@@ -10,11 +10,14 @@ also plays the same signal through both plugins, each with the fixture loaded, a
 the new one sounds bit for bit as the old one did; except where the fixture's
 `.expected-params.json` changes a value on purpose (`"sounds": "different"` in it, with why).
 
+With `--play` too, the host plays (at 120 BPM, with the song position): for that a project without
+the sequencer sounds as it did, too.
+
 With `--notes` too, the signal is played through both with notes on the way (for an OLD that takes
 notes, 0.5.0 or later).
 
 usage: python3 tests/state_compat.py target/bundled/Semla.clap [--compare OLD.clap [--only PREFIX]
-                                                                [--notes]]
+                                                                [--notes] [--play]]
 (on macOS: .../Semla.clap/Contents/MacOS/Semla)
 """
 import ctypes as C
@@ -118,10 +121,10 @@ class State(C.Structure):
 
 
 
-def load_and_save(plugin_path, state_json, play=None, events=(), stop_at=None):
+def load_and_save(plugin_path, state_json, play=None, events=(), stop_at=None, song=None):
     """Load `state_json` into a fresh plugin instance through clap.state and return what it saves
     (and, with `play` a list of (left, right) blocks, the plugin's output for them as bytes;
-    `events` and `stop_at`: what happens on the way, see `play_through`)."""
+    `events`, `stop_at` and `song`: what happens on the way, see `play_through`)."""
     lib = C.CDLL(plugin_path)
     entry = Entry.in_dll(lib, "clap_entry")
     assert entry.init(plugin_path.encode())
@@ -156,7 +159,7 @@ def load_and_save(plugin_path, state_json, play=None, events=(), stop_at=None):
     writer = Write(write)
     assert state.contents.save(plugin, C.byref(OStream(None, writer)))
     (length,) = struct.unpack("<Q", out[:8])
-    played = play_through(plugin, play, events, stop_at) if play is not None else None
+    played = play_through(plugin, play, events, stop_at, song) if play is not None else None
     plugin.contents.destroy(plugin)
     entry.deinit()
     saved = json.loads(out[8:8 + length])
@@ -214,15 +217,65 @@ def midi(*data):
 
 
 class Transport(C.Structure):
-    # (Only the flags are filled in.)
-    _fields_ = [("header", EventHeader), ("flags", C.c_uint32), ("rest", C.c_uint8 * 108)]
+    # clap/events.h, clap_event_transport_t. Positions in 2^-31 quarter notes (or seconds).
+    _fields_ = [
+        ("header", EventHeader), ("flags", C.c_uint32),
+        ("song_pos_beats", C.c_int64), ("song_pos_seconds", C.c_int64),
+        ("tempo", C.c_double), ("tempo_inc", C.c_double),
+        ("loop_start_beats", C.c_int64), ("loop_end_beats", C.c_int64),
+        ("loop_start_seconds", C.c_int64), ("loop_end_seconds", C.c_int64),
+        ("bar_start", C.c_int64), ("bar_number", C.c_int32),
+        ("tsig_num", C.c_uint16), ("tsig_denom", C.c_uint16),
+    ]
 
-TRANSPORT, IS_PLAYING = 9, 1 << 4
+TRANSPORT, HAS_TEMPO, HAS_BEATS, IS_PLAYING, IS_LOOPING = 9, 1 << 0, 1 << 1, 1 << 4, 1 << 6
 
 
-def play_through(plugin, blocks, events=(), stop_at=None):
+class Param(C.Structure):
+    _fields_ = [
+        ("header", EventHeader), ("param_id", C.c_uint32), ("cookie", C.c_void_p),
+        ("note_id", C.c_int32), ("port_index", C.c_int16), ("channel", C.c_int16),
+        ("key", C.c_int16), ("value", C.c_double),
+    ]
+
+PARAM_VALUE = 5
+
+
+def set_param(name, value):
+    """Parameter `name` (its id) to `value` (as CLAP has it: an enum's or a switch's index, else 0-1).
+    nih-plug's CLAP id is a hash of its own."""
+    number = 0
+    for byte in name.encode():
+        number = (number * 31 + byte) & 0xFFFFFFFF
+    number &= ~(1 << 31)
+    return Param(EventHeader(C.sizeof(Param), 0, 0, PARAM_VALUE, 0), number, None, -1, -1, -1, -1,
+                 value)
+
+
+def song(tempo=120.0, start=0.0, loop=None, until=None):
+    """A transport that plays at `tempo` from `start` quarter notes, round `loop` (its start and end),
+    if any, and stops at frame `until`: what it is at a frame."""
+    def at(frame):
+        playing = until is None or frame < until
+        beats = start + frame * tempo / 60.0 / RATE
+        flags = HAS_TEMPO | HAS_BEATS | (IS_PLAYING if playing else 0)
+        fixed = lambda x: round(x * 2 ** 31)
+        transport = Transport(EventHeader(C.sizeof(Transport), 0, 0, TRANSPORT, 0), flags)
+        if loop:
+            transport.flags |= IS_LOOPING
+            transport.loop_start_beats, transport.loop_end_beats = map(fixed, loop)
+            if beats >= loop[1]:
+                beats = loop[0] + (beats - loop[0]) % (loop[1] - loop[0])
+        transport.song_pos_beats, transport.tempo = fixed(beats), tempo
+        transport.tsig_num = transport.tsig_denom = 4
+        return transport
+    return at
+
+
+def play_through(plugin, blocks, events=(), stop_at=None, song=None):
     """Process `blocks`, with `events` a list of (frame, event) in order (`note_on`, `note_off`,
-    `midi`) and, with `stop_at`, a transport that stops at that frame (a block's first), and return the output, as float32 bytes."""
+    `midi`, `set_param`) and, with `stop_at`, a transport that stops at that frame (a block's first) or,
+    with `song`, one with a song position (see there), and return the output, as float32 bytes."""
     p = plugin.contents
     assert C.cast(p.activate, Activate)(plugin, RATE, 1, BLOCK)
     assert C.cast(p.start_processing, Simple)(plugin)
@@ -246,6 +299,8 @@ def play_through(plugin, blocks, events=(), stop_at=None):
         if stop_at is not None:
             flags = IS_PLAYING if steady < stop_at else 0
             transport = Transport(EventHeader(C.sizeof(Transport), 0, 0, TRANSPORT, 0), flags)
+        if song is not None:
+            transport = song(steady)
         process = Process(steady, frames, C.cast(C.pointer(transport), C.c_void_p) if transport else None, C.pointer(audio_in), C.pointer(audio_out), 1, 1,
                           C.pointer(in_events), C.pointer(sink))
         status = C.cast(p.process, ProcessFn)(plugin, C.byref(process))
@@ -271,6 +326,7 @@ def main():
     events = [(700, note_on(60, 0.5)), (9000, note_on(72, 0.9)), (15001, note_off(72)),
               (30000, note_on(48, 0.3)), (45000, note_off(60)), (50000, note_off(48))]
     events = events if "--notes" in args else ()
+    host = song() if "--play" in args else None
     for fixture in sorted(fixtures.glob("state-*.json")):
         if ".expected" in fixture.name:
             continue
@@ -279,8 +335,8 @@ def main():
         sounds = changed.pop("sounds", "the same")
         before = json.loads(fixture.read_bytes())
         if old_path and fixture.name.startswith(only):
-            after, new_sound = load_and_save(plugin_path, fixture.read_bytes(), blocks, events)
-            _, old_sound = load_and_save(old_path, fixture.read_bytes(), blocks, events)
+            after, new_sound = load_and_save(plugin_path, fixture.read_bytes(), blocks, events, song=host)
+            _, old_sound = load_and_save(old_path, fixture.read_bytes(), blocks, events, song=host)
         else:
             after, new_sound, old_sound = load_and_save(plugin_path, fixture.read_bytes()), None, None
         problems = []
@@ -304,7 +360,7 @@ def main():
             same = old_sound == new_sound
             peak = max(abs(x) for x in struct.unpack(f"<{len(new_sound) // 4}f", new_sound))
             if sounds == "the same":
-                note = f"  (sound: bit-identical to the old build{', with notes' if events else ''}, {len(new_sound) // 8} frames, " \
+                note = f"  (sound: bit-identical to the old build{', with notes' if events else ''}{', playing' if host else ''}, {len(new_sound) // 8} frames, " \
                        f"peak {peak:.3f})" if same else ""
                 if not same:
                     a = struct.unpack(f"<{len(old_sound) // 4}f", old_sound)

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0 – Unreleased
+
+- A step sequencer in time with the host: 16 steps, Length 1–16, Rate 1/4 to 1/32 and the triplets 1/8T and
+  1/16T, Swing 50–75 %. Steps are counted from the song position, so it is in time wherever playback
+  starts, and each starts on its very sample.
+- Three rows: Gate starts the envelope (with its new trigger Seq), for Gate Length of the step; Cutoff
+  moves the cutoff −4 to +4 octaves; Mode takes the Mode knob's place. Cutoff Depth, Mode Depth, and Smooth,
+  which glides between the steps.
+- The steps are drawn in the window, in the new tab Sequencer (Scope has the response and the oscilloscope),
+  with Clear and Random for each row. They are saved with the project and in presets.
+- The Mode knob has a blue ring where the sequencer takes it.
+- Projects saved with 0.6 and before open with the sequencer off and an empty pattern, and sound the same,
+  bit for bit.
+- `measure`: `--pattern`, `--bpm` and the sequencer's options, for the cutoff over time with a playing host.
+  `tests/sequencer.py`: the built plugin with a playing host; `tests/state_compat.py`: `--play`.
+
 ## 0.6.0 – Unreleased
 
 - Vintage (0–100 %, 0 % for new instances): an analog unit's slow drift of the cutoff (at most ±0.1

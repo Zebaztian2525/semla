@@ -6,6 +6,9 @@
 //! over the input, and under it the input's pitch and the levels. Along the bottom the ENVELOPE
 //! panel: the envelope's shape with a dot where it is now, its knobs, and what starts it.
 //!
+//! The SEQUENCER panel ([`steps`]) unfolds in place of RESPONSE and SCOPE, with the two tabs in the
+//! title strip, so the filter and the envelope keep their room.
+//!
 //! The window can be resized from its bottom-right corner. Everything is laid out for
 //! [`WIDTH`] × [`HEIGHT`] and scaled with the window: sizes, gaps and text follow the smaller of
 //! the width and height ratios, `s`. A new panel: [`panel`] gives the room inside it.
@@ -29,6 +32,8 @@ use nih_plug_egui::egui::{
 use nih_plug_egui::resizable_window::ResizableWindow;
 use nih_plug_egui::{create_egui_editor, EguiState};
 use std::sync::Arc;
+
+mod steps;
 
 /// Start size, and the size every layout constant below is designed for (scale 1).
 pub const WIDTH: u32 = 860;
@@ -75,10 +80,10 @@ const RESPONSE_POINTS: usize = 240;
 /// The ENVELOPE panel: its height, the graph's width and the gaps beside it, each knob's width, and
 /// the trigger column's (between the knobs and Threshold).
 const ENVELOPE_PANEL_HEIGHT: f32 = 132.0;
-const ENVELOPE_GRAPH_WIDTH: f32 = 124.0;
+const ENVELOPE_GRAPH_WIDTH: f32 = 96.0;
 const ENVELOPE_GAP: f32 = 4.0;
 const ENVELOPE_KNOB_WIDTH: f32 = 65.0;
-const TRIGGER_WIDTH: f32 = 94.0;
+const TRIGGER_WIDTH: f32 = 122.0;
 /// The graph: the least part of its width a stage has, and the points a curve is drawn with.
 const STAGE_MIN_WIDTH: f32 = 0.03;
 const STAGE_POINTS: usize = 24;
@@ -97,6 +102,11 @@ const LANGUAGE_BUTTON_WIDTH: f32 = 24.0;
 const LANGUAGE_BUTTON_HEIGHT: f32 = 15.0;
 const BUTTON_GAP: f32 = 4.0;
 const HELP_BUTTON_GAP: f32 = 8.0;
+/// The tabs left of them, Scope and Sequencer: the gap to "?", the widths, and the dot that shows
+/// that Seq is on.
+const TAB_GAP: f32 = 24.0;
+const TAB_WIDTHS: [f32; 2] = [56.0, 80.0];
+const TAB_DOT: f32 = 2.5;
 /// The font family of the panel titles: Open Sans Bold.
 const BOLD: &str = "bold";
 /// Body text (none yet in Semla; the glyph test checks it).
@@ -131,6 +141,9 @@ pub struct EditorUi {
     pitch: Option<f32>,
     rms_in: f32,
     rms_out: f32,
+    /// The sequencer is unfolded, and the pointer in its grid.
+    sequencer: bool,
+    grid: steps::Pointer,
 }
 
 impl Default for EditorUi {
@@ -142,6 +155,8 @@ impl Default for EditorUi {
             pitch: None,
             rms_in: f32::NEG_INFINITY,
             rms_out: f32::NEG_INFINITY,
+            sequencer: false,
+            grid: steps::Pointer::default(),
         }
     }
 }
@@ -200,6 +215,7 @@ pub(crate) fn draw_editor(
     // The title strip: the kind on the left, the name in the middle, ? EN SV on the right.
     let title = area.with_max_y(area.top() + PANEL_HEADER * s);
     title_strip(ui, title, s, kind);
+    tabs(ui, title, s, params, editor_ui);
 
     let envelope_panel = area.with_min_y(area.bottom() - ENVELOPE_PANEL_HEIGHT * s);
     let below = Rect::from_min_max(
@@ -208,22 +224,28 @@ pub(crate) fn draw_editor(
     );
     let filter_panel = below.with_max_x(below.left() + FILTER_PANEL_WIDTH * s);
     let right = below.with_min_x(filter_panel.right() + PANEL_GAP * s);
-    let response_panel = right.with_max_y(right.top() + RESPONSE_PANEL_HEIGHT * s);
-    let scope_panel = right.with_min_y(response_panel.bottom() + PANEL_GAP * s);
 
     let filter = panel(ui, filter_panel, s, t().filter_panel);
-    filter_controls(ui, filter, s, params, live.octaves, setter);
+    filter_controls(ui, filter, s, params, live, setter);
+
+    let envelope = panel(ui, envelope_panel, s, t().envelope_panel);
+    envelope_controls(ui, envelope, s, params, live, setter);
+
+    if editor_ui.sequencer {
+        let inside = panel(ui, right, s, t().sequencer_panel);
+        steps::sequencer_controls(ui, inside, s, params, live, setter, editor_ui);
+        return;
+    }
+    let response_panel = right.with_max_y(right.top() + RESPONSE_PANEL_HEIGHT * s);
+    let scope_panel = right.with_min_y(response_panel.bottom() + PANEL_GAP * s);
 
     let response = panel(ui, response_panel, s, t().response_panel);
     draw_response(
         ui,
         response,
         s,
-        &curve_of(params, scope.sample_rate(), live.octaves),
+        &curve_of(params, scope.sample_rate(), live),
     );
-
-    let envelope = panel(ui, envelope_panel, s, t().envelope_panel);
-    envelope_controls(ui, envelope, s, params, live, setter);
 
     let inside = panel(ui, scope_panel, s, t().scope_panel);
     measure(ui, scope, editor_ui);
@@ -239,13 +261,13 @@ pub(crate) fn draw_editor(
 
 /// The filter's knobs (Cutoff, Resonance, Mode) and Noise in a row, the BP switch under Mode and
 /// Follow / Free under Noise; under them Drive, Character, Vintage (New unit under it), Mix and Output;
-/// then the model and the oversampling, each under a caption. `octaves`: what moves the cutoff now.
+/// then the model and the oversampling, each under a caption. `live`: what moves the cutoff and Mode now.
 fn filter_controls(
     ui: &mut egui::Ui,
     room: Rect,
     s: f32,
     params: &SemlaParams,
-    octaves: f32,
+    live: Snapshot,
     setter: &ParamSetter,
 ) {
     let height = 2.0 * knob::HEIGHT
@@ -266,12 +288,19 @@ fn filter_controls(
                 Pos2::new(room.left() + i as f32 * each, top),
                 Vec2::new(each, knob::HEIGHT * s),
             );
-            // The cutoff's knob shows where the cutoff is.
+            // The cutoff's knob shows where the cutoff is, and Mode's where the sequencer has it.
             let look = Look {
-                effective: (name == "Cutoff").then(|| {
-                    let hz = effective_cutoff(params, octaves) as f32;
-                    params.cutoff.preview_normalized(hz)
-                }),
+                effective: match name {
+                    "Cutoff" => {
+                        let hz = effective_cutoff(params, live.octaves) as f32;
+                        Some(params.cutoff.preview_normalized(hz))
+                    }
+                    "Mode" if live.replaced > 0.0 => {
+                        let mode = live.mode_from(params.mode.value() as f64);
+                        Some(params.mode.preview_normalized(mode as f32))
+                    }
+                    _ => None,
+                },
                 ..Look::default()
             };
             param.draw(ui, rect, s, name, setter, look);
@@ -428,7 +457,7 @@ impl<P: Param> KnobParam for P {
 }
 
 /// The ENVELOPE panel: the graph, the five stages' knobs, how much it does and to which notes, what
-/// starts it (Note / Audio, Legato under them), and Threshold. What the trigger chosen doesn't use
+/// starts it (Note / Audio / Seq, Legato under them), and Threshold. What the trigger chosen doesn't use
 /// is dimmed, and its tip says so.
 fn envelope_controls(
     ui: &mut egui::Ui,
@@ -438,7 +467,11 @@ fn envelope_controls(
     live: Snapshot,
     setter: &ParamSetter,
 ) {
-    let audio = params.env_trigger.value() == TriggerParam::Audio;
+    let trigger = params.env_trigger.value();
+    let (note, audio) = (
+        trigger == TriggerParam::Note,
+        trigger == TriggerParam::Audio,
+    );
     let top = room.center().y - knob::HEIGHT * s / 2.0;
     let row = Rect::from_min_size(
         Pos2::new(room.left(), top),
@@ -460,7 +493,7 @@ fn envelope_controls(
         param.draw(ui, rect, s, name, setter, look);
         crate::help::tip_at(ui, rect, name, tip);
     };
-    let only_note = |tip| if audio { t().only_note_tip } else { tip };
+    let only_note = |tip| if note { tip } else { t().only_note_tip };
     let knobs: [(&str, &dyn KnobParam, &str, bool); 8] = [
         ("Attack", &params.env_attack, t().attack_tip, true),
         ("Hold", &params.env_hold, t().hold_tip, true),
@@ -472,13 +505,13 @@ fn envelope_controls(
             "Velocity",
             &params.env_velocity,
             only_note(t().velocity_tip),
-            !audio,
+            note,
         ),
         (
             "Keytrack",
             &params.keytrack,
             only_note(t().keytrack_tip),
-            !audio,
+            note,
         ),
     ];
     for (name, param, tip, enabled) in knobs {
@@ -518,7 +551,7 @@ fn envelope_controls(
     );
     let legato = buttons.translate(Vec2::new(0.0, (BUTTON_HEIGHT + BP_TO_KNOBS) * s));
     let on = params.env_legato.value();
-    if crate::widgets::text_button(ui, s, "legato", legato, t().legato, on && !audio, !audio) {
+    if crate::widgets::text_button(ui, s, "legato", legato, t().legato, on && note, note) {
         setter.begin_set_parameter(&params.env_legato);
         setter.set_parameter(&params.env_legato, !on);
         setter.end_set_parameter(&params.env_legato);
@@ -656,14 +689,14 @@ fn effective_cutoff(params: &SemlaParams, octaves: f32) -> f64 {
     modulated_cutoff(params.cutoff.value() as f64, octaves as f64)
 }
 
-/// The curve the RESPONSE panel shows for the parameters as they are and the cutoff moved by
-/// `octaves`, at the rate the filter runs at.
-fn curve_of(params: &SemlaParams, sample_rate: f32, octaves: f32) -> Curve {
+/// The curve the RESPONSE panel shows for the parameters as they are, the cutoff and Mode
+/// moved as `live` says, at the rate the filter runs at.
+fn curve_of(params: &SemlaParams, sample_rate: f32, live: Snapshot) -> Curve {
     Curve {
         model: params.model.value().model(),
-        cutoff: effective_cutoff(params, octaves),
+        cutoff: effective_cutoff(params, live.octaves),
         resonance: params.resonance.value() as f64,
-        mode: params.mode.value() as f64,
+        mode: live.mode_from(params.mode.value() as f64),
         bp: params.bp.value(),
         mix: params.mix.value() as f64,
         rate: sample_rate as f64
@@ -1028,6 +1061,41 @@ fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) {
     crate::help::tip_at(ui, drawn, "kind", t().kind_tip);
 }
 
+/// What is beside the filter: the response and the scope, or the sequencer. The sequencer's tab has a
+/// dot while Seq is on.
+fn tabs(ui: &egui::Ui, strip: Rect, s: f32, params: &SemlaParams, editor_ui: &mut EditorUi) {
+    let height = LANGUAGE_BUTTON_HEIGHT * s;
+    // From "?" leftwards.
+    let help = PANEL_PADDING
+        + 2.0 * LANGUAGE_BUTTON_WIDTH
+        + BUTTON_GAP
+        + HELP_BUTTON_GAP
+        + LANGUAGE_BUTTON_HEIGHT;
+    let mut x = strip.right() - (help + TAB_GAP + TAB_WIDTHS.iter().sum::<f32>() + BUTTON_GAP) * s;
+    let texts = [
+        (t().scope_tab, t().scope_tab_tip),
+        (t().sequencer_tab, t().sequencer_tab_tip),
+    ];
+    for (i, ((text, tip), width)) in texts.into_iter().zip(TAB_WIDTHS).enumerate() {
+        let rect = Rect::from_min_size(
+            Pos2::new(x, strip.center().y - height / 2.0),
+            Vec2::new(width * s, height),
+        );
+        let (id, sequencer) = (("tab", i), i == 1);
+        let active = editor_ui.sequencer == sequencer;
+        if crate::widgets::text_button(ui, s, id, rect, text, active, true) {
+            editor_ui.sequencer = sequencer;
+        }
+        if sequencer && params.seq_on.value() {
+            let dot = Pos2::new(rect.right() - 7.0 * s, rect.center().y);
+            let colour = if active { BACKGROUND } else { BLUE };
+            ui.painter().circle_filled(dot, TAB_DOT * s, colour);
+        }
+        crate::help::tip_at(ui, rect, id, tip);
+        x = rect.right() + BUTTON_GAP * s;
+    }
+}
+
 /// "?" and EN / SV at the right of `strip`.
 fn language_buttons(ui: &egui::Ui, strip: Rect, s: f32) {
     let (width, height) = (LANGUAGE_BUTTON_WIDTH * s, LANGUAGE_BUTTON_HEIGHT * s);
@@ -1170,6 +1238,7 @@ fn visuals() -> egui::Visuals {
 mod tests {
     use super::*;
     use crate::widgets::layout::{self, Drawn};
+    use nih_plug::prelude::BoolParam;
 
     /// One frame of the editor at `size`, with `events`.
     fn frame(
@@ -1181,6 +1250,31 @@ mod tests {
         events: Vec<egui::Event>,
         time: f64,
     ) {
+        let mut editor_ui = EditorUi::default();
+        frame_with(
+            ctx,
+            params,
+            scope,
+            kind,
+            size,
+            (events, time),
+            at_rest(),
+            &mut editor_ui,
+        );
+    }
+
+    /// [`frame`] with the editor's own state, kept between frames, and what the audio thread says.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn frame_with(
+        ctx: &egui::Context,
+        params: &SemlaParams,
+        scope: &Scope,
+        kind: Kind,
+        size: Vec2,
+        (events, time): (Vec<egui::Event>, f64),
+        live: Snapshot,
+        editor_ui: &mut EditorUi,
+    ) {
         let host = crate::preview::NoHost;
         let setter = ParamSetter::new(&host);
         let input = egui::RawInput {
@@ -1189,21 +1283,20 @@ mod tests {
             time: Some(time),
             ..Default::default()
         };
-        let mut editor_ui = EditorUi::default();
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ctx, |ui| {
-                    draw_editor(ui, params, scope, at_rest(), &setter, kind, &mut editor_ui)
+                    draw_editor(ui, params, scope, live, &setter, kind, editor_ui)
                 });
         });
     }
 
-    fn at_rest() -> Snapshot {
+    pub(super) fn at_rest() -> Snapshot {
         Live::default().snapshot()
     }
 
-    fn full() -> Vec2 {
+    pub(super) fn full() -> Vec2 {
         Vec2::new(WIDTH as f32, HEIGHT as f32)
     }
 
@@ -1231,7 +1324,7 @@ mod tests {
 
     /// Every text drawn at the smallest window size, in `lang`, for `kind`.
     fn texts_at_smallest_size(lang: Lang, kind: Kind, scope: &Scope) -> Vec<Drawn> {
-        texts_at_smallest_size_with(lang, kind, scope, &SemlaParams::default())
+        texts_at_smallest_size_with(lang, kind, scope, &SemlaParams::default(), false)
     }
 
     /// The parameters with this model and oversampling, the rest at their defaults.
@@ -1253,15 +1346,34 @@ mod tests {
         kind: Kind,
         scope: &Scope,
         params: &SemlaParams,
+        sequencer: bool,
     ) -> Vec<Drawn> {
         i18n::set_lang(lang);
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts());
         let size = Vec2::new(MIN_WIDTH, MIN_HEIGHT);
+        let mut editor_ui = EditorUi {
+            sequencer,
+            ..EditorUi::default()
+        };
+        let mut draw = |time| {
+            let events = (vec![], time);
+            let live = at_rest();
+            frame_with(
+                &ctx,
+                params,
+                scope,
+                kind,
+                size,
+                events,
+                live,
+                &mut editor_ui,
+            );
+        };
         // Two frames: the first lays out the fonts.
-        frame(&ctx, params, scope, kind, size, vec![], 0.0);
+        draw(0.0);
         layout::take();
-        frame(&ctx, params, scope, kind, size, vec![], 1.0);
+        draw(1.0);
         layout::take()
     }
 
@@ -1288,19 +1400,27 @@ mod tests {
             env_trigger: EnumParam::new("Trigger", TriggerParam::Audio),
             env_threshold: crate::decibel_param("Threshold", -48.8, -60.0, 0.0),
             vintage: crate::percent_param("Vintage", 1.0),
+            // (And the sequencer's: Swing at its longest.)
+            seq_on: BoolParam::new("Seq On", true),
+            seq_swing: crate::swing_param(0.688),
+            seq_gate_length: crate::gate_length_param(1.0),
+            seq_smooth: crate::percent_param("Seq Smooth", 1.0),
             ..SemlaParams::default()
         };
         let params = [SemlaParams::default(), ota_at_1x(), noisy, wide];
-        for (scope, params) in [
-            (Scope::default(), &params[0]),
-            (playing_scope(2000.0, 0.9), &params[0]),
-            (Scope::default(), &params[1]),
-            (Scope::default(), &params[2]),
-            (Scope::default(), &params[3]),
+        // Each with the scope, and the default and the widest also with the sequencer unfolded.
+        for (scope, params, sequencer) in [
+            (Scope::default(), &params[0], false),
+            (playing_scope(2000.0, 0.9), &params[0], false),
+            (Scope::default(), &params[1], false),
+            (Scope::default(), &params[2], false),
+            (Scope::default(), &params[3], false),
+            (Scope::default(), &params[0], true),
+            (Scope::default(), &params[3], true),
         ] {
             for lang in Lang::ALL {
                 for kind in Kind::ALL {
-                    let texts = texts_at_smallest_size_with(lang, kind, &scope, params);
+                    let texts = texts_at_smallest_size_with(lang, kind, &scope, params, sequencer);
                     assert!(texts.len() >= 17, "{lang:?}: only {} texts", texts.len());
                     // Each text inside its room (a button, a label's space).
                     for text in &texts {
@@ -1522,10 +1642,10 @@ mod tests {
             ..SemlaParams::default()
         };
         assert_eq!(
-            curve_of(&half, 48_000.0, 0.0),
+            curve_of(&half, 48_000.0, at_rest()),
             Curve {
                 mix: 0.5,
-                ..curve_of(&params, 48_000.0, 0.0)
+                ..curve_of(&params, 48_000.0, at_rest())
             }
         );
     }
@@ -1570,6 +1690,11 @@ mod tests {
                 &["Hold", "Decay", "Sustain", "Release", "Threshold"],
                 &["Velocity", "Keytrack"],
             ),
+            (
+                TriggerParam::Seq,
+                &["Attack", "Hold", "Decay", "Sustain", "Release"],
+                &["Velocity", "Keytrack", "Threshold"],
+            ),
         ] {
             let params = with(trigger);
             frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
@@ -1584,12 +1709,14 @@ mod tests {
             let legato = taken();
             match trigger {
                 TriggerParam::Note => assert_eq!(legato, [("Legato".to_owned(), 1.0)]),
-                TriggerParam::Audio => assert_eq!(legato, []),
+                _ => assert_eq!(legato, []),
             }
         }
         let params = with(TriggerParam::Note);
         click(&ctx, &params, &scope, Id::new(("trigger", 1)));
-        assert_eq!(taken(), [("Trigger".to_owned(), 1.0)]);
+        click(&ctx, &params, &scope, Id::new(("trigger", 2)));
+        let set = [("Trigger".to_owned(), 0.5), ("Trigger".to_owned(), 1.0)];
+        assert_eq!(taken(), set);
     }
 
     /// The graph: the stages fill it in order whatever the knobs are; and the dot of a full
@@ -1624,7 +1751,7 @@ mod tests {
                     stage,
                     progress: 0.5,
                     level,
-                    octaves: 0.0,
+                    ..at_rest()
                 };
                 let (x, y) = envelope_dot(&params, live);
                 assert!((x - 0.5 * (edges[i] + edges[i + 1])).abs() < 1e-5);
@@ -1637,11 +1764,15 @@ mod tests {
     /// The curve and the Cutoff knob's ring are at the cutoff in effect.
     #[test]
     fn the_curve_follows_the_modulated_cutoff() {
+        let moved = |octaves| Snapshot {
+            octaves,
+            ..at_rest()
+        };
         let params = SemlaParams::default();
-        assert_eq!(curve_of(&params, 48_000.0, 0.0).cutoff, 1000.0);
-        assert_eq!(curve_of(&params, 48_000.0, 2.0).cutoff, 4000.0);
-        assert_eq!(curve_of(&params, 48_000.0, 8.0).cutoff, 20_000.0);
-        assert_eq!(curve_of(&params, 48_000.0, -8.0).cutoff, 20.0);
+        assert_eq!(curve_of(&params, 48_000.0, moved(0.0)).cutoff, 1000.0);
+        assert_eq!(curve_of(&params, 48_000.0, moved(2.0)).cutoff, 4000.0);
+        assert_eq!(curve_of(&params, 48_000.0, moved(8.0)).cutoff, 20_000.0);
+        assert_eq!(curve_of(&params, 48_000.0, moved(-8.0)).cutoff, 20.0);
     }
 
     /// In the OTA model 1× is locked: its button does nothing and says why; 2× still sets the
@@ -1727,10 +1858,11 @@ mod tests {
         assert_eq!(trace_points(&signal[..15], 15, rect, 1.0).len(), 15);
     }
 
-    /// The editor as a picture, for the README and the manual: `target/manual/overview.ppm`, with
-    /// a 110 Hz saw through the low-pass at 800 Hz (400 Hz, the envelope an octave up), resonance 0.8, OTA, Drive +6 dB, 2×. Run
-    /// `cargo test render_manual_images -- --ignored`, then make a PNG with
-    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 860 560 1`.
+    /// The editor as pictures, for the README and the manual: `target/manual/overview.ppm`, with
+    /// a 110 Hz saw through the low-pass at 800 Hz (400 Hz, the envelope an octave up), resonance 0.8,
+    /// OTA, Drive +6 dB, 2×; and `target/manual/sequencer.ppm`, with the sequencer unfolded and
+    /// playing step 7. Run `cargo test render_manual_images -- --ignored`, then make PNGs with
+    /// `python3 tools/ppm_to_png.py target/manual/NAME.ppm docs/images/NAME.png 0 0 860 560 1`.
     #[test]
     #[ignore]
     fn render_manual_images() {
@@ -1746,15 +1878,51 @@ mod tests {
             progress: 0.26,
             level: 1.0 / 3.0,
             octaves: 1.0,
+            ..at_rest()
         };
+        render("overview", &params, live, false);
+
+        let params = SemlaParams {
+            env_trigger: EnumParam::new("Trigger", TriggerParam::Seq),
+            env_sustain: crate::percent_param("Sustain", 0.0),
+            seq_on: BoolParam::new("Seq On", true),
+            seq_length: crate::length_param(12),
+            seq_swing: crate::swing_param(0.6),
+            seq_smooth: crate::percent_param("Seq Smooth", 0.3),
+            ..params
+        };
+        let pattern = params.state.pattern();
+        let cutoff = [0, 0, 12, 0, -12, 0, 7, 19, 0, 0, 24, -5, 0, 12, 0, 0];
+        let mode = [0, -1, -1, 10, -1, -1, 20, 14, -1, 4, 10, -1, -1, 20, -1, -1];
+        for step in 0..16 {
+            pattern.set_gate(step, [0, 3, 4, 6, 8, 10, 11, 14].contains(&step));
+            pattern.set_cutoff(step, cutoff[step] as f32 / 12.0);
+            pattern.set_mode(step, (mode[step] >= 0).then_some(mode[step] as f32 / 20.0));
+        }
+        let live = Snapshot {
+            octaves: 1.6,
+            replaced: 1.0,
+            mode: 1.0,
+            step: Some(6),
+            ..live
+        };
+        render("sequencer", &params, live, true);
+    }
+
+    /// A picture of the window, as `target/manual/NAME.ppm`.
+    fn render(name: &str, params: &SemlaParams, live: Snapshot, sequencer: bool) {
         let host = crate::preview::NoHost;
         let setter = ParamSetter::new(&host);
         let scope = playing_scope(800.0, 0.8);
-        let mut editor_ui = EditorUi::default();
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/manual/overview.ppm");
+        let mut editor_ui = EditorUi {
+            sequencer,
+            ..EditorUi::default()
+        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/manual")
+            .join(format!("{name}.ppm"));
         crate::preview::render(WIDTH, HEIGHT, visuals(), fonts(), &path, |ui| {
-            draw_editor(ui, &params, &scope, live, &setter, KIND, &mut editor_ui)
+            draw_editor(ui, params, &scope, live, &setter, KIND, &mut editor_ui)
         });
     }
 }

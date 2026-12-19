@@ -8,6 +8,7 @@
    - [Vintage](#vintage)
    - [Bitwig presets and Vintage](#bitwig-presets-and-vintage)
    - [The filter envelope](#the-filter-envelope)
+   - [The step sequencer](#the-step-sequencer)
    - [Semla's envelope and Bitwig's modulators – what to use for what](#semlas-envelope-and-bitwigs-modulators--what-to-use-for-what)
 5. [The filter: two models](#5-the-filter-two-models)
 6. [Levels: Drive, Output and the protection](#6-levels-drive-output-and-the-protection)
@@ -41,8 +42,10 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)).
 
 ![Semla](images/overview.png)
 
-- At the top: what kind of plugin it is (an audio effect), and at the right **?** (help tips) and
-  **EN / SV** (the language).
+- At the top: what kind of plugin it is (an audio effect), and at the right the tabs **Scope** and
+  **Sequencer**, **?** (help tips) and **EN / SV** (the language). The tabs choose what stands to the right
+  of the filter: RESPONSE and SCOPE, or the SEQUENCER. A dot on Sequencer says that it is on (Seq),
+  also while it is folded away.
 - **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
   under Mode, and **Noise** with **Follow / Free** under it; below them **Drive**,
   **Character**, **Vintage** (with the button **New unit** under it), **Mix** and **Output**; the **Model**: **Clean**
@@ -51,7 +54,7 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
   lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Mix, the model
   and the oversampling, and redrawn as they change (Noise is not in it). It follows the cutoff as
-  the envelope, Keytrack and Vintage move it (the mean of left and right). It is the theory, which the tests check against the
+  the envelope, Keytrack, Vintage and the sequencer move it (the mean of left and right). It is the theory, which the tests check against the
   filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
   Drive, bends the response (in OTA the resonance peak is held down): listen, or look at the
   scope.
@@ -64,14 +67,22 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)).
 - Under the scope: **Pitch in**, the input's fundamental (20 Hz–4 kHz; – for silence, noise or
   chords), and **RMS in** / **RMS out**, the levels, all measured over the last 0.17 s, ten times
   a second. Both scope and meters show the mean of the left and right channels.
+- **SEQUENCER** (with its tab): at the top **Seq** (on or off) and the **Rate**; the knobs **Length**,
+  **Swing**, **Gate Length**, **Cutoff Depth**, **Mode Depth** and **Smooth**; and the 16 steps in three
+  rows, **Gate**, **Cutoff** and **Mode**, each with **Clear** and **Random**. The step being played has a
+  white frame. Steps past Length are faded, and so is a row that does nothing now. See [The step
+  sequencer](#the-step-sequencer).
+
+  ![Semla with the sequencer unfolded](images/sequencer.png)
 - **ENVELOPE**: at the left the envelope's shape, with a dot where it is now (blue while it runs).
   Each stage is as wide as its knob is turned up, not to a common time scale. Then the knobs
   **Attack**, **Hold**, **Decay**, **Sustain** and **Release**; **Env Amount**, **Velocity** and
-  **Keytrack**; the **Trigger**, **Note** or **Audio**, over **Legato**; and **Threshold**. What
+  **Keytrack**; the **Trigger**, **Note**, **Audio** or **Seq**, over **Legato**; and **Threshold**. What
   the trigger chosen doesn't use is dimmed (Threshold with Note; Velocity, Keytrack and Legato with
-  Audio).
-- While the envelope, Keytrack or Vintage moves the cutoff, a **blue ring** around the Cutoff knob
-  goes from the knob's value to where the cutoff is. (Vintage's part is small: a few degrees at most.)
+  Audio and Seq).
+- While the envelope, Keytrack, Vintage or the sequencer moves the cutoff, a **blue ring** around the
+  Cutoff knob goes from the knob's value to where the cutoff is. (Vintage's part is small: a few degrees
+  at most.) The sequencer's Mode row does the same on the Mode knob.
 
 The window can be resized from its bottom-right corner; everything grows with it.
 
@@ -122,6 +133,27 @@ itself. Go back to 0 % to hear what it did. Then press **New unit** a few times:
 another specimen of the same filter, some with the sides close to each other, some further apart. It is
 easiest to hear at 100 %.
 
+**Rhythmic pluck, a recipe for the sequencer.** A held chord or drone from a synth, Semla after it:
+
+- Cutoff about 200 Hz, Resonance 0.5
+- Trigger **Seq**, Env Amount +4 oct, Attack 1 ms, Hold 0, **Decay 120 ms**, Sustain 0 %, Release 100 ms
+- In the Sequencer tab: **Seq** on, Rate 1/16, Length 16, Gate Length 50 %, and in the **Gate** row
+  steps 1, 4, 7, 11 and 13 lit
+
+Start playback: the held sound is now plucked in time with the song, once for each lit step. Then: Length
+12 or 7, so that the pattern wanders against the bar; Swing at 58 %; a few steps at +1 or +2 octaves in the
+Cutoff row as accents; a longer Decay (300 ms), so that the plucks run into each other.
+
+**Color steps, a recipe for the Mode row.** A sustained pad, Cutoff about 800 Hz, Resonance 0.6, BP off:
+
+- **Seq** on, Rate 1/8, Length 8. The envelope's trigger doesn't matter, nor the Gate row.
+- In the **Mode** row draw 0, 1, 0.5, –, 0.25, 1, 0, 0.75 (or press **Random** until you like it)
+- **Smooth 50 %**
+
+Low-pass, high-pass and notch now follow each other in time, gliding over half of each step. Smooth
+0 % makes the steps hard edged (without clicks), 100 % a line that never rests. Turn **Mode Depth** down
+to keep more of the Mode knob's own color.
+
 **Drive and Character:** use the OTA model (the default) and turn Drive up together with
 Resonance: the filter thickens and the resonance peak is held down by the saturation instead of
 just getting louder. Start with Character between 1.5 and 2.6 (the default 2 is in that range):
@@ -157,9 +189,17 @@ Oversampling, see below). Which modulator for what: see
 | **Env Amount** | −8 to +8 octaves (default 0) | How far the envelope moves the cutoff at its top. At 0 it does nothing. Glides over 20 ms. |
 | **Velocity** | 0–100 % (default 0 %) | How much the velocity scales Env Amount. Only with the trigger Note. |
 | **Keytrack** | 0–100 % (default 0 %) | How much the cutoff follows the note's pitch, from C3. Only with the trigger Note. |
-| **Trigger** | Note, Audio (default Note) | What starts the envelope: notes, or hits in the sound. |
+| **Trigger** | Note, Audio, Seq (default Note) | What starts the envelope: notes, hits in the sound, or the sequencer's Gate row. |
 | **Threshold** | −60 to 0 dBFS (default −24) | The level that counts as a hit. Only with the trigger Audio. |
 | **Legato** | off / on (default off) | On: overlapping notes don't start the envelope again. Only with the trigger Note. |
+| **Seq On** | off / on (default off) | The step sequencer: see [The step sequencer](#the-step-sequencer). |
+| **Seq Rate** | 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 (default 1/16) | How long a step is (T: a triplet). |
+| **Seq Length** | 1–16 (default 16) | How many steps are played before the pattern starts over. |
+| **Seq Swing** | 50–75 % (default 50 %) | How late every second step is: 50 % straight, 66.7 % as in triplets, 75 % halfway to the next step. |
+| **Seq Gate Length** | 10–100 % (default 50 %) | How much of its step a gate holds the envelope. |
+| **Seq Cutoff Depth** | 0–100 % (default 100 %) | How much of the Cutoff row is used. Glides over 20 ms. |
+| **Seq Mode Depth** | 0–100 % (default 100 %) | How far the Mode row takes Mode from its knob. Glides over 20 ms. |
+| **Seq Smooth** | 0–100 % (default 0 %) | How much of a step the Cutoff and Mode rows take to glide to its value. |
 | **Oversampling** | 1×, 2×, 4× (default 2×) | How fast the filter runs. 1× is for Clean only: OTA runs at 2× at least (see [Oversampling](#7-oversampling-and-latency)). Not automatable: it changes the plugin's delay. |
 
 Older projects open as they sounded, bit for bit:
@@ -180,6 +220,7 @@ Older projects open as they sounded, bit for bit:
   ENVELOPE panel.
 - Every project from before 0.6 gets Vintage 0 %, which is exactly what it did, and all of them the
   same unit: press New unit if you turn Vintage up and want one of its own.
+- Every project from before 0.7 gets the sequencer off and an empty pattern, which is exactly what it did.
 
 ### Noise
 
@@ -287,9 +328,53 @@ a new hit counts, so a level that hovers around the threshold doesn't start it o
 hits that run together count as one: turn Threshold up. It listens to the input as it comes in, before
 Drive.
 
+### The step sequencer
+
+16 steps in time with the song, which start the envelope, move the cutoff and change Mode. Unfold it with
+the tab **Sequencer**, and turn it on with **Seq**.
+
+**It follows the host.** It plays only while the host does, and the steps are counted from the start of the
+song, not from where you press play: start in the middle of the song, or jump, and it is on the step that
+belongs there at once. Loops and tempo changes are followed. When the host stops, the envelope is let go
+and the Cutoff and Mode rows go back to the knobs in 20 ms.
+
+**The three rows:**
+
+- **Gate:** a lit step starts the envelope on its very first sample and holds it for **Gate Length** of the
+  step; then comes the release. Only with the envelope's trigger **Seq**. At Gate Length 100 % it goes on
+  into the next step, which starts the envelope again if it is lit too.
+- **Cutoff:** −4 to +4 octaves on the cutoff while the step plays, in semitones. It adds to the envelope's,
+  Keytrack's and Vintage's octaves.
+- **Mode:** the filter's Mode while the step plays, 0 (LP, at the bottom) to 1 (HP, at the top) in steps of
+  0.05, in place of the knob; **–** leaves it to the knob. With BP on it does nothing, as the Mode knob.
+
+The Cutoff and Mode rows work whenever Seq is on, whatever the trigger is: let notes start the envelope and
+the steps move the cutoff under it.
+
+**Drawing:** click a gate, or drag over several. In Cutoff and Mode drag up and down, or across the steps to
+draw a line; double-click a step to take it back (0, –). **Clear** empties a row, **Random** fills all 16
+of its steps: half of the gates, the cutoff within ±2 octaves, any Mode. Neither can be undone.
+
+**The trigger Seq.** Now only the Gate row starts the envelope: notes and the sound don't, and Keytrack,
+Velocity and Legato do nothing. A gate opens only at its step's start, so when you start in the middle of a
+lit step, the envelope waits for the next one.
+
+**Swing** makes every second step late, and the one before it as much longer. **Smooth** lets the Cutoff
+and Mode rows glide to each step's value, in a straight line over that much of the step; at 0 % they jump
+(in 1 ms, so without a click).
+
+**Length** under 16 makes a shorter pattern, which wanders against the bar when it isn't an even part of
+it (12 steps of 1/16 are three quarter notes). With an odd Length and Swing the late steps are others each
+time round, as every second step *of the song* is late.
+
+**The steps are no parameters:** they can't be automated. They are saved with the project and with Bitwig's
+presets. (All the rest, Seq On to Smooth, is ordinary parameters.) Bitwig isn't told that a step changed:
+save the project yourself if that is all you did.
+
 ### Semla's envelope and Bitwig's modulators – what to use for what
 
-Semla's own AHDSR moves one thing, the **Cutoff**, by Env Amount. For everything else there are Bitwig's
+Semla's own AHDSR moves one thing, the **Cutoff**, by Env Amount; its sequencer the Cutoff and Mode, and it
+can start the AHDSR. For everything else there are Bitwig's
 modulators, as on any device. The two don't get in each other's way: use both at once. Even on
 Cutoff they add up: Bitwig moves the knob's value, and Semla's envelope goes on from there.
 
@@ -300,7 +385,7 @@ Cutoff they add up: Bitwig moves the knob's value, and Semla's envelope goes on 
 | Mode, a slow sweep | Bitwig's LFO on Mode |
 | Mode, for each note (low-pass gliding toward notch, say) | Bitwig's ADSR on Mode |
 | Drive, by velocity ("Drive Bloom") | Bitwig's Expressions (velocity) on Drive |
-| Anything in time with the song | Bitwig's Steps modulator |
+| Anything in time with the song | Semla's [sequencer](#the-step-sequencer) for the envelope, Cutoff and Mode (on its very sample, past the Cutoff knob's 20 ms glide); Bitwig's Steps modulator for every other parameter |
 
 For the cutoff Semla's own envelope is the better one when it has to be fast: the Cutoff knob, and with it
 whatever Bitwig does to it, glides over 20 ms, which Semla's envelope goes past. Velocity scales the
@@ -422,7 +507,7 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 
 ### The signal path
 
-![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope, Keytrack and Vintage, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
+![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope, Keytrack, Vintage and the sequencer, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
 
 1. **Drive** multiplies the input by 0 to +24 dB (gliding over 20 ms).
 2. **Noise** is added there: a generator per channel, scaled by the input's envelope (Follow) or
@@ -434,8 +519,10 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
    at once: high-pass, band-pass and low-pass. **The envelope and Keytrack** move its cutoff, by
    octaves, at every sample, delayed as much as the sound is on its way there, so a note opens the
    filter for the very sample it came with. **Vintage** adds its octaves there too, different left and
-   right, and makes each side's resonance and Character a little other than the knobs say.
-5. **Mode and BP** mix those three into one, still at the high rate (below).
+   right, and makes each side's resonance and Character a little other than the knobs say. **The sequencer** can start
+   the envelope (Gate), and adds its Cutoff row's octaves.
+5. **Mode and BP** mix those three into one, still at the high rate (below). The sequencer's Mode
+   row takes the knob's place there.
 6. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
    filters delay the sound by **0, 69 or 76 samples** (1×, 2×, 4×) at the host's sample rate,
    the same at every frequency; Semla tells the host, which compensates.
@@ -573,6 +660,13 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--env-amount` | −8–8 octaves | 0 |
 | `--env-velocity`, `--keytrack` | 0–100 % | 0 |
 | `--vintage` | 0–100 % | 0 |
+| `--pattern` | the sequencer's steps, below | |
+| `--bpm`, `--start` | the tempo, 1–999; where the song starts, in quarter notes | 120, 0 |
+| `--rate` | `1/4`, `1/8`, `1/8T`, `1/16`, `1/16T`, `1/32` | `1/16` |
+| `--swing` | 50–75 % | 50 |
+| `--gate-length` | 10–100 % | 50 |
+| `--cutoff-depth`, `--mode-depth` | 0–100 % | 100 |
+| `--smooth` | 0–100 % | 0 |
 | `--seed` | which unit, 0–4294967295 | 1 |
 | `--fs` | sample rate, Hz | 48000 |
 
@@ -589,6 +683,15 @@ note held at Sustain, next to the theory at that cutoff:
 
 ```
 cargo run --release --bin measure -- --note C4 --velocity 100 --fc 200 --env-amount 4 --sustain 10
+```
+
+With `--pattern` it prints the sequencer: one turn of the pattern with the host playing, and then the host
+stopped, with the step, the gate, the envelope, the octaves, the cutoff and Mode over time. The steps are
+written with spaces between, at most 16 (Length is their number): `x` with a gate or `-` without, then, if
+wanted, octaves with their sign and `m` with a Mode. With any gate the trigger is Seq:
+
+```
+cargo run --release --bin measure -- --pattern "x+1 - x-0.5m1 -m0.25" --bpm 174 --fc 500 --env-amount 2
 ```
 
 ---
@@ -628,6 +731,12 @@ or a lot of Drive little of it is left; at Mix 0 % none.
 doesn't move either, the notes don't arrive (Semla must be on an instrument track, after the
 instrument) or, with the trigger Audio, the sound doesn't reach Threshold.
 
+**The sequencer doesn't move.** It plays only with Seq on and the host playing. If the frame moves but the
+gates do nothing, the envelope's trigger isn't Seq, or Env Amount is 0; if the Mode row does nothing, BP
+is on or Mode Depth is 0.
+
+**Notes don't start the envelope any more.** The trigger is Seq (or Audio): choose Note.
+
 **The filter opens only partly.** The cutoff stops at 20 kHz: with a high Cutoff there isn't room for
 many octaves up. And with Velocity up, soft notes open it less.
 
@@ -652,11 +761,18 @@ changes; set it before playing. The same at 1× when switching between Clean and
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Threshold −24 dB, Vintage 0 %) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
 | New unit | Click | Another unit for Vintage (other differences and drift; can't be undone) |
 | BP | Click | Band-pass on / off |
 | Follow / Free | Click | The noise follows the input, or is constant |
-| Note / Audio | Click | What starts the envelope |
+| Scope / Sequencer | Click | What stands to the right of the filter |
+| Seq (in SEQUENCER) | Click | The sequencer on / off |
+| 1/4 … 1/32 | Click | The sequencer's Rate |
+| Gate step | Click, or drag over several | Light or put out |
+| Cutoff or Mode step | Drag up / down, or across the steps | Draw the row |
+| Cutoff or Mode step | Double-click | Take it back (0, –) |
+| Clear / Random | Click | Empty the row, or fill it at random (can't be undone) |
+| Note / Audio / Seq | Click | What starts the envelope |
 | Legato | Click | Overlapping notes don't start the envelope again |
 | Clean / OTA | Click | The model |
 | 1× / 2× / 4× | Click | The oversampling (and the delay); 1× only in Clean |
@@ -668,7 +784,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 ## Appendix: Technical reference (for DSP developers)
 
 Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/engine.rs`,
-`src/noise.rs`, `src/envelope.rs`, `src/vintage.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
+`src/noise.rs`, `src/envelope.rs`, `src/vintage.rs`, `src/sequencer.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
 rate the filter runs at (the host's rate × 1, 2 or 4), *x* the filter's input sample, *s₁*, *s₂*
 the band-pass and low-pass integrator states.
 
@@ -860,6 +976,8 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | Env Amount | 20 ms | linear in octaves | host rate |
 | Velocity's part, Keytrack (a new note) | 1 ms | linear | host rate |
 | Vintage; a new seed (from the old unit's values to the new one's) | 20 ms (`vintage::SMOOTHING_SECONDS`) | linear | host rate |
+| The sequencer's Cutoff and Mode rows, to a new step | Smooth · the step, at least 1 ms (`sequencer::STEP_SECONDS`) | linear | host rate |
+| The same, at a stop, an edit or a change of Depth | 20 ms (`sequencer::SETTLE_SECONDS`) | linear | host rate |
 | Noise (its gain G), Noise Mode (f) | 20 ms (`noise::SMOOTHING_SECONDS`) | linear | host rate |
 | Mode | 1 ms (`MODE_SMOOTHING_SECONDS`) | linear | filter rate |
 | BP on/off | 20 ms (`FADE_SECONDS`) | smoothstep | filter rate |
@@ -887,7 +1005,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (136 tests; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (165 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -952,8 +1070,20 @@ current build.
 | `the_seed_decides_every_sample` | The same seed in a new engine, after a reset, at another block size; another seed | bit-identical; different | passes |
 | `vintage_doesnt_click` | Over 8 kHz of a 110 Hz sine at 100 %, and while the unit and the knob change, vs the same with jumps | < −90; < −70 dBFS | ≤ −140; ≤ −120 dBFS (−65 to −105 with jumps) |
 | `wild_vintage_stays_finite` | 100 %, new units, full resonance and Drive, ±8 octaves of envelope | finite, ≤ C, no subnormals; then exactly 0 | passes |
-| state tests (`state.rs`) | Migration to v7 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4 and 0.5 plugins (`tests/fixtures/`): Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
-| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with 1× locked, the noise at 100 % and the envelope's longest texts | fits | passes |
+| `without_the_sequencer_it_is_0_6_exactly` | Seq off with a pattern in it, on with the host stopped, and on with an empty pattern, vs 0.6's `process`, both models, 1×/2×/4×, all settings changing, with and without notes | bit-identical | bit-identical |
+| `every_step_starts_on_its_sample_whatever_the_block_size` | 90, 120 and 174 BPM, every Rate, bar 101 and 102, 44.1, 48 and 96 kHz, blocks of 1–512, vs places worked out in whole numbers | exact | exact |
+| `playing_from_anywhere_is_on_the_right_step_at_once` | Starts on, just after and in the middle of steps, bar 78 and before the song's beginning, Length 16, 13, 5 | the right step from the first frame | exact |
+| `swing_moves_the_odd_steps` | Swing 50–75 % | even steps where they were, odd 2·Swing − 1 steps later | exact |
+| `the_gates_open_once_a_step_for_gate_length` | Starts per turn, and how long each is open | one per gate; Gate Length of the swung step | exact, to the sample |
+| `the_rows_glide_for_smooth_of_the_step` | The rows' shape, Depth, – in the Mode row | as A.11 | passes |
+| `a_loop_goes_round_on_its_samples`, `a_jump_…`, `a_moving_tempo_…`, `changes_while_it_plays_…`, `a_gate_edited_…`, `strange_transports_…` | Loops within a block, jumps, tempo and settings changing, positions no host should give | each step once; no gate left open | passes |
+| `stopping_closes_the_gate_and_takes_the_rows_back`, `after_a_stop_nothing_hangs_on` | The host stops | Release on the next frame, the rows at 0 after 20 ms; later bit-identical to an engine that never played | passes |
+| `the_gates_start_the_envelope_only_with_the_trigger_seq` | Gates vs the same gates as notes; notes sent in Seq; the Mode row with BP on | bit-identical; ignored; no effect | passes |
+| `the_rows_put_the_cutoff_and_mode_where_they_say` | Response on steps of +1, +2, −1 octaves, Depth 50 %, and Mode 0.25, 0.5, 1, vs the theory there | ±0.1 dB | 0.0004 dB |
+| `the_rows_dont_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) while a row jumps by up to 5 octaves, or Mode 0 ↔ 1, at Smooth 0 and 60 %, vs the same without the 1 ms | 12 dB under; < −50 dBFS | Cutoff ≤ −81, ≤ −113 dBFS (−40 to −45 without); Mode ≤ −58, ≤ −88 (−23 to −30 without) |
+| `a_wild_sequencer_stays_finite` | All rows, every Rate, ±8 octaves of envelope, Vintage 100 %, full resonance and Drive, jumps and loops | finite, ≤ C, no subnormals; then exactly 0 | passes |
+| state tests (`state.rs`) | Migration to v8 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5 and 0.6 plugins (`tests/fixtures/`): Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with the sequencer unfolded, 1× locked, the noise at 100 % and the envelope's longest texts | fits | passes |
 
 Outside `cargo test`, `tests/state_compat.py` loads the built plugin through CLAP, restores each
 fixture and checks the parameters; with `--compare OLD.clap` it plays the same 1.5 s signal
@@ -967,7 +1097,9 @@ last 0.3 build (state version 4), every v4 fixture is bit-identical, and so were
 Noise) while notes were sent to the new build only. Against the 0.5 build (state version 6) all 16
 fixtures sound the same, bit for bit, without notes and with them (`--notes`), and so did 288 settings
 (both models, 1×/2×/4×, LP, notch, HP and BP, the envelope off, on notes and on the sound, Mix and
-Noise, with and without notes), also with other seeds at Vintage 0 %.
+Noise, with and without notes), also with other seeds at Vintage 0 %. Against the 0.6 build (state
+version 7) all 19 fixtures sound the same, bit for bit: without notes and with them, with the host
+saying nothing of its transport and playing (`--play`).
 
 `tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
 note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
@@ -977,6 +1109,13 @@ end a note.
 `tests/vintage.py` does the same for the seed: it is saved as it was loaded; the same seed, and a
 saved project opened again, give the same samples, another seed others; at 0 % left and right are the
 same; and new instances get seeds of their own.
+
+`tests/sequencer.py` plays the built plugin with a transport as Bitwig's. A pattern of gates at 90, 120 and
+174 BPM, Rate 1/16 and 1/8T, from the song's start and from the middle of a step in bar 34, sounds bit for
+bit as notes sent on the samples worked out for its steps, in blocks of 1, 37, 480, 512 and 1–512
+samples; so it does with Swing, round the host's loop, and when automation splits the blocks. The Cutoff
+and Mode rows are heard from their step's very sample. A stopped host, and one without a transport, gives
+the sound of Seq off. And a pattern comes back as it was saved.
 
 **The low-pass at 20 kHz is not flat:** at Resonance 0 (R = 1) it is 1/(1 + s)², 3.4 dB down at
 15 kHz at 2× and 3.8 dB at 4×, so half of it with half of the dry is 3.2 and 3.5 dB down there. That
@@ -1012,7 +1151,7 @@ p (the parameter's value is log₁₀ T). Hold has to reach 0: T = 2 s · p⁴.
 that started the envelope, K = Keytrack:
 
 ```
-o  = A · (1 − V·(1 − v)) · L  +  K · (note − 60) / 12
+o  = A · (1 − V·(1 − v)) · L  +  K · (note − 60) / 12     (and the sequencer's row, A.11)
 fc = clamp( fc_knob · 2^o, 20 Hz, 20 kHz )           o = 0: fc = fc_knob, untouched
 ```
 
@@ -1049,6 +1188,9 @@ close  when  e < Threshold − 6 dB, ≥ 20 ms after      → Release
 In 30 ms the level falls 8.7 dB, so a tone down to 30 Hz (peaks 17 ms apart, −4.8 dB) holds the gate.
 Notes still move the stack but start nothing, and the keytrack term is 0. A change of trigger releases
 the envelope.
+
+**The trigger Seq:** the sequencer's gates (A.11) start it with v = 1 and release it; the rest as with
+Audio.
 
 ### A.10 Vintage
 
@@ -1115,13 +1257,87 @@ Character  = knob · (1 + V · 0.03 · h)
 - A new seed: for 20 ms each of d, c, r and h goes in a straight line from what it was to the new
   unit's.
 
-**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 7, "seed": n}`, n a
+**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 8, "seed": n, "pattern": …}` (the pattern: A.11), n a
 whole number from 0 to 2³² − 1. It is no parameter. In the plugin it is an atomic, read by the audio
 thread once per block. A new instance and New unit take theirs from the system's random numbers (through
 the standard library's hash keys); a state without a seed (version 6 and before), or with one that can't
 be read, gets 1 (`DEFAULT_SEED`).
 
-### A.11 References
+### A.11 The step sequencer
+
+`src/sequencer.rs`, at the host's rate fs; `Sequencer::advance` runs once per frame, before the modulator's
+(A.9). The timing, the swing, the jumps and the loop follow the author's sequencer Drumany (MIT). Nothing is
+allocated or locked.
+
+**Where the steps are.** There is no clock of its own: steps are numbered from the song's start, k = …, −1,
+0, 1, …, and their places follow from the number. With N the steps per quarter note (1, 2, 3, 4, 6, 8 for 1/4,
+1/8, 1/8T, 1/16, 1/16T, 1/32), in quarter notes:
+
+```
+late(k)  = 2 · Swing − 1   for odd k, else 0             Swing 0.5–0.75: 0 to half a step
+start(k) = (k + late(k)) / N
+gate(k)  = start(k) + Gate Length · (start(k+1) − start(k))
+pattern step = k mod Length                              (never negative)
+```
+
+So an even step lasts 1 + late steps and an odd one 1 − late. Even or odd is the step's number in the song,
+not in the pattern.
+
+**On which sample.** The host gives the position p and the tempo at each block's start; frame n of it is at
+p + n · tempo / (60 · fs). It is multiplied, not summed, so nothing adds up over a long block. A step starts on
+the first frame that is at most 0.501 samples before its place: on the nearest sample, and on the earlier of
+two as near. The 0.001 is for the rounding: CLAP gives positions in 2⁻³¹ quarter notes, and a place right
+between two samples must fall the same way in every block size. The gate closes in the same way.
+
+**When the position isn't the expected one** (p against where the last block ended):
+
+- At most 20 ms off (`CORRECTION_SECONDS`) and at most half a step: a tempo that moved within the block. The
+  new position counts, and no step is started twice.
+- More: a jump. An open gate closes, and it starts over at the new place, as when the host starts.
+- The host's loop is followed within the block: at its end the position goes back by its length, and the
+  step there starts, whatever its number. (nih-plug splits a block at automation and counts the position on
+  past the loop's end; that is seen and taken back.)
+
+**On starting in the middle of a step** the rows take its value at once (in 1 ms), but its gate doesn't open:
+it opens only at the step's start, at most one sample late.
+
+**The rows.** c(k) is the step's octaves, ±4; m(k) its Mode, or none. D is the row's Depth:
+
+```
+octaves  →  c(k)                       o (A.9) += D_cutoff · octaves
+replaced →  1 with a Mode, else 0      Mode = (1 − D_mode · replaced) · knob + D_mode · mode
+mode     →  m(k), or 0
+```
+
+**Smooth:** at each step every arrow is a straight line from where the row is to the step's value, in
+max(Smooth · the step's length, 1 ms); the length is the swung step's, at the tempo then. So a glide from –
+to a value is a crossfade from the knob, which may move meanwhile. The line starts at the step's first sample;
+at Smooth 100 % it arrives as the next begins. Mode then also passes its own 1 ms glide (A.6). An edited step, a
+changed Depth, and a stop take 20 ms.
+
+**The delay:** as the envelope's octaves, the rows are read half the oversampling's latency late (A.9), so
+that they meet the sound of their own sample in the filter. The gate needs none: the envelope's octaves have
+it.
+
+**Stopped or off:** the gate closes on the next frame (Release), the rows glide to 0, and when the last of
+them has left the delay the sequencer is idle: o gets exactly 0 from it and Mode is the knob's, the samples
+those of 0.6. While it plays, or isn't idle yet, `process` returns `KeepAlive`.
+
+**How the pattern is saved.** In the JSON field `state`, next to the seed (A.10), all 16 steps whatever
+Length is:
+
+```
+{"version": 8, "seed": n,
+ "pattern": {"gate": [true, false, …], "cutoff": [0.0, 1.5, …], "mode": [null, 0.5, …]}}
+```
+
+Cutoff in octaves, Mode 0–1 or `null` for –. Values out of range are clamped, and what can't be read is
+empty. In the plugin it is atomics, written by the window and read by the audio thread once per block. The
+other eight settings are parameters (`seq_on`, `seq_rate`, `seq_length`, `seq_swing`, `seq_gate_length`,
+`seq_cutoff_depth`, `seq_mode_depth`, `seq_smooth`). A state of version 7 or older gets them at their
+defaults (off) and an empty pattern.
+
+### A.12 References
 
 - Vadim Zavalishin, *The Art of VA Filter Design*, 2012: ch. 4–5 (TPT integrators, the ZDF
   state-variable filter) and ch. 6 (nonlinear SVFs, saturators inside the integrators).

@@ -1,5 +1,6 @@
 //! The plugin's own saved state (beyond its parameters, which nih-plug saves by itself), with a
-//! format version and tolerant loading: the seed of its Vintage ([`crate::vintage`]), and the
+//! format version and tolerant loading: the seed of its Vintage ([`crate::vintage`]), the sequencer's
+//! pattern ([`crate::sequencer`]), and the
 //! version, which also tells which version of Semla saved the parameters, so that
 //! [`migrate_plugin_state`] can bring those up to date.
 //!
@@ -20,6 +21,7 @@
 //! it, for states older than the version it came in (nih-plug calls it, through
 //! `Plugin::filter_state`, before it loads a state).
 
+use crate::sequencer::{Pattern, MAX_OCTAVES, STEPS};
 use crate::vintage::DEFAULT_SEED;
 use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::PluginState;
@@ -28,7 +30,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Version of the saved format:
 ///
@@ -50,7 +52,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// - 7 (Semla 0.6.0): the field `seed`, which unit Vintage makes it (a whole number, 0 to 2³² − 1);
 ///   an older project gets [`DEFAULT_SEED`]. The parameter Vintage is new; in an older project it is
 ///   0, so it sounds as it did ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 7;
+/// - 8 (Semla 0.7.0): the field `pattern`, the sequencer's steps: `gate` (16 of true or false),
+///   `cutoff` (16 numbers, octaves from −4 to 4) and `mode` (16 of 0 to 1, or null for the knob's);
+///   an older project gets an empty one. The sequencer's eight parameters are new; in an older
+///   project Seq is off, so it sounds as it did, and the rest as in new instances
+///   ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 8;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -84,6 +91,9 @@ fn saved_version(field: &str) -> u32 {
 ///   saved size gets the ENVELOPE panel's height, so that the rest stays the size it was.
 ///
 /// - Version 6 → 7: Vintage 0 %, with which the engine gives exactly 0.5's samples (`engine` tests).
+///
+/// - Version 7 → 8: the sequencer's parameters: Seq off, with which the engine gives exactly 0.6's
+///   samples (`engine` tests), the others at their defaults.
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -175,6 +185,20 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             .entry("vintage".into())
             .or_insert(ParamValue::F32(0.0));
     }
+    if version < 8 {
+        for (id, value) in [
+            ("seq_on", ParamValue::Bool(false)),
+            ("seq_rate", ParamValue::String("16".into())),
+            ("seq_length", ParamValue::I32(STEPS as i32)),
+            ("seq_swing", ParamValue::F32(0.5)),
+            ("seq_gate_length", ParamValue::F32(0.5)),
+            ("seq_cutoff_depth", ParamValue::F32(1.0)),
+            ("seq_mode_depth", ParamValue::F32(1.0)),
+            ("seq_smooth", ParamValue::F32(0.0)),
+        ] {
+            state.params.entry(id.into()).or_insert(value);
+        }
+    }
 }
 
 /// A window size saved before the ENVELOPE panel (then 860 × 420 at scale 1, or 800 × 420), at the
@@ -194,12 +218,17 @@ fn with_the_envelope_panel(saved: &str) -> Option<String> {
 pub struct State {
     /// Which unit this is (see [`crate::vintage`]).
     pub seed: u32,
+    /// The sequencer's steps.
+    pub pattern: Pattern,
 }
 
-/// What a project from before the seed has.
+/// What a project from before the seed and the sequencer has.
 impl Default for State {
     fn default() -> Self {
-        State { seed: DEFAULT_SEED }
+        State {
+            seed: DEFAULT_SEED,
+            pattern: Pattern::default(),
+        }
     }
 }
 
@@ -207,6 +236,57 @@ impl Default for State {
 /// changed by the window: no locks.
 pub struct Saved {
     seed: AtomicU32,
+    pattern: SharedPattern,
+}
+
+/// A [`Pattern`] the window changes step by step while the audio thread reads it.
+pub struct SharedPattern {
+    gates: [AtomicBool; STEPS],
+    /// `f32`s, as their bits; a Mode that isn't set is NaN.
+    cutoff: [AtomicU32; STEPS],
+    mode: [AtomicU32; STEPS],
+}
+
+impl SharedPattern {
+    fn new(pattern: &Pattern) -> SharedPattern {
+        let bits = |value: f32| AtomicU32::new(value.to_bits());
+        SharedPattern {
+            gates: pattern.gates.map(AtomicBool::new),
+            cutoff: pattern.cutoff.map(bits),
+            mode: pattern.mode.map(|mode| bits(mode.unwrap_or(f32::NAN))),
+        }
+    }
+
+    pub fn get(&self) -> Pattern {
+        let value = |cell: &AtomicU32| f32::from_bits(cell.load(Ordering::Relaxed));
+        Pattern {
+            gates: std::array::from_fn(|i| self.gates[i].load(Ordering::Relaxed)),
+            cutoff: std::array::from_fn(|i| value(&self.cutoff[i])),
+            mode: std::array::from_fn(|i| Some(value(&self.mode[i])).filter(|mode| !mode.is_nan())),
+        }
+    }
+
+    pub fn set(&self, pattern: &Pattern) {
+        for step in 0..STEPS {
+            self.set_gate(step, pattern.gates[step]);
+            self.set_cutoff(step, pattern.cutoff[step]);
+            self.set_mode(step, pattern.mode[step]);
+        }
+    }
+
+    pub fn set_gate(&self, step: usize, on: bool) {
+        self.gates[step].store(on, Ordering::Relaxed);
+    }
+
+    pub fn set_cutoff(&self, step: usize, octaves: f32) {
+        let octaves = octaves.clamp(-MAX_OCTAVES, MAX_OCTAVES);
+        self.cutoff[step].store(octaves.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn set_mode(&self, step: usize, mode: Option<f32>) {
+        let mode = mode.map_or(f32::NAN, |mode| mode.clamp(0.0, 1.0));
+        self.mode[step].store(mode.to_bits(), Ordering::Relaxed);
+    }
 }
 
 impl Saved {
@@ -214,7 +294,13 @@ impl Saved {
     pub fn new_unit() -> Saved {
         Saved {
             seed: AtomicU32::new(random_seed()),
+            pattern: SharedPattern::new(&Pattern::default()),
         }
+    }
+
+    /// The sequencer's steps.
+    pub fn pattern(&self) -> &SharedPattern {
+        &self.pattern
     }
 
     pub fn seed(&self) -> u32 {
@@ -232,29 +318,45 @@ impl Saved {
 impl<'a> PersistentField<'a, State> for Saved {
     fn set(&self, new: State) {
         self.seed.store(new.seed, Ordering::Relaxed);
+        self.pattern.set(&new.pattern);
     }
 
     fn map<F: Fn(&State) -> R, R>(&self, f: F) -> R {
-        f(&State { seed: self.seed() })
+        f(&State {
+            seed: self.seed(),
+            pattern: self.pattern.get(),
+        })
     }
 }
 
 /// A seed no one can foresee: the standard library's hash keys, which come from the system's random
 /// numbers. (Not on the audio thread.)
-fn random_seed() -> u32 {
+pub(crate) fn random_seed() -> u32 {
     RandomState::new().build_hasher().finish() as u32
 }
 
 impl Serialize for State {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
-        struct Saved {
+        struct Steps<'a> {
+            gate: &'a [bool],
+            cutoff: &'a [f32],
+            mode: &'a [Option<f32>],
+        }
+        #[derive(Serialize)]
+        struct Saved<'a> {
             version: u32,
             seed: u32,
+            pattern: Steps<'a>,
         }
         Saved {
             version: STATE_VERSION,
             seed: self.seed,
+            pattern: Steps {
+                gate: &self.pattern.gates,
+                cutoff: &self.pattern.cutoff,
+                mode: &self.pattern.mode,
+            },
         }
         .serialize(serializer)
     }
@@ -283,15 +385,40 @@ impl State {
         read(&map, "seed", &mut state.seed, |v| {
             v.as_u64().and_then(|seed| u32::try_from(seed).ok())
         });
+        if let Some(Value::Object(pattern)) = map.get("pattern") {
+            read_steps(pattern, "gate", &mut state.pattern.gates, Value::as_bool);
+            read_steps(pattern, "cutoff", &mut state.pattern.cutoff, |v| {
+                let octaves = v.as_f64()? as f32;
+                Some(octaves.clamp(-MAX_OCTAVES, MAX_OCTAVES))
+            });
+            read_steps(pattern, "mode", &mut state.pattern.mode, |v| {
+                Some(Some((v.as_f64()? as f32).clamp(0.0, 1.0)))
+            });
+        }
         state
+    }
+}
+
+/// Overwrite each of the `steps` with the one saved, where that is present and readable.
+fn read_steps<T>(
+    map: &Map<String, Value>,
+    key: &str,
+    steps: &mut [T; STEPS],
+    parse: impl Fn(&Value) -> Option<T>,
+) {
+    let saved = map.get(key).and_then(Value::as_array);
+    for (step, value) in steps.iter_mut().zip(saved.into_iter().flatten()) {
+        if let Some(value) = parse(value) {
+            *step = value;
+        }
     }
 }
 
 /// Convert an older saved state to the current field layout. Fields are then read leniently, so a
 /// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
-/// fields, and version 7's only one, the seed, is read with its default when it is missing: nothing
-/// to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes here as
-/// `if version < 8 { … }`.
+/// fields, and the seed (version 7) and the pattern (version 8) are read with their defaults when they
+/// are missing: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
+/// here as `if version < 9 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -319,7 +446,11 @@ mod tests {
     #[test]
     fn a_state_round_trips_with_its_version() {
         let json = serde_json::to_string(&State::default()).unwrap();
-        assert_eq!(json, r#"{"version":7,"seed":1}"#);
+        let steps = |step: &str| format!("[{}]", [step; STEPS].join(","));
+        let (gate, cutoff, mode) = (steps("false"), steps("0.0"), steps("null"));
+        let pattern = format!(r#"{{"gate":{gate},"cutoff":{cutoff},"mode":{mode}}}"#);
+        let want = format!(r#"{{"version":8,"seed":1,"pattern":{pattern}}}"#);
+        assert_eq!(json, want);
         assert_eq!(load(&json), State::default());
     }
 
@@ -412,6 +543,58 @@ mod tests {
         6
     );
 
+    // Semla 0.6.0 (version 7): everything kept, the seed too, Seq off and an empty pattern.
+    fixture_test!(version_7_ota_gets_the_sequencer, "version7-ota-vintage", 7);
+    fixture_test!(version_7_clean_gets_the_sequencer, "version7-clean", 7);
+    fixture_test!(
+        version_7_audio_noise_4x_gets_the_sequencer,
+        "version7-audio-noise-4x",
+        7
+    );
+
+    /// A pattern is saved and comes back step by step, as it was; steps that can't be read are empty,
+    /// the others as saved, and values out of range are held to it.
+    #[test]
+    fn the_pattern_is_saved_and_loaded() {
+        let pattern = Pattern {
+            gates: std::array::from_fn(|i| i % 3 == 0),
+            cutoff: std::array::from_fn(|i| i as f32 * 0.5 - 3.75),
+            mode: std::array::from_fn(|i| (i % 4 != 1).then_some(i as f32 * 0.05)),
+        };
+        let saved = Saved::new_unit();
+        saved.pattern().set(&pattern);
+        assert_eq!(saved.pattern().get(), pattern);
+        let json = saved.map(|state| serde_json::to_string(state).unwrap());
+        let other = Saved::new_unit();
+        other.set(load(&json));
+        assert_eq!(other.pattern().get(), pattern);
+        assert_eq!(other.seed(), saved.seed());
+        // One step at a time, as the window does it.
+        other.pattern().set_gate(1, true);
+        other.pattern().set_cutoff(2, -9.0);
+        other.pattern().set_mode(0, None);
+        other.pattern().set_mode(1, Some(0.5));
+        let edited = other.pattern().get();
+        assert_eq!((edited.gates[1], edited.cutoff[2]), (true, -4.0));
+        assert_eq!((edited.mode[0], edited.mode[1]), (None, Some(0.5)));
+        assert_eq!(edited.cutoff[3..], pattern.cutoff[3..]);
+
+        let half = load(
+            r#"{"version":8,"seed":5,"pattern":{"gate":[true,"x",true],"cutoff":[9,null,-1.5],
+                "mode":[0.5,-1,"y",2],"colour":"red"}}"#,
+        );
+        assert_eq!(half.seed, 5);
+        let mut want = Pattern::default();
+        (want.gates[0], want.gates[2]) = (true, true);
+        (want.cutoff[0], want.cutoff[2]) = (4.0, -1.5);
+        want.mode[..4].copy_from_slice(&[Some(0.5), Some(0.0), None, Some(1.0)]);
+        assert_eq!(half.pattern, want);
+        for lost in ["null", "[]", "7", r#"{"gate":{}}"#] {
+            let json = format!(r#"{{"version":8,"seed":5,"pattern":{lost}}}"#);
+            assert_eq!(load(&json).pattern, Pattern::default(), "{lost}");
+        }
+    }
+
     /// The seed is saved and comes back; a project without one, or with one that can't be read, gets
     /// the fixed one; a new instance and New unit get another.
     #[test]
@@ -460,8 +643,8 @@ mod tests {
         // (OTA at 1× too: saved by this version it stays, and runs at 2×.)
         let json = r#"{"version":"0.5.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
-            "env_amount":{"f32":3.0},"vintage":{"f32":0.5}},
-            "fields":{"state":"{\"version\":7,\"seed\":99}"}}"#;
+            "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true}},
+            "fields":{"state":"{\"version\":8,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -475,6 +658,8 @@ mod tests {
         assert!(params.get("keytrack").is_none());
         assert!(params.get("mode").is_none());
         assert_eq!(params["vintage"]["f32"], 0.5);
+        assert_eq!(params["seq_on"]["bool"], true);
+        assert!(params.get("seq_length").is_none());
         assert_eq!(load(&saved.fields["state"]).seed, 99);
     }
 
