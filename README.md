@@ -12,6 +12,9 @@ notch from the same filter, with an oscilloscope of what it does in its window.
   notch to high-pass, continuously, modulatable without clicks) and a BP switch, Drive 0 to
   +24 dB (compensated: character, not volume), Character (how soon the OTA model saturates),
   Output −12 to +12 dB; all automatable
+- Mix (dry/wet), the dry signal delayed as the filtered one so the two stay in phase
+- Noise into the filter, following the input's level (Follow) or constant (Free): with a high
+  resonance the filter sings by itself
 - Two models of the filter, both zero-delay-feedback (TPT) state-variable filters:
   - **OTA**: the saturation at the integrators' inputs, as in the circuit, solved per sample
   - **Clean**: tanh on the integrators' states, ported sample for sample from

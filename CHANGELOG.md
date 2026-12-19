@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 – Unreleased
+
+- Mix (0–100 %, 100 % for new instances): the untouched input with the filtered sound, the dry
+  signal delayed by exactly the oversampling's latency so the two are in phase. Output and the
+  protection come after it.
+- Noise (0–100 %, 0 % for new instances): white noise into the filter, after Drive, different left
+  and right; 100 % is −20 dBFS. Follow (the default) scales it by the input's level, Free leaves
+  it constant: with a high Resonance the filter sings by itself.
+- The RESPONSE panel's curve has Mix in it. The window is a little wider (860 × 420).
+- Projects saved with 0.3 and before open with Mix 100 %, Noise 0 % and Follow; a project from
+  0.3 sounds the same, bit for bit.
+- `measure`: `--mix`, `--noise`, `--noise-mode`.
+
 ## 0.3.0 – Unreleased
 
 - Mode, SEM style, instead of the four type buttons: a knob from low-pass (0) through notch

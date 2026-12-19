@@ -1,0 +1,1 @@
+{"version":"0.3.0","params":{"bp":{"bool":true},"character":{"f32":2.6},"cutoff":{"f32":900.0},"drive":{"f32":8.0},"mode":{"f32":0.4},"model":{"string":"ota"},"output":{"f32":0.0},"oversampling":{"string":"4x"},"resonance":{"f32":0.8}},"fields":{"editor-state":"{\"size\":[800,420]}","state":"{\"version\":4}"}}

@@ -44,7 +44,7 @@ impl Factor {
     }
 
     /// The delay up and down, in samples at the base rate (the same at every sample rate).
-    pub fn latency(self) -> u32 {
+    pub const fn latency(self) -> u32 {
         let m1 = (STAGE1_TAPS - 1) / 2;
         let m2 = (STAGE2_TAPS - 1) / 2;
         match self {

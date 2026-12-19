@@ -67,8 +67,8 @@ pub fn impulse_response_of(
 }
 
 /// The small-signal impulse response the curve stands for: the model's filter alone at `rate`
-/// (the rate it runs at), its three outputs mixed as the engine mixes them for Mode and BP,
-/// `samples` long, scaled back up by the impulse's level.
+/// (the rate it runs at), its three outputs mixed as the engine mixes them for Mode and BP, and
+/// the input mixed in for Mix (the delays left out: they are the same for both), `samples` long, scaled back up by the impulse's level.
 pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
     let mut clean = Svf::new(curve.rate);
     let mut ota = OtaSvf::new(curve.rate);
@@ -85,7 +85,7 @@ pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
                 Model::Clean => clean.taps(x),
                 Model::Ota => ota.taps(x),
             };
-            mix.apply(taps) / SMALL_IMPULSE
+            ((1.0 - curve.mix) * x + curve.mix * mix.apply(taps)) / SMALL_IMPULSE
         })
         .collect()
 }
@@ -294,6 +294,11 @@ pub fn theory_db(
         FilterType::Notch => s * s + 1.0,
     };
     db((numerator / denominator).norm())
+}
+
+/// The RMS of a signal.
+pub fn rms(signal: &[f64]) -> f64 {
+    (signal.iter().map(|x| x * x).sum::<f64>() / signal.len() as f64).sqrt()
 }
 
 /// An amplitude in dB (−∞ for 0).

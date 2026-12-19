@@ -1,5 +1,14 @@
 {
   "oversampling": {
     "string": "1x"
+  },
+  "mix": {
+    "f32": 1.0
+  },
+  "noise": {
+    "f32": 0.0
+  },
+  "noise_mode": {
+    "string": "follow"
   }
 }

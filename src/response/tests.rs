@@ -14,6 +14,7 @@ fn curve(model: Model, mode: f64, bp: bool) -> Curve {
         resonance: 0.6,
         mode,
         bp,
+        mix: 1.0,
         rate: FS,
     }
 }
@@ -86,6 +87,7 @@ fn the_filters_measure_as_the_curve() {
                         resonance,
                         mode,
                         bp,
+                        mix: 1.0,
                         rate,
                     };
                     let frequencies = [

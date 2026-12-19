@@ -38,12 +38,13 @@ is an audio effect, tagged as a filter.
 - At the top: what kind of plugin it is (an audio effect), and at the right **?** (help tips) and
   **EN / SV** (the language).
 - **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
-  under Mode; the level's knobs **Drive**, **Character** and **Output**; the **Model**: **Clean**
+  under Mode, and **Noise** with **Follow / Free** under it; the level's knobs **Drive**,
+  **Character**, **Mix** and **Output**; the **Model**: **Clean**
   or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×** (1× only for Clean: in OTA it
   is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
-  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, the model and the
-  oversampling, and redrawn as they change. It is the theory, which the tests check against the
+  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Mix, the model
+  and the oversampling, and redrawn as they change (Noise is not in it). It is the theory, which the tests check against the
   filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
   Drive, bends the response (in OTA the resonance peak is held down): listen, or look at the
   scope.
@@ -80,6 +81,11 @@ sawtooth pad, a drum loop) and start playback.
 3. **Switch BP on, then off:** the band-pass comes in and goes out without a click.
 4. **Watch the RESPONSE panel** above the scope while you turn Cutoff, Resonance and Mode: it
    shows how the curve changes shape.
+5. **Noise on Free + high Resonance = the filter whistles and sings by itself.** Turn Noise up
+   to about 50 %, choose Free and take Resonance near 1: with nothing playing, Cutoff now plays
+   the tone. (Volume low first.)
+6. **Turn Mix down** from 100 %: the untouched sound comes in under the filtered one, in phase
+   with it. Good for keeping the body of a drum loop under a hard high-pass.
 
 **Drive and Character:** use the OTA model (the default) and turn Drive up together with
 Resonance: the filter thickens and the resonance peak is held down by the saturation instead of
@@ -102,7 +108,10 @@ Oversampling, see below).
 | **Model** | Clean, OTA (default OTA) | Which filter: see [The filter](#5-the-filter-two-models). A change hands the filter's state over and crossfades over 20 ms. |
 | **Drive** | 0 to +24 dB (default 0) | Level into the filter, taken off again after it: more saturation, not more volume. Glides over 20 ms. |
 | **Character** | 1–3 (default 2), logarithmic | How soon the OTA model saturates (its OTAs' linear range): lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. (2 chosen by listening: 1.5–2.6 sounded best.) |
-| **Output** | −12 to +12 dB (default 0) | The output level. Glides over 20 ms. |
+| **Mix** | 0–100 % (default 100 %) | Dry to wet: 0 % is the untouched input, 100 % the filter alone, linear between. The dry signal is delayed as much as the oversampling delays the wet one, so they are in phase. Glides over 20 ms. |
+| **Noise** | 0–100 % (default 0 %) | White noise into the filter, after Drive: see [Noise](#noise). Glides over 20 ms. |
+| **Noise Mode** | Follow, Free (default Follow) | Whether the noise follows the input's level or is constant: see [Noise](#noise). A change glides over 20 ms. |
+| **Output** | −12 to +12 dB (default 0) | The output level, dry and wet. Glides over 20 ms. |
 | **Oversampling** | 1×, 2×, 4× (default 2×) | How fast the filter runs. 1× is for Clean only: OTA runs at 2× at least (see [Oversampling](#7-oversampling-and-latency)). Not automatable: it changes the plugin's delay. |
 
 Older projects open as they sounded, bit for bit:
@@ -116,6 +125,31 @@ Older projects open as they sounded, bit for bit:
   Character 2).
 - A project saved by an earlier 0.3 build in OTA at 1× opens at 2×, which OTA always runs at
   now; it sounds a little different (exact near the top of the range, and 69 samples later).
+- Every project from before 0.4 gets Mix 100 %, Noise 0 % and Follow, which is exactly what it
+  did.
+
+### Noise
+
+White noise, different left and right, is added at the filter's input, after Drive. It is
+filtered with the sound and is only in the wet signal: at Mix 0 % there is none.
+
+The knob is fine at the bottom and reaches its full level at the top. The level is the noise's
+RMS at the filter's input, 0.1 × (knob)³:
+
+| Noise | 0 % | 10 % | 25 % | 50 % | 75 % | 100 % |
+|-------|-----|------|------|------|------|-------|
+| RMS at the filter's input | none | −80 dBFS | −56.1 dBFS | −38.1 dBFS | −27.5 dBFS | −20 dBFS |
+
+What comes out depends on the filter: a low cutoff lets little of it through, a high resonance
+raises it at the cutoff. And since the noise comes after Drive, which is taken off again after the
+filter, **more Drive makes the noise quieter** in the output (by as many dB) while the signal
+keeps its level.
+
+- **Follow** scales the noise by the input's level (its peaks: up in 1 ms, down in 100 ms, at
+  most 0 dBFS; measured before Drive, each channel by itself). It breathes with the sound and is
+  silent when the input is. At an input peaking at −12 dBFS it is 12 dB below the table.
+- **Free** is the table's level all the time, in silence too. With a high Resonance the filter
+  whistles by itself. Semla then asks the host to keep processing it on a silent track.
 
 ---
 
@@ -176,14 +210,15 @@ Bitwig) without clicks.
 
 ## 6 Levels: Drive, Output and the protection
 
-The signal goes: input → **Drive** → filter → (Drive taken off again) → **Output** →
-protection → output.
+The signal goes: input → **Drive** → (+ noise) → filter → (Drive taken off again) → **Mix** with
+the dry input → **Output** → protection → output.
 
 - **Drive** raises the level the filter sees, so it saturates more, then lowers it by the same
   amount: at low levels Drive changes nothing at all (tested within 0.01 dB), louder it changes
   the character. A 220 Hz sine at −6 dBFS through OTA (Character 2, 2×), low-pass at 1 kHz,
   resonance 0.5: 0.008 % distortion at Drive 0 dB, 0.13 % at +12 dB, 3.3 % at +24 dB.
-- **Output** sets the level after that.
+- **Mix** adds the input as it was before Drive.
+- **Output** sets the level after that, of dry and wet together.
 - **The protection** is a soft limit at the very end: everything up to **+6 dBFS** passes
   untouched; above, the peaks are rounded off (a tanh curve, as steep as the signal at +6 dBFS,
   so there is no corner) toward **+9 dBFS**, which nothing can exceed. It is there so that a high
@@ -204,7 +239,8 @@ at 4× in Clean.
 
 The filters up and down delay the sound by a fixed number of samples, which Semla reports to
 the host (Bitwig compensates it): **1×: 0, 2×: 69, 4×: 76 samples** (at 48 kHz 1.4 and 1.6 ms).
-The CPU cost roughly doubles with each step. 2× is the default.
+The CPU cost roughly doubles with each step. 2× is the default. The dry signal in Mix gets the
+same delay, whatever is chosen, so dry and wet never comb against each other.
 
 **1× is for Clean only.** It keeps 0.1's sound and has no delay. The OTA model always runs at
 2× at least: at 1× it isn't exact near the top of the range with a hot signal (its 4 steps don't
@@ -222,25 +258,30 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 
 ### The signal path
 
-![Semla's signal flow: In, Drive, oversampling up, the filter core, Mode and BP, oversampling down, level, protection, Out](images/signalflode.svg)
+![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
 
 1. **Drive** multiplies the input by 0 to +24 dB (gliding over 20 ms).
-2. **Oversampling up** (at 2× and 4×) puts new samples between the old ones with a linear-phase
+2. **Noise** is added there: a generator per channel, scaled by the input's envelope (Follow) or
+   constant (Free). At 0 % nothing is added.
+3. **Oversampling up** (at 2× and 4×) puts new samples between the old ones with a linear-phase
    low-pass (a half-band FIR filter: 139 taps from 1× to 2×, then 29 more from 2× to 4×). At 1×
    (Clean only; OTA runs at 2× at least) it is a straight wire.
-3. **The filter core** (below), Clean or OTA, runs at that higher rate and gives three outputs
+4. **The filter core** (below), Clean or OTA, runs at that higher rate and gives three outputs
    at once: high-pass, band-pass and low-pass.
-4. **Mode and BP** mix those three into one, still at the high rate (below).
-5. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
+5. **Mode and BP** mix those three into one, still at the high rate (below).
+6. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
    filters delay the sound by **0, 69 or 76 samples** (1×, 2×, 4×) at the host's sample rate,
    the same at every frequency; Semla tells the host, which compensates.
-6. **Level:** one gain, Output divided by Drive, so Drive changes how hard the filter is driven,
-   not how loud the result is.
-7. **The protection** passes everything up to **+6 dBFS** untouched and bends what is above
+7. **÷ Drive:** what Drive added is taken off, so Drive changes how hard the filter is driven,
+   not how loud the result is. This is the wet signal.
+8. **Mix** adds the dry signal: the input from before Drive, through a delay line of the same 0,
+   69 or 76 samples, so that the two are in phase. The sum is (1 − Mix)·dry + Mix·wet.
+9. **Output** sets the level of the sum.
+10. **The protection** passes everything up to **+6 dBFS** untouched and bends what is above
    along a tanh curve (starting with the same slope, so there is no corner) toward **+9 dBFS**,
    which it never reaches.
 
-Left and right each have their own filter, with the same settings.
+Left and right each have their own filter and their own noise, with the same settings.
 
 ### The filter core
 
@@ -350,14 +391,19 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--drive` | 0–24 dB | 0 |
 | `--output` | −12–12 dB | 0 |
 | `--character` | 1–3 | 2 |
+| `--mix` | 0–100 % | 100 |
+| `--noise` | 0–100 % | 0 |
+| `--noise-mode` | `follow`, `free` | `follow` |
 | `--oversample` | `1`, `2`, `4` (OTA: `1` runs at 2×) | `2` |
 | `--level` | dBFS of the test sines | −12 |
 | `--fs` | sample rate, Hz | 48000 |
 
-The table: the small-signal response (the filter alone, at the rate it runs at, measured by FFT
+The table: the small-signal response (the filter and Mix, at the rate it runs at, measured by FFT
 of its impulse response), next to the theory (what the RESPONSE panel draws), and the response at `--level` through everything (Drive, oversampling, Output, the
 protection), a sine per frequency. Under it the THD of a 220 Hz sine at `--level`, at Drive 0,
-6, 12 and 24 dB.
+6, 12 and 24 dB. With `--noise` there is also the noise's level at the filter's input, at the
+output with no input, and at the output beside the sine (the response at `--level` and the THD
+then have the noise in them).
 
 ---
 
@@ -389,6 +435,9 @@ processing a device on a silent track after a while).
 **The pitch shows –.** The input is silent, noise, or has no clear fundamental (a chord, say),
 or it is outside 20 Hz–4 kHz.
 
+**Noise doesn't sound.** In Follow it is silent when the input is: choose Free. With a low Cutoff
+or a lot of Drive little of it is left; at Mix 0 % none.
+
 **The resonance disappears when I turn Drive up (OTA).** That is the OTA model: at high levels
 the saturation holds the peak down. Less Drive (or a quieter input) lets it ring.
 
@@ -404,8 +453,9 @@ changes; set it before playing. The same at 1× when switching between Clean and
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Drive 0 dB, Character 2, Output 0 dB) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB) |
 | BP | Click | Band-pass on / off |
+| Follow / Free | Click | The noise follows the input, or is constant |
 | Clean / OTA | Click | The model |
 | 1× / 2× / 4× | Click | The oversampling (and the delay); 1× only in Clean |
 | **?** | Click | Help tips on / off |
@@ -416,7 +466,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 ## Appendix: Technical reference (for DSP developers)
 
 Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/engine.rs`,
-`src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
+`src/noise.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
 rate the filter runs at (the host's rate × 1, 2 or 4), *x* the filter's input sample, *s₁*, *s₂*
 the band-pass and low-pass integrator states.
 
@@ -517,15 +567,43 @@ unit tests use. Scaling H by k is the same as scaling the input by 1/k and the o
 `FloatRange::Skewed` 1–3 with factor 0.725, fitted to a logarithmic scale (within 3 % of the
 knob's travel; nih-plug has no logarithmic range). Clean ignores it.
 
-### A.4 Drive, compensation, Output, protection
+### A.4 Drive, noise, Mix, Output, protection
 
 Per frame at the host's rate (`Engine::process`):
 
 ```
 u   = x · D                                  D = 10^(drive_dB/20),  drive 0…+24 dB
-v   = down( filter( up(u) ) )
-y   = protect( v · O / D )                   O = 10^(output_dB/20), output −12…+12 dB
+v   = down( filter( up(u + n) ) )            n: the noise (below), nothing added when its gain is 0
+w   = v · (O / D)                            O = 10^(output_dB/20), output −12…+12 dB
+d   = x[t − latency] · O                     the dry signal: the input before D, latency 0, 69 or 76
+y   = protect( (1 − m)·d + m·w )             m = Mix, 0…1
 ```
+
+At m = 1 `y = protect(w)` and at m = 0 `y = protect(d)`, as branches of their own: the first gives
+0.3's samples bit for bit (O is in both terms, not after the sum, for that), the second the delayed
+input bit for bit (at Output 0 dB, under the protection's knee).
+
+**The dry delay** (`Dry`) is a ring buffer per channel inside `Engine`, 128 samples, for the longest
+latency (76). It is written at every sample whatever the latency is, and read `Engine::latency()`
+samples back, so a new oversampling or model has the right delay at its first sample. The two
+half-band filters are linear-phase, so the wet path's delay is the same at every frequency and
+what is left between dry and wet is the filter's own phase: the sum's response is (1 − m) + m·H.
+
+**The noise** (`src/noise.rs`), per channel c at the host's rate, before the oversampling, so its
+level and spectrum don't depend on the factor:
+
+```
+n_c = G · (E_c + f·(1 − E_c)) · w_c          G = 0.1·p³ (p = the knob, 0…1), f = 0 Follow, 1 Free
+```
+
+- G is the noise's RMS in Free: −20 + 60·log₁₀(p) dBFS, and exactly 0 at p = 0.
+- w: xorshift64* with a fixed seed per channel, the upper 53 bits, even in ±√3 (RMS 1). The same
+  noise again after a reset. No allocation.
+- E, the envelope follower: one pole on min(|x|, 1), x before Drive, with a time constant of
+  **1 ms** when |x| is above E (`ATTACK_SECONDS`) and **100 ms** below (`RELEASE_SECONDS`); under
+  10⁻¹² it becomes 0. It falls 8.7 dB per 100 ms: from full scale under −120 dB after 1.4 s.
+- The noise is inside the D … 1/D pair, so at the output it is D times weaker.
+- In Free, `process` returns `KeepAlive`, or the host would stop processing in silence.
 
 `protect`, with K = 10^(6/20) = 1.99526 (+6 dBFS) and C = 10^(9/20) = 2.81838 (+9 dBFS):
 
@@ -576,6 +654,8 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 |------|------|-------|-------|
 | Cutoff | 20 ms (`CUTOFF_SMOOTHING_SECONDS`) | equal ratios per sample (log Hz), g recomputed each sample | filter rate |
 | Drive, Output | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear in dB | host rate |
+| Mix | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | host rate |
+| Noise (its gain G), Noise Mode (f) | 20 ms (`noise::SMOOTHING_SECONDS`) | linear | host rate |
 | Mode | 1 ms (`MODE_SMOOTHING_SECONDS`) | linear | filter rate |
 | BP on/off | 20 ms (`FADE_SECONDS`) | smoothstep | filter rate |
 | Model Clean ↔ OTA | 20 ms (`FADE_SECONDS`) | smoothstep; states handed over, both run during the fade (at 1×: a restart at the new rate instead, A.5) | filter rate |
@@ -602,7 +682,7 @@ and right share the cutoff glide and the mixer.
 
 ### A.8 Verification
 
-`cargo test` (73 tests; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (91 tests; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -634,15 +714,33 @@ current build.
 | `bp_on_and_off_doesnt_click` | Largest step while switching vs steady | < 1.1 × steady | Clean 0.0158 vs 0.0158, OTA 0.0139 vs 0.0139 |
 | `a_change_of_model_doesnt_click` | Largest step at a model change vs steady | < 1.5 × steady + 0.01 | 0.0077 vs 0.0077 |
 | `full_drive_at_full_resonance_stays_finite_and_under_the_ceiling` | See A.7 | finite, ≤ C, no subnormals | loudest 2.82 (+9.0 dBFS) |
-| state tests (`state.rs`) | Migration to v4 from fixtures saved by the real 0.1, 0.2 and 0.3 (version 3) plugins (`tests/fixtures/`): OTA at 1× becomes 2×, Clean keeps 1× | the expected parameters | passes |
-| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with 1× locked | fits | passes |
+| `all_wet_without_noise_is_0_3_exactly` | Mix 100 %, Noise 0 % vs 0.3's `process`, both models, 1×/2×/4×, all settings changing | bit-identical | bit-identical |
+| `all_dry_is_the_delayed_input_exactly` | Mix 0 % with full Drive, resonance and noise, the factor and model changing | bit-identical to the input, 0/69/76 later | bit-identical |
+| `dry_and_wet_are_in_phase` | Mix 50 %, 500 Hz–15 kHz: HP 20 Hz; LP 20 kHz | flat ±0.1 dB; theory ±0.1 dB | 0.014 dB; 0.0002 dB |
+| `the_curve_with_mix_is_what_the_engine_does` | Mix 25/50/75 %, curve vs the engine and vs `measure`'s response | ±0.1 dB | 0.0003 dB |
+| `mix_glides_over_20_ms` | Largest step while Mix goes 1 → 0; exact at its end | < 1.2 × steady | passes |
+| `free_noise_has_the_documented_level` | Free, no input, HP 20 Hz, at 25/50/75/100 % | mapping ±0.5 dB | at most 0.12 dB below |
+| `following_noise_is_heard_only_with_an_input` | Follow 100 %: before, during and 2 s after a −6 dBFS tone | 0; heard; < −120 dBFS | 0; −26.4 dBFS; −195 dBFS |
+| `the_noise_is_uncorrelated_left_and_right` | Correlation over 5 s | < 0.05 | 0.005 |
+| `noise_makes_a_resonant_filter_sing` | Free 100 % at full resonance, Drive 0 and 24 dB, Output +12 dB; then off | finite, ≤ C; then exactly 0 | passes |
+| `noise.rs` tests | The mapping, whiteness, the follower's times, the same noise after a reset | as documented | passes |
+| state tests (`state.rs`) | Migration to v5 from fixtures saved by the real 0.1, 0.2 and 0.3 (versions 3 and 4) plugins (`tests/fixtures/`): Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with 1× locked and the noise at 100 % | fits | passes |
 
 Outside `cargo test`, `tests/state_compat.py` loads the built plugin through CLAP, restores each
 fixture and checks the parameters; with `--compare OLD.clap` it plays the same 1.5 s signal
 through the old and new builds: the v1, v2-lowpass and v2-notch fixtures were bit-identical
 (72 000 frames each) against the 0.2 build; v2-bandpass and v2-highpass differ by design, their
 Character clamped into 1–3. Against the 0.3 build of state version 3, every fixture is
-bit-identical except v3-ota-1x, which differs by design (OTA at 1× now runs at 2×).
+bit-identical except v3-ota-1x, which differs by design (OTA at 1× now runs at 2×). Against the
+last 0.3 build (state version 4), every v4 fixture is bit-identical, and so were 60 more settings
+(both models, 1×/2×/4×, LP, notch, HP, Mode 0.3 and BP, Drive 0 and 18 dB).
+
+**The low-pass at 20 kHz is not flat:** at Resonance 0 (R = 1) it is 1/(1 + s)², 3.4 dB down at
+15 kHz at 2× and 3.8 dB at 4×, so half of it with half of the dry is 3.2 and 3.5 dB down there. That
+is the filter, not the delay: the sum follows the theory within 0.0002 dB, and with a filter that is
+flat in the band (the high-pass at 20 Hz) it is flat within 0.014 dB. One sample's error in the
+delay would make that 5.1 dB down at 15 kHz.
 
 ### A.9 References
 

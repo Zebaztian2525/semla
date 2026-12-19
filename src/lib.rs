@@ -2,8 +2,9 @@
 //! (stereo audio effect), with an oscilloscope in its window.
 //!
 //! - `filter`: the clean model, ported from `@audio/filter-oberheim`; `ota`: the OTA model.
-//! - `oversampling`: 1×/2×/4× around the filter; `engine`: the whole signal path (Drive, the
-//!   filter, Output, the protection). None of them depend on nih-plug.
+//! - `oversampling`: 1×/2×/4× around the filter; `noise`: white noise into it; `engine`: the whole
+//!   signal path (Drive, the noise, the filter, Mix, Output, the protection). None of them depend
+//!   on nih-plug.
 //! - `analysis`: measuring them (the tests, `cargo run --bin measure`).
 //! - `scope`: audio from the audio thread to the window, lock-free; `meter`: the window's trigger,
 //!   pitch and levels.
@@ -27,6 +28,7 @@ mod i18n;
 mod kind;
 mod knob;
 mod meter;
+pub mod noise;
 pub mod ota;
 pub mod oversampling;
 #[cfg(test)]
@@ -39,6 +41,7 @@ mod widgets;
 
 use engine::{Engine, Model, Settings};
 use kind::KIND;
+use noise::NoiseMode;
 use oversampling::Factor;
 use scope::Scope;
 
@@ -113,6 +116,28 @@ impl OversamplingParam {
     }
 }
 
+/// What the noise's level does, as a parameter.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoiseModeParam {
+    #[id = "follow"]
+    #[name = "Follow"]
+    Follow,
+    #[id = "free"]
+    #[name = "Free"]
+    Free,
+}
+
+impl NoiseModeParam {
+    pub const ALL: [NoiseModeParam; 2] = [NoiseModeParam::Follow, NoiseModeParam::Free];
+
+    pub fn mode(self) -> NoiseMode {
+        match self {
+            NoiseModeParam::Follow => NoiseMode::Follow,
+            NoiseModeParam::Free => NoiseMode::Free,
+        }
+    }
+}
+
 #[derive(Params)]
 pub struct SemlaParams {
     /// The cutoff in Hz. Not smoothed by nih-plug: the engine glides it over 20 ms itself.
@@ -141,6 +166,15 @@ pub struct SemlaParams {
     /// −12 to +12 dB. Glides in the engine.
     #[id = "output"]
     pub output: FloatParam,
+    /// Dry (0) to wet (1), shown in percent. Glides in the engine.
+    #[id = "mix"]
+    pub mix: FloatParam,
+    /// Noise into the filter, 0–1, shown in percent ([`noise::gain`]). Glides in the engine.
+    #[id = "noise"]
+    pub noise: FloatParam,
+    /// Whether the noise follows the input's level or is constant.
+    #[id = "noise_mode"]
+    pub noise_mode: EnumParam<NoiseModeParam>,
     /// 1×, 2× or 4×. Not automatable: it changes the latency.
     #[id = "oversampling"]
     pub oversampling: EnumParam<OversamplingParam>,
@@ -170,6 +204,9 @@ impl Default for SemlaParams {
                 engine::MIN_OUTPUT_DB as f32,
                 engine::MAX_OUTPUT_DB as f32,
             ),
+            mix: percent_param("Mix", 1.0),
+            noise: percent_param("Noise", 0.0),
+            noise_mode: EnumParam::new("Noise Mode", NoiseModeParam::Follow),
             oversampling: EnumParam::new("Oversampling", OversamplingParam::X2).non_automatable(),
             state: RwLock::new(state::State::default()),
             editor_state: EguiState::from_size(editor::WIDTH, editor::HEIGHT),
@@ -251,6 +288,14 @@ fn decibel_param(name: &str, db: f32, min: f32, max: f32) -> FloatParam {
         .with_value_to_string(formatters::v2s_f32_rounded(1))
 }
 
+/// A part of the whole, 0–1, shown as 0–100 %, starting at `value`.
+fn percent_param(name: &str, value: f32) -> FloatParam {
+    FloatParam::new(name, value, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_unit(" %")
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+        .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
 #[cfg(test)]
 impl SemlaParams {
     /// Parameters at these values (for the manual's picture).
@@ -276,6 +321,9 @@ impl SemlaParams {
             drive_db: self.drive.value() as f64,
             output_db: self.output.value() as f64,
             character: self.character.value() as f64,
+            mix: self.mix.value() as f64,
+            noise: self.noise.value() as f64,
+            noise_mode: self.noise_mode.value().mode(),
         }
     }
 }
@@ -421,7 +469,12 @@ impl Plugin for Semla {
             let dry = self.dry.process(0.5 * (left + right), latency);
             self.scope.push(dry, (0.5 * (out_left + out_right)) as f32);
         }
-        ProcessStatus::Normal
+        // Free noise sounds with no input: the host must not stop processing on a silent track.
+        if self.params.noise_mode.value() == NoiseModeParam::Free {
+            ProcessStatus::KeepAlive
+        } else {
+            ProcessStatus::Normal
+        }
     }
 }
 
@@ -484,6 +537,24 @@ mod tests {
             .oversampling
             .flags()
             .contains(ParamFlags::NON_AUTOMATABLE));
+    }
+
+    #[test]
+    fn new_instances_are_all_wet_with_no_noise() {
+        let params = SemlaParams::default();
+        assert_eq!(params.mix.value(), 1.0);
+        assert_eq!(params.noise.value(), 0.0);
+        assert_eq!(params.noise_mode.value(), NoiseModeParam::Follow);
+        assert_eq!(params.settings().mix, 1.0);
+        for param in [&params.mix, &params.noise] {
+            assert_eq!(param.normalized_value_to_string(0.5, true), "50 %");
+            assert_eq!(param.string_to_normalized_value("25 %"), Some(0.25));
+            assert!(!param.flags().contains(ParamFlags::NON_AUTOMATABLE));
+        }
+        assert_eq!(
+            NoiseModeParam::ALL.map(|m| m.mode()),
+            [NoiseMode::Follow, NoiseMode::Free]
+        );
     }
 
     #[test]

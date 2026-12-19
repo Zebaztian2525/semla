@@ -1,6 +1,7 @@
 //! The window: a title strip (the kind of plugin, the name, help tips and the language), then the
-//! FILTER panel (the Cutoff, Resonance and Mode knobs and the BP switch; the Drive, Character
-//! and Output knobs; the model and the oversampling), and beside it the RESPONSE panel, the
+//! FILTER panel (the Cutoff, Resonance, Mode and Noise knobs, with the BP switch and the noise's
+//! Follow / Free; the Drive, Character, Mix and Output knobs; the model and the oversampling), and
+//! beside it the RESPONSE panel, the
 //! filter's low-level frequency response, over the SCOPE panel: an oscilloscope of the output
 //! over the input, and under it the input's pitch and the levels.
 //!
@@ -17,7 +18,7 @@ use crate::scope::Scope;
 use crate::theme::{
     BACKGROUND, BLUE, BORDER, BUTTON_HOVER, DIM_TEXT, FIELD, ORANGE, ORANGE_DIM, PANEL, TEXT,
 };
-use crate::{ModelParam, OversamplingParam, SemlaParams};
+use crate::{ModelParam, NoiseModeParam, OversamplingParam, SemlaParams};
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2,
@@ -27,10 +28,10 @@ use nih_plug_egui::{create_egui_editor, EguiState};
 use std::sync::Arc;
 
 /// Start size, and the size every layout constant below is designed for (scale 1).
-pub const WIDTH: u32 = 800;
+pub const WIDTH: u32 = 860;
 pub const HEIGHT: u32 = 420;
 /// The smallest the window can be made (scale 0.75).
-const MIN_WIDTH: f32 = 600.0;
+const MIN_WIDTH: f32 = 645.0;
 const MIN_HEIGHT: f32 = 315.0;
 
 const CORNER_RADIUS: u8 = 3;
@@ -43,11 +44,13 @@ const PANEL_PADDING: f32 = 10.0;
 const PANEL_RADIUS: u8 = 6;
 const PANEL_TITLE_FONT_SIZE: f32 = 12.0;
 /// The FILTER panel's width; its rows of buttons, their captions, and the gaps between them.
-const FILTER_PANEL_WIDTH: f32 = 340.0;
+const FILTER_PANEL_WIDTH: f32 = 400.0;
 const BUTTON_HEIGHT: f32 = 20.0;
 const BUTTON_GAP_IN_ROW: f32 = 6.0;
 /// The BP switch under the Mode knob: its width, and the gaps above and below it.
 const BP_WIDTH: f32 = 44.0;
+/// The noise's Follow and Free, in the same row under the Noise knob.
+const NOISE_MODE_WIDTH: f32 = 90.0;
 const KNOB_TO_BP: f32 = 2.0;
 const BP_TO_KNOBS: f32 = 10.0;
 const KNOBS_TO_BUTTONS: f32 = 14.0;
@@ -197,8 +200,8 @@ pub(crate) fn draw_editor(
     );
 }
 
-/// The filter's knobs (Cutoff, Resonance, Mode) in a row, the BP switch under Mode; the level's
-/// knobs (Drive, Character, Output) under them; then the model and the oversampling, each under
+/// The filter's knobs (Cutoff, Resonance, Mode) and Noise in a row, the BP switch under Mode and
+/// Follow / Free under Noise; the level's knobs (Drive, Character, Mix, Output) under them; then the model and the oversampling, each under
 /// a caption.
 fn filter_controls(
     ui: &mut egui::Ui,
@@ -215,8 +218,8 @@ fn filter_controls(
         + CAPTION_HEIGHT
         + BUTTON_HEIGHT;
     let top = room.center().y - height * s / 2.0;
-    let each = room.width() / 3.0;
-    let knob_row = |ui: &mut egui::Ui, top: f32, knobs: [(&str, &dyn KnobParam, &str); 3]| {
+    let each = room.width() / 4.0;
+    let knob_row = |ui: &mut egui::Ui, top: f32, knobs: [(&str, &dyn KnobParam, &str); 4]| {
         for (i, (name, param, tip)) in knobs.into_iter().enumerate() {
             let rect = Rect::from_min_size(
                 Pos2::new(room.left() + i as f32 * each, top),
@@ -233,6 +236,7 @@ fn filter_controls(
             ("Cutoff", &params.cutoff, t().cutoff_tip),
             ("Resonance", &params.resonance, t().resonance_tip),
             ("Mode", &params.mode, t().mode_tip),
+            ("Noise", &params.noise, t().noise_tip),
         ],
     );
     // BP under Mode, as on the original.
@@ -250,6 +254,22 @@ fn filter_controls(
         setter.end_set_parameter(&params.bp);
     }
     crate::help::tip_at(ui, bp, "bp", t().bp_tip);
+    // The noise's mode under Noise.
+    choices(
+        ui,
+        s,
+        Rect::from_center_size(
+            Pos2::new(room.left() + 3.5 * each, bp.center().y),
+            Vec2::new(NOISE_MODE_WIDTH * s, BUTTON_HEIGHT * s),
+        ),
+        "noise-mode",
+        &NoiseModeParam::ALL,
+        &t().noise_modes,
+        &params.noise_mode,
+        setter,
+        t().noise_mode_tip,
+        None,
+    );
     let second = bp.bottom() + BP_TO_KNOBS * s;
     knob_row(
         ui,
@@ -257,6 +277,7 @@ fn filter_controls(
         [
             ("Drive", &params.drive, t().drive_tip),
             ("Character", &params.character, t().character_tip),
+            ("Mix", &params.mix, t().mix_tip),
             ("Output", &params.output, t().output_tip),
         ],
     );
@@ -337,6 +358,7 @@ fn curve_of(params: &SemlaParams, sample_rate: f32) -> Curve {
         resonance: params.resonance.value() as f64,
         mode: params.mode.value() as f64,
         bp: params.bp.value(),
+        mix: params.mix.value() as f64,
         rate: sample_rate as f64
             * effective_factor(
                 params.oversampling.value().factor(),
@@ -935,12 +957,18 @@ mod tests {
     #[test]
     fn every_text_fits_at_the_smallest_size_in_both_languages() {
         // Silent, and playing (the meters' numbers at their widest: a pitch over 100 Hz, levels).
-        // (And with 1× locked, OTA at 1×.)
-        let params = [SemlaParams::default(), ota_at_1x()];
+        // (And with 1× locked, OTA at 1×; and the noise on and free, at its widest.)
+        let noisy = SemlaParams {
+            noise: crate::percent_param("Noise", 1.0),
+            noise_mode: EnumParam::new("Noise Mode", NoiseModeParam::Free),
+            ..SemlaParams::default()
+        };
+        let params = [SemlaParams::default(), ota_at_1x(), noisy];
         for (scope, params) in [
             (Scope::default(), &params[0]),
             (playing_scope(2000.0, 0.9), &params[0]),
             (Scope::default(), &params[1]),
+            (Scope::default(), &params[2]),
         ] {
             for lang in Lang::ALL {
                 for kind in Kind::ALL {
@@ -1101,7 +1129,7 @@ mod tests {
         click(&ctx, &params, &scope, Id::new("help-tips"));
         assert!(crate::help::on());
         // The model and oversampling buttons are drawn, one per value, and the BP switch.
-        for (id, count) in [("model", 2), ("oversampling", 3)] {
+        for (id, count) in [("model", 2), ("oversampling", 3), ("noise-mode", 2)] {
             for i in 0..count {
                 assert!(ctx.read_response(Id::new((id, i))).is_some(), "{id} {i}");
             }
@@ -1120,6 +1148,37 @@ mod tests {
         click(&ctx, &params, &scope, Id::new("bp"));
         let set = crate::preview::SET.with(|set| set.borrow().clone());
         assert_eq!(set, [("BP".to_owned(), 1.0)]);
+    }
+
+    /// Follow / Free set the noise's mode; the Mix and Noise knobs are there with their tips; and the
+    /// curve in the window has Mix in it, not the noise.
+    #[test]
+    fn the_noise_mode_switches_and_the_curve_has_mix() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let (params, scope) = (SemlaParams::default(), Scope::default());
+        frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+        crate::preview::SET.with(|set| set.borrow_mut().clear());
+        click(&ctx, &params, &scope, Id::new(("noise-mode", 0)));
+        click(&ctx, &params, &scope, Id::new(("noise-mode", 1)));
+        let set = crate::preview::SET.with(|set| set.borrow().clone());
+        assert_eq!(set, [("Noise Mode".to_owned(), 1.0)]);
+        for name in ["Mix", "Noise"] {
+            assert!(ctx.read_response(Id::new(("knob", name))).is_some());
+            assert!(ctx.read_response(Id::new(("help", name))).is_some());
+        }
+        let half = SemlaParams {
+            mix: crate::percent_param("Mix", 0.5),
+            noise: crate::percent_param("Noise", 1.0),
+            ..SemlaParams::default()
+        };
+        assert_eq!(
+            curve_of(&half, 48_000.0),
+            Curve {
+                mix: 0.5,
+                ..curve_of(&params, 48_000.0)
+            }
+        );
     }
 
     /// In the OTA model 1× is locked: its button does nothing and says why; 2× still sets the
@@ -1208,7 +1267,7 @@ mod tests {
     /// The editor as a picture, for the README and the manual: `target/manual/overview.ppm`, with
     /// a 110 Hz saw through the low-pass at 800 Hz, resonance 0.8, OTA, Drive +6 dB, 2×. Run
     /// `cargo test render_manual_images -- --ignored`, then make a PNG with
-    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 800 420 1`.
+    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 860 420 1`.
     #[test]
     #[ignore]
     fn render_manual_images() {

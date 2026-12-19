@@ -113,6 +113,8 @@ pub struct Text {
     /// The BP switch, and what the response curve shows.
     pub bp: &'static str,
     pub response_legend: &'static str,
+    /// The noise's mode: following the input, or free.
+    pub noise_modes: [&'static str; 2],
     /// The model buttons (Clean, OTA) and the oversampling buttons, with their captions.
     pub model: &'static str,
     pub models: [&'static str; 2],
@@ -135,6 +137,9 @@ pub struct Text {
     pub drive_tip: &'static str,
     pub character_tip: &'static str,
     pub output_tip: &'static str,
+    pub mix_tip: &'static str,
+    pub noise_tip: &'static str,
+    pub noise_mode_tip: &'static str,
     pub model_tip: &'static str,
     pub oversampling_tip: &'static str,
     /// The 1× button while the model is OTA (which runs at 2× at least).
@@ -155,6 +160,7 @@ pub static EN: Text = Text {
 
     bp: "BP",
     response_legend: "Low-level response (not the saturation)",
+    noise_modes: ["Follow", "Free"],
     model: "Model",
     models: ["Clean", "OTA"],
     oversampling: "Oversampling",
@@ -177,7 +183,7 @@ pub static EN: Text = Text {
     bp_tip: "Band-pass: on, the filter's band-pass output is heard and Mode is ignored, as on \
              the original. Switching fades over 20 ms.",
     response_tip: "The filter's frequency response for small signals, from Cutoff, Resonance, \
-                   Mode, BP, the model and the oversampling, 20 Hz to 20 kHz. Louder signals \
+                   Mode, BP, Mix, the model and the oversampling, 20 Hz to 20 kHz. Louder signals \
                    saturate, which the curve doesn't show: listen, or look at the scope.",
     drive_tip: "Level into the filter, 0 to +24 dB, taken off again after it: more Drive, more \
                 saturation, not more volume. Double-click: 0 dB.",
@@ -186,6 +192,15 @@ pub static EN: Text = Text {
                     Double-click: 2.",
     output_tip: "The output level, −12 to +12 dB. Above +6 dBFS a soft limit rounds the peaks \
                  off. Double-click: 0 dB.",
+    mix_tip: "Dry to wet: 0 % is the untouched input, 100 % the filter alone. The dry signal is \
+              delayed as much as the filter's oversampling delays the sound, so they stay in \
+              phase. Double-click: 100 %.",
+    noise_tip: "White noise into the filter, after Drive: 100 % is −20 dBFS, 50 % −38 dBFS, 0 % \
+                none. Only in the filtered sound, not in the dry. More Drive makes it quieter. \
+                Double-click: 0 %.",
+    noise_mode_tip: "Follow: the noise follows the input's level, and is silent when the input \
+                     is. Free: constant noise, in silence too. With Free and a high Resonance \
+                     the filter whistles by itself.",
     model_tip: "Clean: the filter of Semla 0.1 (saturation on its two integrators' states). \
                 OTA: saturation at the integrators' inputs, as in the original circuit: it \
                 bends near and above the cutoff, and holds the resonance down at high levels.",
@@ -213,6 +228,7 @@ pub static SV: Text = Text {
 
     bp: "BP",
     response_legend: "Lågnivåsvar (visar inte mättningen)",
+    noise_modes: ["Följ", "Fritt"],
     model: "Modell",
     models: ["Ren", "OTA"],
     oversampling: "Översampling",
@@ -235,7 +251,7 @@ pub static SV: Text = Text {
     bp_tip: "Bandpass: på hörs filtrets bandpassutgång och Mode gäller inte, som på \
              originalet. Bytet tonas över på 20 ms.",
     response_tip: "Filtrets frekvenssvar för svaga signaler, från Cutoff, Resonance, Mode, BP, \
-                   modellen och översamplingen, 20 Hz till 20 kHz. Starkare signaler mättas, \
+                   Mix, modellen och översamplingen, 20 Hz till 20 kHz. Starkare signaler mättas, \
                    vilket kurvan inte visar: lyssna, eller titta på skopet.",
     drive_tip: "Nivån in i filtret, 0 till +24 dB, som tas bort igen efter det: mer Drive ger mer \
                 mättning, inte högre volym. Dubbelklick: 0 dB.",
@@ -244,6 +260,15 @@ pub static SV: Text = Text {
                     Dubbelklick: 2.",
     output_tip: "Utnivån, −12 till +12 dB. Över +6 dBFS rundar en mjuk begränsning av topparna. \
                  Dubbelklick: 0 dB.",
+    mix_tip: "Från torrt till filtrerat: 0 % är den orörda insignalen, 100 % bara filtret. Den \
+              torra signalen fördröjs lika mycket som filtrets översampling fördröjer ljudet, så \
+              att de ligger i fas. Dubbelklick: 100 %.",
+    noise_tip: "Vitt brus in i filtret, efter Drive: 100 % är −20 dBFS, 50 % −38 dBFS, 0 % inget. \
+                Bara i det filtrerade ljudet, inte i det torra. Mer Drive gör det svagare. \
+                Dubbelklick: 0 %.",
+    noise_mode_tip: "Följ: bruset följer insignalens nivå och är tyst när insignalen är tyst. \
+                     Fritt: konstant brus, även i tystnad. Med Fritt och hög Resonance visslar \
+                     filtret av sig självt.",
     model_tip: "Ren: filtret från Semla 0.1 (mättning på de två integratorernas tillstånd). OTA: \
                 mättning på integratorernas ingångar, som i originalkretsen: det böjer av nära \
                 och över brytfrekvensen och håller nere resonansen vid höga nivåer.",

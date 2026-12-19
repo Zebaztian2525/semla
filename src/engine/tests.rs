@@ -134,6 +134,7 @@ fn mode_between_is_the_theorys_mix() {
                     resonance,
                     mode,
                     bp: false,
+                    mix: 1.0,
                     rate: FS,
                 };
                 let frequencies: Vec<f64> = [0.1, 0.3, 0.7, 0.9, 1.0, 1.1, 1.5, 3.0, 4.0]
@@ -334,6 +335,7 @@ fn the_curve_is_what_the_engine_does_at_a_low_level() {
             mode,
             bp,
             // (The OTA model at 1× runs at 2×: so does the curve.)
+            mix: 1.0,
             rate: FS * effective_factor(factor, model).times() as f64,
         };
         let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
@@ -758,4 +760,466 @@ fn character_changes_only_the_ota_model() {
     );
     assert!(ota[0] > 2.0 * ota[1] && ota[1] > 1.5 * ota[2], "{ota:?}");
     assert_eq!(at(Model::Clean, 1.0), at(Model::Clean, 3.0));
+}
+
+/// `Engine::process` as Semla 0.3 had it (commit f215006), word for word: no noise, no Mix.
+fn process_of_0_3(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
+    let drive = engine.drive.advance();
+    let output = engine.output.advance();
+    let times = engine.factor.times();
+    let mut high = [[0.0; 4]; 2];
+    for (ch, x) in [left, right].into_iter().enumerate() {
+        engine.oversamplers[ch].up(engine.factor, x * drive, &mut high[ch]);
+    }
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..times {
+        if engine.cutoff.is_moving() {
+            let hz = engine.cutoff.advance();
+            for channel in &mut engine.channels {
+                channel.set_cutoff(hz);
+            }
+        }
+        let mix = engine.mixer.advance();
+        for (ch, channel) in engine.channels.iter_mut().enumerate() {
+            high[ch][i] = channel.process(high[ch][i], &mix);
+        }
+    }
+    let gain = output / drive;
+    let mut out = [0.0; 2];
+    for (ch, y) in out.iter_mut().enumerate() {
+        *y = protect(engine.oversamplers[ch].down(engine.factor, &high[ch]) * gain);
+    }
+    (out[0], out[1])
+}
+
+/// Every model at every oversampling.
+fn models_and_factors() -> impl Iterator<Item = (Model, Factor)> {
+    [Model::Clean, Model::Ota]
+        .into_iter()
+        .flat_map(|model| Factor::ALL.map(|factor| (model, factor)))
+}
+
+fn rms_db(x: &[f64]) -> f64 {
+    db(crate::analysis::rms(x))
+}
+
+/// The filter wide open: a high-pass at 20 Hz without resonance (flat above, unlike the low-pass
+/// at 20 kHz, which is 6 dB down there).
+fn open(model: Model) -> Settings {
+    Settings {
+        cutoff: 20.0,
+        mode: 1.0,
+        model,
+        ..Settings::default()
+    }
+}
+
+/// At Mix 100 % and Noise 0 % the engine gives 0.3's samples, bit for bit: every model and
+/// oversampling, with every setting changing as it plays, loud enough to saturate and to reach
+/// the protection.
+#[test]
+fn all_wet_without_noise_is_0_3_exactly() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(21);
+        let mut settings = Settings {
+            model,
+            ..Settings::default()
+        };
+        let mut new = Engine::new(FS, factor, settings);
+        let mut old = new.clone();
+        for block in 0..600 {
+            if block % 8 == 0 {
+                settings = Settings {
+                    cutoff: 20.0 * 1000.0_f64.powf(rng.next()),
+                    resonance: rng.next(),
+                    mode: rng.next(),
+                    bp: rng.next() < 0.3,
+                    // (The other model now and then.)
+                    model: if rng.next() < 0.8 {
+                        model
+                    } else if model == Model::Ota {
+                        Model::Clean
+                    } else {
+                        Model::Ota
+                    },
+                    drive_db: 24.0 * rng.next(),
+                    output_db: 24.0 * rng.next() - 12.0,
+                    character: 1.0 + 2.0 * rng.next(),
+                    noise_mode: if rng.next() < 0.5 {
+                        NoiseMode::Follow
+                    } else {
+                        NoiseMode::Free
+                    },
+                    ..Settings::default()
+                };
+            }
+            new.set(settings);
+            old.set(settings);
+            for _ in 0..64 {
+                let (l, r) = (4.0 * (rng.next() - 0.5), 2.0 * (rng.next() - 0.5));
+                let (a, b) = (process_of_0_3(&mut old, l, r), new.process(l, r));
+                assert_eq!(
+                    (a.0.to_bits(), a.1.to_bits()),
+                    (b.0.to_bits(), b.1.to_bits()),
+                    "{model:?} {factor:?} block {block}"
+                );
+            }
+        }
+    }
+}
+
+/// At Mix 0 % the output is the input, delayed by exactly the latency, bit for bit: with full
+/// Drive, resonance and noise (none of which is in the dry signal), and at once after a change of
+/// oversampling or model.
+#[test]
+fn all_dry_is_the_delayed_input_exactly() {
+    for (model, factor) in models_and_factors() {
+        let mut settings = Settings {
+            model,
+            mix: 0.0,
+            noise: 1.0,
+            noise_mode: NoiseMode::Free,
+            resonance: 1.0,
+            drive_db: 24.0,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, factor, settings);
+        let mut rng = Lcg(3);
+        let input: Vec<(f64, f64)> = (0..12_000)
+            .map(|_| (3.0 * (rng.next() - 0.5), rng.next() - 0.5))
+            .collect();
+        let mut latencies = vec![];
+        for (i, &(l, r)) in input.iter().enumerate() {
+            match i {
+                3000 => engine.set_factor(Factor::X4),
+                6000 => engine.set_factor(Factor::X1),
+                9000 => {
+                    settings.model = match model {
+                        Model::Clean => Model::Ota,
+                        Model::Ota => Model::Clean,
+                    };
+                    engine.set(settings);
+                }
+                _ => {}
+            }
+            let latency = engine.latency() as usize;
+            if latencies.last() != Some(&latency) {
+                latencies.push(latency);
+            }
+            let want = if i < latency {
+                (0.0, 0.0)
+            } else {
+                input[i - latency]
+            };
+            let got = engine.process(l, r);
+            assert_eq!(
+                (got.0.to_bits(), got.1.to_bits()),
+                (want.0.to_bits(), want.1.to_bits()),
+                "{model:?} {factor:?} sample {i}"
+            );
+        }
+        // (It did change on the way.)
+        assert!(
+            latencies.contains(&0) && latencies.contains(&76),
+            "{latencies:?}"
+        );
+    }
+}
+
+/// Dry and wet are in phase. Through a filter that is flat, the high-pass at 20 Hz, half of each
+/// is flat within 0.1 dB from 500 Hz to 15 kHz: a sample's difference in delay would be a hole
+/// (checked: the same sum with the dry one sample off). Through the low-pass at 20 kHz, which
+/// itself falls (3.4 dB at 15 kHz at 2×), it is what the theory says within 0.1 dB, never below
+/// the wet signal alone.
+#[test]
+fn dry_and_wet_are_in_phase() {
+    let frequencies: Vec<f64> = (1..=30).map(|i| 500.0 * i as f64).collect();
+    for (model, factor) in models_and_factors() {
+        let gains = |settings| {
+            crate::analysis::sines_through_engine_db(settings, factor, FS, &frequencies, 1e-5)
+        };
+        let flat = gains(Settings {
+            mix: 0.5,
+            ..open(model)
+        });
+        let worst = flat.iter().fold(0.0_f64, |m, g| m.max(g.abs()));
+        assert!(worst < 0.1, "{model:?} {factor:?}: {flat:?}");
+
+        let low_pass = Settings {
+            cutoff: 20_000.0,
+            model,
+            ..Settings::default()
+        };
+        let curve = Curve {
+            model,
+            cutoff: 20_000.0,
+            resonance: 0.0,
+            mode: 0.0,
+            bp: false,
+            mix: 0.5,
+            rate: FS * effective_factor(factor, model).times() as f64,
+        };
+        let wet = gains(low_pass);
+        let half = gains(Settings {
+            mix: 0.5,
+            ..low_pass
+        });
+        let mut off = 0.0_f64;
+        for ((hz, half), wet) in frequencies.iter().zip(&half).zip(&wet) {
+            off = off.max((half - curve.db_at(*hz)).abs());
+            assert!(
+                *half >= wet - 0.01,
+                "{model:?} {factor:?} {hz}: {half} under {wet}"
+            );
+        }
+        assert!(off < 0.1, "{model:?} {factor:?}: {off}");
+        eprintln!(
+            "{model:?} {factor:?}, Mix 50 %: high-pass 20 Hz flat within {worst:.4} dB (500 Hz–15 kHz); \
+             low-pass 20 kHz {off:.4} dB from the theory, {:.2} dB at 15 kHz (wet alone {:.2})",
+            half[29], wet[29]
+        );
+    }
+    // One sample off would show: at 15 kHz the sum of two equal sines is 5 dB down.
+    let one_off = db((PI * 15_000.0 / FS).cos());
+    assert!(one_off < -5.0, "{one_off}");
+}
+
+/// Noise at 100 %, Free, no input, the filter open: −20 dBFS out, as the mapping says, within
+/// 0.5 dB, in every model and oversampling; and so at 25, 50 and 75 %.
+#[test]
+fn free_noise_has_the_documented_level() {
+    let level = |settings: Settings, factor| {
+        let mut engine = Engine::new(FS, factor, settings);
+        let out: Vec<f64> = (0..3 * FS as usize)
+            .map(|_| engine.process(0.0, 0.0).0)
+            .skip(FS as usize)
+            .collect();
+        rms_db(&out)
+    };
+    for (model, factor) in models_and_factors() {
+        for noise in [0.25, 0.5, 0.75, 1.0] {
+            let settings = Settings {
+                noise,
+                noise_mode: NoiseMode::Free,
+                ..open(model)
+            };
+            let (got, want) = (level(settings, factor), db(crate::noise::gain(noise)));
+            eprintln!("{model:?} {factor:?} Noise {noise}: {got:.2} dBFS (mapping {want:.2})");
+            assert!(
+                (got - want).abs() < 0.5,
+                "{model:?} {factor:?} {noise}: {got}"
+            );
+        }
+    }
+    let low_pass = Settings {
+        cutoff: 20_000.0,
+        noise: 1.0,
+        noise_mode: NoiseMode::Free,
+        ..Settings::default()
+    };
+    eprintln!(
+        "(low-pass at 20 kHz, OTA 2×: {:.2} dBFS)",
+        level(low_pass, Factor::X2)
+    );
+}
+
+/// In Follow the noise is silent when the input is (under −120 dBFS: from the start exactly 0,
+/// and again after a tone), and heard when there is an input; a channel without input has none.
+#[test]
+fn following_noise_is_heard_only_with_an_input() {
+    for (model, factor) in models_and_factors() {
+        let settings = Settings {
+            noise: 1.0,
+            noise_mode: NoiseMode::Follow,
+            ..open(model)
+        };
+        let mut noisy = Engine::new(FS, factor, settings);
+        let mut clean = Engine::new(
+            FS,
+            factor,
+            Settings {
+                noise: 0.0,
+                ..settings
+            },
+        );
+        let second = FS as usize;
+        for _ in 0..second {
+            assert_eq!(noisy.process(0.0, 0.0), (0.0, 0.0));
+            clean.process(0.0, 0.0);
+        }
+        // A tone on the left only: what the noise adds there, near the envelope's level.
+        let (mut left, mut right) = (vec![], vec![]);
+        for i in 0..second {
+            let x = 0.5 * (2.0 * PI * 1000.0 * i as f64 / FS).sin();
+            let (a, b) = (noisy.process(x, 0.0), clean.process(x, 0.0));
+            left.push(a.0 - b.0);
+            right.push(a.1);
+        }
+        let heard = rms_db(&left[second / 2..]);
+        assert!(
+            (-30.0..-24.0).contains(&heard),
+            "{model:?} {factor:?}: {heard}"
+        );
+        assert!(right.iter().all(|y| *y == 0.0));
+        // Silence again: 2 s later it is gone.
+        let after: Vec<f64> = (0..3 * second).map(|_| noisy.process(0.0, 0.0).0).collect();
+        let silent = after[2 * second..]
+            .iter()
+            .fold(0.0_f64, |m, y| m.max(y.abs()));
+        assert!(db(silent) < -120.0, "{model:?} {factor:?}: {}", db(silent));
+        eprintln!(
+            "{model:?} {factor:?}, Follow 100 %: {heard:.1} dBFS of noise with a −6 dBFS tone, \
+             {:.0} dBFS 2 s after it",
+            db(silent)
+        );
+    }
+}
+
+/// The noise on the left and on the right, as they come out, are uncorrelated.
+#[test]
+fn the_noise_is_uncorrelated_left_and_right() {
+    for (model, factor) in models_and_factors() {
+        let mut engine = Engine::new(
+            FS,
+            factor,
+            Settings {
+                noise: 1.0,
+                noise_mode: NoiseMode::Free,
+                ..open(model)
+            },
+        );
+        let (mut ll, mut rr, mut lr) = (0.0, 0.0, 0.0);
+        for _ in 0..5 * FS as usize {
+            let (l, r) = engine.process(0.0, 0.0);
+            ll += l * l;
+            rr += r * r;
+            lr += l * r;
+        }
+        let correlation = lr / (ll * rr).sqrt();
+        eprintln!("{model:?} {factor:?}: correlation {correlation:.4}");
+        assert!(correlation.abs() < 0.05, "{correlation}");
+    }
+}
+
+/// The window's curve with Mix in it is what the engine does at a low level, within 0.1 dB.
+#[test]
+fn the_curve_with_mix_is_what_the_engine_does() {
+    let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
+    let mut worst = 0.0_f64;
+    for (model, factor) in models_and_factors() {
+        for mix in [0.25, 0.5, 0.75] {
+            for (cutoff, resonance, mode, bp) in [
+                (800.0, 0.8, 0.0, false),
+                (2000.0, 0.5, 0.3, false),
+                (500.0, 0.9, 1.0, false),
+                (1200.0, 0.7, 0.5, false),
+                (2000.0, 0.8, 0.0, true),
+            ] {
+                let settings = Settings {
+                    cutoff,
+                    resonance,
+                    model,
+                    mode,
+                    bp,
+                    mix,
+                    ..Settings::default()
+                };
+                let curve = Curve {
+                    model,
+                    cutoff,
+                    resonance,
+                    mode,
+                    bp,
+                    mix,
+                    rate: FS * effective_factor(factor, model).times() as f64,
+                };
+                let got = crate::analysis::sines_through_engine_db(
+                    settings,
+                    factor,
+                    FS,
+                    &frequencies,
+                    1e-5,
+                );
+                // (And what `measure` prints as the small-signal response.)
+                let alone = crate::analysis::measured_curve_db(&curve, &frequencies);
+                for ((hz, got), alone) in frequencies.iter().zip(got).zip(alone) {
+                    let want = curve.db_at(*hz);
+                    let off = (got - want).abs().max((alone - want).abs());
+                    assert!(off < 0.1, "{curve:?} {hz} Hz: {got}, {alone} vs {want}");
+                    worst = worst.max(off);
+                }
+            }
+        }
+    }
+    eprintln!("the curve with Mix 25/50/75 %: at most {worst:.4} dB off");
+}
+
+/// Mix glides over 20 ms and ends exactly there; a jump of it doesn't click.
+#[test]
+fn mix_glides_over_20_ms() {
+    let steps = (0.02 * FS) as usize;
+    // The band-pass far above the tone: nearly all of the output is the dry signal.
+    let settings = Settings {
+        cutoff: 15_000.0,
+        bp: true,
+        ..Settings::default()
+    };
+    let mut engine = Engine::new(FS, Factor::X2, settings);
+    let tone = |i: usize| 0.5 * (2.0 * PI * 200.0 * i as f64 / FS).sin();
+    for i in 0..4800 {
+        engine.process(tone(i), 0.0);
+    }
+    engine.set(Settings {
+        mix: 0.0,
+        ..settings
+    });
+    let out: Vec<f64> = (4800..9600)
+        .map(|i| engine.process(tone(i), 0.0).0)
+        .collect();
+    let steady = 0.5 * 2.0 * PI * 200.0 / FS;
+    let biggest = out
+        .windows(2)
+        .fold(0.0_f64, |m, w| m.max((w[1] - w[0]).abs()));
+    assert!(biggest < 1.2 * steady, "{biggest} vs {steady}");
+    assert_ne!(out[steps - 2], tone(4800 + steps - 2 - 69));
+    for (i, y) in out.iter().enumerate().skip(steps - 1) {
+        assert_eq!(*y, tone(4800 + i - 69));
+    }
+}
+
+/// Free noise at full resonance, Drive and Output: the filter sings by itself, finite and under
+/// the ceiling; with the noise off again it dies out.
+#[test]
+fn noise_makes_a_resonant_filter_sing() {
+    for (model, factor) in models_and_factors() {
+        for drive_db in [0.0, 24.0] {
+            let settings = Settings {
+                resonance: 1.0,
+                noise: 1.0,
+                noise_mode: NoiseMode::Free,
+                drive_db,
+                output_db: 12.0,
+                ..Settings::default()
+            };
+            let settings = Settings { model, ..settings };
+            let mut engine = Engine::new(FS, factor, settings);
+            let out: Vec<f64> = (0..FS as usize)
+                .map(|_| engine.process(0.0, 0.0).0)
+                .collect();
+            assert!(out.iter().all(|y| y.is_finite() && y.abs() <= CEILING));
+            assert!(
+                rms_db(&out) > -40.0,
+                "{model:?} {factor:?}: {}",
+                rms_db(&out)
+            );
+            engine.set(Settings {
+                noise: 0.0,
+                ..settings
+            });
+            let last = (0..10 * FS as usize)
+                .map(|_| engine.process(0.0, 0.0))
+                .last();
+            assert_eq!(last, Some((0.0, 0.0)), "{model:?} {factor:?}");
+        }
+    }
 }

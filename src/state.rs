@@ -37,7 +37,9 @@ use serde_json::{Map, Value};
 ///   ([`migrate_plugin_state`]).
 /// - 4 (Semla 0.3.0): none still. The OTA model always runs at 2× at least; a version 3 project
 ///   in OTA at 1× (which then ran at 1×) gets Oversampling 2× ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 4;
+/// - 5 (Semla 0.4.0): none still. The parameters Mix, Noise and Noise Mode are new; in an older
+///   project they are what it did: 100 %, 0 %, Follow ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 5;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -62,6 +64,9 @@ fn saved_version(field: &str) -> u32 {
 /// - Version 3 → 4: OTA at 1× becomes OTA at 2×, which it runs at now (`engine::effective_factor`),
 ///   so the window shows what is heard. It sounds different from 0.3.0's (a little cleaner near
 ///   the top, and 69 samples later). The clean model keeps 1×.
+///
+/// - Version 4 → 5: the new parameters, as 0.3 sounded: Mix 100 %, Noise 0 %, Follow. With these the
+///   engine gives exactly 0.3's samples (`engine` tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -112,6 +117,15 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
                 .insert("oversampling".into(), ParamValue::String("2x".into()));
         }
     }
+    if version < 5 {
+        for (id, value) in [
+            ("mix", ParamValue::F32(1.0)),
+            ("noise", ParamValue::F32(0.0)),
+            ("noise_mode", ParamValue::String("follow".into())),
+        ] {
+            state.params.entry(id.into()).or_insert(value);
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -155,9 +169,9 @@ impl State {
 }
 
 /// Convert an older saved state to the current field layout. Fields are then read leniently, so a
-/// migration only has to deal with fields whose name or meaning changed. Versions 1 to 4 have no
+/// migration only has to deal with fields whose name or meaning changed. Versions 1 to 5 have no
 /// fields: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 5 { … }`.
+/// here as `if version < 6 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -186,7 +200,7 @@ mod tests {
     #[test]
     fn a_state_round_trips_with_its_version() {
         let json = serde_json::to_string(&State::default()).unwrap();
-        assert_eq!(json, r#"{"version":4}"#);
+        assert_eq!(json, r#"{"version":5}"#);
         assert_eq!(load(&json), State::default());
     }
 
@@ -256,14 +270,18 @@ mod tests {
     // keeps 1×.
     fixture_test!(version_3_ota_at_1x_becomes_2x, "version3-ota-1x", 3);
     fixture_test!(version_3_clean_keeps_1x, "version3-clean-1x", 3);
+    // Semla 0.3.0 (version 4): everything kept, and Mix 100 %, no noise.
+    fixture_test!(version_4_ota_gets_mix_and_noise, "version4-ota", 4);
+    fixture_test!(version_4_clean_gets_mix_and_noise, "version4-clean", 4);
+    fixture_test!(version_4_bp_at_4x_gets_mix_and_noise, "version4-bp-4x", 4);
 
     /// A state of the current version: nothing changes (a parameter the user set stays).
     #[test]
     fn a_current_state_is_left_alone() {
         // (OTA at 1× too: saved by this version it stays, and runs at 2×.)
-        let json = r#"{"version":"0.3.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
-            "character":{"f32":2.5},"oversampling":{"string":"1x"}},
-            "fields":{"state":"{\"version\":4}"}}"#;
+        let json = r#"{"version":"0.4.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
+            "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5}},
+            "fields":{"state":"{\"version\":5}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -271,6 +289,8 @@ mod tests {
         assert_eq!(params["drive"]["f32"], 12.0);
         assert_eq!(params["character"]["f32"], 2.5);
         assert_eq!(params["oversampling"]["string"], "1x");
+        assert_eq!(params["mix"]["f32"], 0.5);
+        assert!(params.get("noise").is_none());
         assert!(params.get("mode").is_none());
     }
 

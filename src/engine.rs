@@ -2,13 +2,20 @@
 //! its own):
 //!
 //! ```text
-//!   in → Drive → [up 2×/4×] → filter (clean or OTA) → [down] → ÷ Drive → Output → protection → out
+//!   in ┬→ Drive → + noise → [up 2×/4×] → filter (clean or OTA) → [down] → ÷ Drive ─ wet ┐
+//!      └→ delay (the oversampling's) ───────────────────────────────────────────── dry ┴→
+//!   Mix → Output → protection → out
 //! ```
 //!
 //! - **Drive** (0 to +24 dB) raises the level into the filter, where it saturates; the same
 //!   amount is taken off afterwards, so what changes is the character, not the loudness.
 //! - **Output** (−12 to +12 dB).
 //! - Both glide over 20 ms (in dB), as the cutoff does (on the filter's own clock).
+//! - **Noise** ([`crate::noise`]): white noise at the filter's input, after Drive (so only in the
+//!   wet signal), following the input's envelope or free.
+//! - **Mix** (0–1): `(1 − Mix)·dry + Mix·wet`, the dry signal (the input, before Drive) delayed
+//!   by exactly what the oversampling delays the wet one, so the two are in phase. Glides over
+//!   20 ms. At 1 (with no noise) the output is 0.3's, bit for bit; at 0 the delayed input.
 //! - **The protection** ([`protect`]): a soft limit that leaves everything up to +6 dBFS alone and
 //!   rounds off what is above, so that nothing over [`CEILING`] (+9 dBFS) can come out, whatever
 //!   the resonance does.
@@ -23,6 +30,7 @@
 //! LP / Notch / HP / BP types (tested).
 
 use crate::filter::{mode_weights, Cutoff, FilterType, Svf, FADE_SECONDS};
+use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
 use crate::oversampling::{Factor, Oversampler};
 
@@ -30,7 +38,7 @@ use crate::oversampling::{Factor, Oversampler};
 pub const MAX_DRIVE_DB: f64 = 24.0;
 pub const MIN_OUTPUT_DB: f64 = -12.0;
 pub const MAX_OUTPUT_DB: f64 = 12.0;
-/// How long a change of Drive or Output takes, in seconds.
+/// How long a change of Drive, Output or Mix takes, in seconds.
 pub const LEVEL_SMOOTHING_SECONDS: f64 = 0.02;
 
 /// The protection: untouched up to [`KNEE`] (+6.0 dBFS), never above [`CEILING`] (+9.0 dBFS).
@@ -67,6 +75,11 @@ pub struct Settings {
     /// The OTA model's linear range (the plugin's Character, 1–3; see `ota::HEADROOM`). Not used
     /// by the clean model.
     pub character: f64,
+    /// The Mix knob, 0 (dry) to 1 (wet).
+    pub mix: f64,
+    /// The Noise knob, 0–1 (see [`crate::noise::gain`]), and whether it follows the input.
+    pub noise: f64,
+    pub noise_mode: NoiseMode,
 }
 
 impl Default for Settings {
@@ -80,6 +93,9 @@ impl Default for Settings {
             drive_db: 0.0,
             output_db: 0.0,
             character: DEFAULT_CHARACTER,
+            mix: 1.0,
+            noise: 0.0,
+            noise_mode: NoiseMode::Follow,
         }
     }
 }
@@ -300,7 +316,7 @@ impl Mix {
 
 /// A value that moves to a new target in a fixed number of samples, in equal steps.
 #[derive(Debug, Clone)]
-struct Ramp {
+pub(crate) struct Ramp {
     value: f64,
     target: f64,
     step: f64,
@@ -309,7 +325,7 @@ struct Ramp {
 }
 
 impl Ramp {
-    fn new(steps: u32, value: f64) -> Ramp {
+    pub(crate) fn new(steps: u32, value: f64) -> Ramp {
         Ramp {
             value,
             target: value,
@@ -319,7 +335,7 @@ impl Ramp {
         }
     }
 
-    fn set(&mut self, target: f64) {
+    pub(crate) fn set(&mut self, target: f64) {
         if target != self.target {
             self.target = target;
             self.left = self.steps;
@@ -327,14 +343,18 @@ impl Ramp {
         }
     }
 
-    fn jump(&mut self, value: f64) {
+    pub(crate) fn target(&self) -> f64 {
+        self.target
+    }
+
+    pub(crate) fn jump(&mut self, value: f64) {
         self.value = value;
         self.target = value;
         self.left = 0;
     }
 
     #[inline]
-    fn advance(&mut self) -> f64 {
+    pub(crate) fn advance(&mut self) -> f64 {
         if self.left > 0 {
             self.left -= 1;
             self.value = if self.left == 0 {
@@ -408,6 +428,34 @@ pub fn effective_factor(chosen: Factor, model: Model) -> Factor {
     }
 }
 
+/// The room for the dry signal: the longest latency and the sample itself, as a power of two.
+const DRY_LENGTH: usize = (Factor::X4.latency() as usize + 1).next_power_of_two();
+
+/// One channel's dry signal, delayed by up to the longest latency. It keeps the input whatever the
+/// delay is, so another delay can be read at once.
+#[derive(Debug, Clone)]
+struct Dry {
+    buffer: [f64; DRY_LENGTH],
+    at: usize,
+}
+
+impl Dry {
+    fn new() -> Dry {
+        Dry {
+            buffer: [0.0; DRY_LENGTH],
+            at: 0,
+        }
+    }
+
+    /// Take `x`, and give the input `delay` samples ago (0: `x` itself).
+    #[inline]
+    fn next(&mut self, x: f64, delay: usize) -> f64 {
+        self.at = (self.at + 1) % DRY_LENGTH;
+        self.buffer[self.at] = x;
+        self.buffer[(self.at + DRY_LENGTH - delay) % DRY_LENGTH]
+    }
+}
+
 /// The whole stereo signal path.
 #[derive(Debug, Clone)]
 pub struct Engine {
@@ -425,6 +473,10 @@ pub struct Engine {
     mixer: Mixer,
     drive: Level,
     output: Level,
+    noise: Noise,
+    /// The dry signal, and how much of the wet one is heard.
+    dry: [Dry; 2],
+    mix: Ramp,
 }
 
 impl Engine {
@@ -444,6 +496,12 @@ impl Engine {
             mixer: Mixer::new(rate, &settings),
             drive: Level::new(sample_rate, settings.drive_db),
             output: Level::new(sample_rate, settings.output_db),
+            noise: Noise::new(sample_rate, settings.noise, settings.noise_mode),
+            dry: [Dry::new(), Dry::new()],
+            mix: Ramp::new(
+                (LEVEL_SMOOTHING_SECONDS * sample_rate).round() as u32,
+                settings.mix.clamp(0.0, 1.0),
+            ),
         }
     }
 
@@ -463,7 +521,7 @@ impl Engine {
     }
 
     /// Another oversampling factor chosen. If the filter's rate changes, it starts again (silent)
-    /// at the new rate, and the latency changes. No allocation.
+    /// at the new rate, and the latency changes (the dry signal's delay with it). No allocation.
     pub fn set_factor(&mut self, chosen: Factor) {
         self.chosen = chosen;
         self.run_at(effective_factor(chosen, self.settings.model));
@@ -496,6 +554,9 @@ impl Engine {
         self.mixer.jump();
         self.drive.jump(settings.drive_db);
         self.output.jump(settings.output_db);
+        self.noise.reset();
+        self.dry = [Dry::new(), Dry::new()];
+        self.mix.jump(self.mix.target());
         for channel in &mut self.channels {
             channel.reset();
             channel.set_cutoff(settings.cutoff);
@@ -516,6 +577,8 @@ impl Engine {
         self.drive.set(settings.drive_db.clamp(0.0, MAX_DRIVE_DB));
         self.output
             .set(settings.output_db.clamp(MIN_OUTPUT_DB, MAX_OUTPUT_DB));
+        self.noise.set(settings.noise, settings.noise_mode);
+        self.mix.set(settings.mix.clamp(0.0, 1.0));
         for channel in &mut self.channels {
             channel.set(&settings);
         }
@@ -526,10 +589,19 @@ impl Engine {
     pub fn process(&mut self, left: f64, right: f64) -> (f64, f64) {
         let drive = self.drive.advance();
         let output = self.output.advance();
+        let mix = self.mix.advance();
+        let noise = self.noise.next([left, right]);
+        let latency = self.latency() as usize;
         let times = self.factor.times();
         let mut high = [[0.0; 4]; 2];
+        let mut dry = [0.0; 2];
         for (ch, x) in [left, right].into_iter().enumerate() {
-            self.oversamplers[ch].up(self.factor, x * drive, &mut high[ch]);
+            dry[ch] = self.dry[ch].next(x, latency);
+            let mut filtered = x * drive;
+            if let Some(noise) = noise {
+                filtered += noise[ch];
+            }
+            self.oversamplers[ch].up(self.factor, filtered, &mut high[ch]);
         }
         // (Sample by sample across both channels: the cutoff's glide is shared.)
         #[allow(clippy::needless_range_loop)]
@@ -540,15 +612,24 @@ impl Engine {
                     channel.set_cutoff(hz);
                 }
             }
-            let mix = self.mixer.advance();
+            let outputs = self.mixer.advance();
             for (ch, channel) in self.channels.iter_mut().enumerate() {
-                high[ch][i] = channel.process(high[ch][i], &mix);
+                high[ch][i] = channel.process(high[ch][i], &outputs);
             }
         }
         let gain = output / drive;
         let mut out = [0.0; 2];
         for (ch, y) in out.iter_mut().enumerate() {
-            *y = protect(self.oversamplers[ch].down(self.factor, &high[ch]) * gain);
+            // (Output is in both terms, which is the same as after the sum: so that at Mix 1 this is
+            // the wet signal alone, and at Mix 0 the dry one, to the last bit.)
+            let wet = self.oversamplers[ch].down(self.factor, &high[ch]) * gain;
+            *y = protect(if mix == 1.0 {
+                wet
+            } else if mix == 0.0 {
+                dry[ch] * output
+            } else {
+                (1.0 - mix) * (dry[ch] * output) + mix * wet
+            });
         }
         (out[0], out[1])
     }

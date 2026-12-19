@@ -2,26 +2,30 @@
 //!
 //!   cargo run --release --bin measure -- [--mode 0–1] [--bp on|off] [--type lp|bp|hp|notch]
 //!       [--fc HZ] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
-//!       [--character 1–3] [--oversample 1|2|4] [--level DBFS] [--fs HZ]
+//!       [--character 1–3] [--mix 0–100] [--noise 0–100] [--noise-mode follow|free]
+//!       [--oversample 1|2|4] [--level DBFS] [--fs HZ]
 //!
 //! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB,
-//! Character 2, 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
+//! Character 2, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
 //! 0.5, hp 1, bp BP on.
 //!
 //! - The response: the small-signal response (the filter alone at the rate it runs at, its
-//!   outputs mixed for Mode and BP, measured from its impulse response by FFT), next to the
+//!   outputs mixed for Mode and BP, and the dry signal for Mix, measured from its impulse response by FFT), next to the
 //!   theory, which is what the window's curve draws (`response`); and the response at `--level`
 //!   through the whole engine (Drive, oversampling, Output, the protection), a sine per
 //!   frequency.
 //! - THD of a 220 Hz sine at `--level` through the whole engine, at Drive 0/6/12/24 dB and at
 //!   the `--drive` given.
+//! - With `--noise`: the noise's level at the filter's input, and at the output with no input and
+//!   with a 220 Hz sine at `--level`. (The table and the THD then have the noise in them too.)
 //!
 //! The resonance is the knob's: each model keeps its least damping (clean R ≥ 0.02, OTA
 //! R ≥ 0.005).
 
-use semla::analysis::{db, measured_curve_db, sine_through_engine, thd};
+use semla::analysis::{db, harmonics, measured_curve_db, rms, sine_through_engine, thd};
 use semla::engine::{effective_factor, Model, Settings};
 use semla::filter::FilterType;
+use semla::noise::{self, NoiseMode};
 use semla::oversampling::Factor;
 use semla::response::Curve;
 
@@ -34,7 +38,8 @@ fn usage() -> ! {
     eprintln!(
         "usage: measure [--mode 0-1] [--bp on|off] [--type lp|hp|bp|notch] [--fc HZ]\n\
          \x20              [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
-         \x20              [--character 1-3] [--oversample 1|2|4] [--level DBFS] [--fs HZ]"
+         \x20              [--character 1-3] [--mix 0-100] [--noise 0-100]\n\
+         \x20              [--noise-mode follow|free] [--oversample 1|2|4] [--level DBFS] [--fs HZ]"
     );
     std::process::exit(2)
 }
@@ -76,6 +81,15 @@ fn main() {
             "--drive" => settings.drive_db = number(),
             "--output" => settings.output_db = number(),
             "--character" => settings.character = number(),
+            "--mix" => settings.mix = number() / 100.0,
+            "--noise" => settings.noise = number() / 100.0,
+            "--noise-mode" => {
+                settings.noise_mode = match value.as_str() {
+                    "follow" => NoiseMode::Follow,
+                    "free" => NoiseMode::Free,
+                    _ => usage(),
+                }
+            }
             "--oversample" => {
                 factor = match value.as_str() {
                     "1" => Factor::X1,
@@ -95,6 +109,8 @@ fn main() {
         && (-12.0..=12.0).contains(&settings.output_db)
         && (0.0..=1.0).contains(&settings.mode)
         && (1.0..=3.0).contains(&settings.character)
+        && (0.0..=1.0).contains(&settings.mix)
+        && (0.0..=1.0).contains(&settings.noise)
         && level_db <= 6.0
         && fs >= 8000.0)
     {
@@ -106,6 +122,7 @@ fn main() {
         resonance: settings.resonance,
         mode: settings.mode,
         bp: settings.bp,
+        mix: settings.mix,
         rate: fs * effective_factor(factor, settings.model).times() as f64,
     };
     let amplitude = 10f64.powf(level_db / 20.0);
@@ -115,7 +132,7 @@ fn main() {
     };
     println!(
         "{model}, {}, fc {} Hz, resonance {} (R = {:.3}), Drive {} dB, Output {} dB, \
-         Character {}, {}×, fs {fs} Hz",
+         Character {}, Mix {} %, Noise {} % ({:?}), {}×, fs {fs} Hz",
         if settings.bp {
             "BP".to_owned()
         } else {
@@ -127,6 +144,9 @@ fn main() {
         settings.drive_db,
         settings.output_db,
         settings.character,
+        100.0 * settings.mix,
+        100.0 * settings.noise,
+        settings.noise_mode,
         if effective_factor(factor, settings.model) == factor {
             format!("{}", factor.times())
         } else {
@@ -205,5 +225,23 @@ fn main() {
             100.0 * d,
             db(d)
         );
+    }
+    if settings.noise > 0.0 {
+        println!();
+        println!(
+            "Noise {} %: {:.2} dBFS RMS at the filter's input (Follow: times the envelope)",
+            100.0 * settings.noise,
+            db(noise::gain(settings.noise))
+        );
+        let silent = rms(&sine_through_engine(settings, factor, fs, 220.0, 0.0));
+        println!("  out with no input: {}", show(db(silent)).trim());
+        // With the sine: what is left without its harmonics.
+        let output = sine_through_engine(settings, factor, fs, 220.0, amplitude);
+        let tone: f64 = harmonics(&output, fs, 220.0)
+            .iter()
+            .map(|a| a * a / 2.0)
+            .sum();
+        let rest = (rms(&output).powi(2) - tone).max(0.0).sqrt();
+        println!("  out with the sine, besides it: {}", show(db(rest)).trim());
     }
 }
