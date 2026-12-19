@@ -107,7 +107,21 @@ pub fn sines_through_engine_db(
     frequencies: &[f64],
     amplitude: f64,
 ) -> Vec<f64> {
-    let mut engine = Engine::new(sample_rate, factor, settings);
+    sines_through_db(
+        Engine::new(sample_rate, factor, settings),
+        sample_rate,
+        frequencies,
+        amplitude,
+    )
+}
+
+/// [`sines_through_engine_db`] for an engine as it is (with a note held, say).
+pub fn sines_through_db(
+    mut engine: Engine,
+    sample_rate: f64,
+    frequencies: &[f64],
+    amplitude: f64,
+) -> Vec<f64> {
     let settle = (sample_rate / 2.0) as usize;
     let n = sample_rate as usize;
     let output: Vec<f64> = (0..settle + n)

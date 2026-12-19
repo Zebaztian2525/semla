@@ -39,7 +39,10 @@ use serde_json::{Map, Value};
 ///   in OTA at 1× (which then ran at 1×) gets Oversampling 2× ([`migrate_plugin_state`]).
 /// - 5 (Semla 0.4.0): none still. The parameters Mix, Noise and Noise Mode are new; in an older
 ///   project they are what it did: 100 %, 0 %, Follow ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 5;
+/// - 6 (Semla 0.5.0): none still. The filter envelope's eleven parameters are new; in an older
+///   project Env Amount and Keytrack are 0, so it sounds as it did, and the rest as in new instances
+///   ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 6;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -67,6 +70,10 @@ fn saved_version(field: &str) -> u32 {
 ///
 /// - Version 4 → 5: the new parameters, as 0.3 sounded: Mix 100 %, Noise 0 %, Follow. With these the
 ///   engine gives exactly 0.3's samples (`engine` tests).
+///
+/// - Version 5 → 6: the envelope's parameters: Env Amount 0 and Keytrack 0, with which the engine
+///   gives exactly 0.4's samples (`engine` tests), the others at their defaults. And the window's
+///   saved size gets the ENVELOPE panel's height, so that the rest stays the size it was.
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -126,6 +133,45 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             state.params.entry(id.into()).or_insert(value);
         }
     }
+    if version < 6 {
+        for (id, value) in [
+            // (The times as they are saved: log₁₀ of the seconds. See `lib.rs`.)
+            ("env_attack", ParamValue::F32(crate::DEFAULT_ATTACK.log10())),
+            ("env_hold", ParamValue::F32(0.0)),
+            ("env_decay", ParamValue::F32(crate::DEFAULT_DECAY.log10())),
+            ("env_sustain", ParamValue::F32(crate::DEFAULT_SUSTAIN)),
+            (
+                "env_release",
+                ParamValue::F32(crate::DEFAULT_RELEASE.log10()),
+            ),
+            ("env_amount", ParamValue::F32(0.0)),
+            ("env_velocity", ParamValue::F32(0.0)),
+            ("keytrack", ParamValue::F32(0.0)),
+            ("env_trigger", ParamValue::String("note".into())),
+            ("env_threshold", ParamValue::F32(crate::DEFAULT_THRESHOLD)),
+            ("env_legato", ParamValue::Bool(false)),
+        ] {
+            state.params.entry(id.into()).or_insert(value);
+        }
+        if let Some(size) = state.fields.get_mut("editor-state") {
+            if let Some(taller) = with_the_envelope_panel(size) {
+                *size = taller;
+            }
+        }
+    }
+}
+
+/// A window size saved before the ENVELOPE panel (then 860 × 420 at scale 1, or 800 × 420), at the
+/// same scale with it. `None` for one that can't be read.
+fn with_the_envelope_panel(saved: &str) -> Option<String> {
+    let mut value: Value = serde_json::from_str(saved).ok()?;
+    let size = value.get_mut("size")?.as_array_mut()?;
+    let height = size.get(1)?.as_u64()? as f64;
+    let scale = height / 420.0;
+    let new = [crate::editor::WIDTH, crate::editor::HEIGHT]
+        .map(|side| Value::from((side as f64 * scale).round() as u32));
+    *size = new.to_vec();
+    serde_json::to_string(&value).ok()
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -169,9 +215,9 @@ impl State {
 }
 
 /// Convert an older saved state to the current field layout. Fields are then read leniently, so a
-/// migration only has to deal with fields whose name or meaning changed. Versions 1 to 5 have no
+/// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
 /// fields: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 6 { … }`.
+/// here as `if version < 7 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -200,7 +246,7 @@ mod tests {
     #[test]
     fn a_state_round_trips_with_its_version() {
         let json = serde_json::to_string(&State::default()).unwrap();
-        assert_eq!(json, r#"{"version":5}"#);
+        assert_eq!(json, r#"{"version":6}"#);
         assert_eq!(load(&json), State::default());
     }
 
@@ -275,13 +321,40 @@ mod tests {
     fixture_test!(version_4_clean_gets_mix_and_noise, "version4-clean", 4);
     fixture_test!(version_4_bp_at_4x_gets_mix_and_noise, "version4-bp-4x", 4);
 
+    // Semla 0.4.0 (version 5): everything kept, and the envelope out of the sound.
+    fixture_test!(version_5_ota_gets_the_envelope, "version5-ota", 5);
+    fixture_test!(version_5_clean_gets_the_envelope, "version5-clean", 5);
+    fixture_test!(
+        version_5_mix_noise_4x_gets_the_envelope,
+        "version5-mix-noise-4x",
+        5
+    );
+
+    /// The window of an older project keeps its scale, with the new panel's height.
+    #[test]
+    fn an_old_window_gets_room_for_the_envelope() {
+        use crate::editor::{HEIGHT, WIDTH};
+        for (saved, want) in [
+            (r#"{"size":[860,420]}"#, [WIDTH, HEIGHT]),
+            (r#"{"size":[800,420]}"#, [WIDTH, HEIGHT]),
+            (r#"{"size":[1720,840]}"#, [2 * WIDTH, 2 * HEIGHT]),
+        ] {
+            let new: Value =
+                serde_json::from_str(&with_the_envelope_panel(saved).unwrap()).unwrap();
+            assert_eq!(new["size"], serde_json::json!(want));
+        }
+        assert_eq!(with_the_envelope_panel("[]"), None);
+        assert_eq!(with_the_envelope_panel("{"), None);
+    }
+
     /// A state of the current version: nothing changes (a parameter the user set stays).
     #[test]
     fn a_current_state_is_left_alone() {
         // (OTA at 1× too: saved by this version it stays, and runs at 2×.)
-        let json = r#"{"version":"0.4.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
-            "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5}},
-            "fields":{"state":"{\"version\":5}"}}"#;
+        let json = r#"{"version":"0.5.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
+            "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
+            "env_amount":{"f32":3.0}},
+            "fields":{"state":"{\"version\":6}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -291,6 +364,8 @@ mod tests {
         assert_eq!(params["oversampling"]["string"], "1x");
         assert_eq!(params["mix"]["f32"], 0.5);
         assert!(params.get("noise").is_none());
+        assert_eq!(params["env_amount"]["f32"], 3.0);
+        assert!(params.get("keytrack").is_none());
         assert!(params.get("mode").is_none());
     }
 

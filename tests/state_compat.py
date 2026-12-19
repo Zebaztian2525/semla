@@ -114,9 +114,10 @@ class State(C.Structure):
 
 
 
-def load_and_save(plugin_path, state_json, play=None):
+def load_and_save(plugin_path, state_json, play=None, events=(), stop_at=None):
     """Load `state_json` into a fresh plugin instance through clap.state and return what it saves
-    (and, with `play` a list of (left, right) blocks, the plugin's output for them as bytes)."""
+    (and, with `play` a list of (left, right) blocks, the plugin's output for them as bytes;
+    `events` and `stop_at`: what happens on the way, see `play_through`)."""
     lib = C.CDLL(plugin_path)
     entry = Entry.in_dll(lib, "clap_entry")
     assert entry.init(plugin_path.encode())
@@ -151,7 +152,7 @@ def load_and_save(plugin_path, state_json, play=None):
     writer = Write(write)
     assert state.contents.save(plugin, C.byref(OStream(None, writer)))
     (length,) = struct.unpack("<Q", out[:8])
-    played = play_through(plugin, play) if play is not None else None
+    played = play_through(plugin, play, events, stop_at) if play is not None else None
     plugin.contents.destroy(plugin)
     entry.deinit()
     saved = json.loads(out[8:8 + length])
@@ -177,12 +178,50 @@ def test_signal(seconds=1.5):
     return [(left[i:i + BLOCK], right[i:i + BLOCK]) for i in range(0, n, BLOCK)]
 
 
-def play_through(plugin, blocks):
-    """Process `blocks` (no events) and return the output, as float32 bytes."""
+class EventHeader(C.Structure):
+    _fields_ = [
+        ("size", C.c_uint32), ("time", C.c_uint32), ("space_id", C.c_uint16),
+        ("type", C.c_uint16), ("flags", C.c_uint32),
+    ]
+
+class NoteEvent(C.Structure):
+    _fields_ = [
+        ("header", EventHeader), ("note_id", C.c_int32), ("port_index", C.c_int16),
+        ("channel", C.c_int16), ("key", C.c_int16), ("velocity", C.c_double),
+    ]
+
+class MidiEvent(C.Structure):
+    _fields_ = [("header", EventHeader), ("port_index", C.c_uint16), ("data", C.c_uint8 * 3)]
+
+# clap/events.h
+NOTE_ON, NOTE_OFF, MIDI = 0, 1, 10
+
+
+def note_on(key, velocity):
+    return NoteEvent(EventHeader(C.sizeof(NoteEvent), 0, 0, NOTE_ON, 0), -1, 0, 0, key, velocity)
+
+
+def note_off(key):
+    return NoteEvent(EventHeader(C.sizeof(NoteEvent), 0, 0, NOTE_OFF, 0), -1, 0, 0, key, 0.0)
+
+
+def midi(*data):
+    return MidiEvent(EventHeader(C.sizeof(MidiEvent), 0, 0, MIDI, 0), 0, (C.c_uint8 * 3)(*data))
+
+
+class Transport(C.Structure):
+    # (Only the flags are filled in.)
+    _fields_ = [("header", EventHeader), ("flags", C.c_uint32), ("rest", C.c_uint8 * 108)]
+
+TRANSPORT, IS_PLAYING = 9, 1 << 4
+
+
+def play_through(plugin, blocks, events=(), stop_at=None):
+    """Process `blocks`, with `events` a list of (frame, event) in order (`note_on`, `note_off`,
+    `midi`) and, with `stop_at`, a transport that stops at that frame (a block's first), and return the output, as float32 bytes."""
     p = plugin.contents
     assert C.cast(p.activate, Activate)(plugin, RATE, 1, BLOCK)
     assert C.cast(p.start_processing, Simple)(plugin)
-    no_events = InEvents(None, Size(lambda l: 0), Get(lambda l, i: None))
     sink = OutEvents(None, Push(lambda l, e: True))
     out = bytearray()
     steady = 0
@@ -194,8 +233,17 @@ def play_through(plugin, blocks):
         out_ptrs = (C.POINTER(C.c_float) * 2)(*[C.cast(b, C.POINTER(C.c_float)) for b in outs])
         audio_in = AudioBuffer(in_ptrs, None, 2, 0, 0)
         audio_out = AudioBuffer(out_ptrs, None, 2, 0, 0)
-        process = Process(steady, frames, None, C.pointer(audio_in), C.pointer(audio_out), 1, 1,
-                          C.pointer(no_events), C.pointer(sink))
+        now = [(at - steady, e) for at, e in events if steady <= at < steady + frames]
+        for time, event in now:
+            event.header.time = time
+        in_events = InEvents(None, Size(lambda l: len(now)),
+                             Get(lambda l, i: C.addressof(now[i][1])))
+        transport = None
+        if stop_at is not None:
+            flags = IS_PLAYING if steady < stop_at else 0
+            transport = Transport(EventHeader(C.sizeof(Transport), 0, 0, TRANSPORT, 0), flags)
+        process = Process(steady, frames, C.cast(C.pointer(transport), C.c_void_p) if transport else None, C.pointer(audio_in), C.pointer(audio_out), 1, 1,
+                          C.pointer(in_events), C.pointer(sink))
         status = C.cast(p.process, ProcessFn)(plugin, C.byref(process))
         assert status != 0, "process failed"
         for b in outs:

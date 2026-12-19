@@ -18,5 +18,38 @@
   },
   "noise_mode": {
     "string": "follow"
+  },
+  "env_attack": {
+    "f32": -3.0
+  },
+  "env_hold": {
+    "f32": 0.0
+  },
+  "env_decay": {
+    "f32": -0.5228787
+  },
+  "env_sustain": {
+    "f32": 0.2
+  },
+  "env_release": {
+    "f32": -0.5228787
+  },
+  "env_amount": {
+    "f32": 0.0
+  },
+  "env_velocity": {
+    "f32": 0.0
+  },
+  "keytrack": {
+    "f32": 0.0
+  },
+  "env_trigger": {
+    "string": "note"
+  },
+  "env_threshold": {
+    "f32": -24.0
+  },
+  "env_legato": {
+    "bool": false
   }
 }

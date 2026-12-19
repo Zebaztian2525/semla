@@ -4,6 +4,9 @@
 //!       [--fc HZ] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
 //!       [--character 1–3] [--mix 0–100] [--noise 0–100] [--noise-mode follow|free]
 //!       [--oversample 1|2|4] [--level DBFS] [--fs HZ]
+//!       [--note C3 [--velocity 1–127] [--gate MS]] [--attack MS] [--hold MS] [--decay MS]
+//!       [--sustain 0–100] [--release MS] [--env-amount OCT] [--env-velocity 0–100]
+//!       [--keytrack 0–100]
 //!
 //! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB,
 //! Character 2, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
@@ -19,11 +22,18 @@
 //! - With `--noise`: the noise's level at the filter's input, and at the output with no input and
 //!   with a 220 Hz sine at `--level`. (The table and the THD then have the noise in them too.)
 //!
+//! - With `--note` (a name, C3 = 60, or a number): instead of the tables above, the envelope over
+//!   time through the engine: a note at 0 ms, held for `--gate` (500 ms), and the cutoff it gives;
+//!   and the filter's response while it is held at Sustain, against the theory at that cutoff.
+//!
 //! The resonance is the knob's: each model keeps its least damping (clean R ≥ 0.02, OTA
 //! R ≥ 0.005).
 
-use semla::analysis::{db, harmonics, measured_curve_db, rms, sine_through_engine, thd};
-use semla::engine::{effective_factor, Model, Settings};
+use semla::analysis::{
+    db, harmonics, measured_curve_db, rms, sine_through_engine, sines_through_db, thd,
+};
+use semla::engine::{effective_factor, modulated_cutoff, Engine, Model, Settings};
+use semla::envelope::Stage;
 use semla::filter::FilterType;
 use semla::noise::{self, NoiseMode};
 use semla::oversampling::Factor;
@@ -39,14 +49,142 @@ fn usage() -> ! {
         "usage: measure [--mode 0-1] [--bp on|off] [--type lp|hp|bp|notch] [--fc HZ]\n\
          \x20              [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
          \x20              [--character 1-3] [--mix 0-100] [--noise 0-100]\n\
-         \x20              [--noise-mode follow|free] [--oversample 1|2|4] [--level DBFS] [--fs HZ]"
+         \x20              [--noise-mode follow|free] [--oversample 1|2|4] [--level DBFS] [--fs HZ]\n\
+         \x20              [--note C3 [--velocity 1-127] [--gate MS]] [--attack MS] [--hold MS]\n\
+         \x20              [--decay MS] [--sustain 0-100] [--release MS] [--env-amount OCT]\n\
+         \x20              [--env-velocity 0-100] [--keytrack 0-100]"
     );
     std::process::exit(2)
+}
+
+/// A note's MIDI number from its name (C3 = 60, F#2, Bb4, C-2) or number.
+fn note_number(text: &str) -> Option<u8> {
+    if let Ok(number) = text.parse::<u8>() {
+        return (number <= 127).then_some(number);
+    }
+    let letter = text.chars().next()?.to_ascii_uppercase();
+    let step = [
+        ('C', 0),
+        ('D', 2),
+        ('E', 4),
+        ('F', 5),
+        ('G', 7),
+        ('A', 9),
+        ('B', 11),
+    ]
+    .into_iter()
+    .find(|(name, _)| *name == letter)?
+    .1;
+    let rest = &text[1..];
+    let (sharp, octave) = if let Some(octave) = rest.strip_prefix('#') {
+        (1, octave)
+    } else if let Some(octave) = rest.strip_prefix('b') {
+        (-1, octave)
+    } else {
+        (0, rest)
+    };
+    let number = (octave.parse::<i32>().ok()? + 2) * 12 + step + sharp;
+    (0..=127).contains(&number).then_some(number as u8)
+}
+
+/// The envelope over time, from a note through the engine, and the response at Sustain.
+fn play_note(settings: Settings, factor: Factor, fs: f64, note: u8, velocity: f64, gate: f64) {
+    let e = settings.envelope;
+    println!(
+        "Note {note}, velocity {:.0}, held {:.0} ms: A {} ms, H {} ms, D {} ms, S {} %, R {} ms, \
+         Env Amount {} oct, Velocity {} %, Keytrack {} %, fc {} Hz",
+        127.0 * velocity,
+        1000.0 * gate,
+        1000.0 * e.attack,
+        1000.0 * e.hold,
+        1000.0 * e.decay,
+        100.0 * e.sustain,
+        1000.0 * e.release,
+        e.amount,
+        100.0 * e.velocity,
+        100.0 * e.keytrack,
+        settings.cutoff,
+    );
+    println!(
+        "{:>10}  {:<8}  {:>9}  {:>8}  {:>10}",
+        "ms", "stage", "envelope", "octaves", "cutoff"
+    );
+    let mut engine = Engine::new(fs, factor, settings);
+    engine.note_on(0, note, velocity);
+    let (off, end) = (
+        (gate * fs).round() as usize,
+        ((gate + 1.1 * e.release) * fs) as usize,
+    );
+    // A line at every change of stage, and at 30 even steps.
+    let every = (end / 30).max(1);
+    let mut stage = Stage::Idle;
+    for i in 0..=end {
+        if i == off {
+            engine.note_off(0, note);
+        }
+        engine.process(0.0, 0.0);
+        let envelope = engine.modulator().envelope();
+        if envelope.stage() != stage || (i + 1) % every == 0 {
+            stage = envelope.stage();
+            let octaves = engine.modulator().octaves();
+            println!(
+                "{:>10.2}  {:<8}  {:>9.5}  {octaves:>8.4}  {:>7.1} Hz",
+                1000.0 * (i + 1) as f64 / fs,
+                format!("{stage:?}"),
+                envelope.level(),
+                modulated_cutoff(settings.cutoff, octaves),
+            );
+        }
+    }
+
+    // Held until it is at Sustain: the response there.
+    let mut engine = Engine::new(fs, factor, settings);
+    engine.note_on(0, note, velocity);
+    for _ in 0..((e.attack + e.hold + 2.5 * e.decay) * fs) as usize {
+        engine.process(0.0, 0.0);
+    }
+    let cutoff = modulated_cutoff(settings.cutoff, engine.modulator().octaves());
+    let curve = Curve {
+        cutoff,
+        ..curve_of(&settings, factor, fs)
+    };
+    let frequencies: Vec<f64> = FREQUENCIES
+        .into_iter()
+        .filter(|&hz| hz < 0.45 * fs)
+        .collect();
+    println!();
+    println!("The response at Sustain, small signal, and the theory at {cutoff:.1} Hz:");
+    println!(
+        "{:>9}  {:>10}  {:>10}  {:>7}",
+        "Hz", "engine", "theory", "diff"
+    );
+    let measured = sines_through_db(engine, fs, &frequencies, 1e-5);
+    for (hz, measured) in frequencies.iter().zip(measured) {
+        let measured = measured - settings.output_db;
+        let theory = curve.db_at(*hz);
+        println!(
+            "{hz:>9}  {measured:>7.2} dB  {theory:>7.2} dB  {:>7.3}",
+            measured - theory
+        );
+    }
+}
+
+fn curve_of(settings: &Settings, factor: Factor, fs: f64) -> Curve {
+    Curve {
+        model: settings.model,
+        cutoff: settings.cutoff,
+        resonance: settings.resonance,
+        mode: settings.mode,
+        bp: settings.bp,
+        mix: settings.mix,
+        rate: fs * effective_factor(factor, settings.model).times() as f64,
+    }
 }
 
 fn main() {
     let mut settings = Settings::default();
     let (mut factor, mut level_db, mut fs) = (Factor::X2, -12.0, 48000.0);
+    let (mut note, mut velocity, mut gate) = (None, 100.0, 0.5);
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().unwrap_or_else(|| usage());
@@ -98,12 +236,34 @@ fn main() {
                     _ => usage(),
                 }
             }
+            "--note" => note = Some(note_number(&value).unwrap_or_else(|| usage())),
+            "--velocity" => velocity = number(),
+            "--gate" => gate = number() / 1000.0,
+            "--attack" => settings.envelope.attack = number() / 1000.0,
+            "--hold" => settings.envelope.hold = number() / 1000.0,
+            "--decay" => settings.envelope.decay = number() / 1000.0,
+            "--sustain" => settings.envelope.sustain = number() / 100.0,
+            "--release" => settings.envelope.release = number() / 1000.0,
+            "--env-amount" => settings.envelope.amount = number(),
+            "--env-velocity" => settings.envelope.velocity = number() / 100.0,
+            "--keytrack" => settings.envelope.keytrack = number() / 100.0,
             "--level" => level_db = number(),
             "--fs" => fs = number(),
             _ => usage(),
         }
     }
+    let envelope = settings.envelope;
     if !(settings.cutoff > 0.0
+        && (0.0005..=10.0).contains(&envelope.attack)
+        && (0.0..=2.0).contains(&envelope.hold)
+        && (0.001..=10.0).contains(&envelope.decay)
+        && (0.0..=1.0).contains(&envelope.sustain)
+        && (0.001..=10.0).contains(&envelope.release)
+        && (-8.0..=8.0).contains(&envelope.amount)
+        && (0.0..=1.0).contains(&envelope.velocity)
+        && (0.0..=1.0).contains(&envelope.keytrack)
+        && (1.0..=127.0).contains(&velocity)
+        && (0.0..=60.0).contains(&gate)
         && (0.0..=1.0).contains(&settings.resonance)
         && (0.0..=24.0).contains(&settings.drive_db)
         && (-12.0..=12.0).contains(&settings.output_db)
@@ -116,15 +276,11 @@ fn main() {
     {
         usage();
     }
-    let curve = Curve {
-        model: settings.model,
-        cutoff: settings.cutoff,
-        resonance: settings.resonance,
-        mode: settings.mode,
-        bp: settings.bp,
-        mix: settings.mix,
-        rate: fs * effective_factor(factor, settings.model).times() as f64,
-    };
+    if let Some(note) = note {
+        play_note(settings, factor, fs, note, velocity / 127.0, gate);
+        return;
+    }
+    let curve = curve_of(&settings, factor, fs);
     let amplitude = 10f64.powf(level_db / 20.0);
     let model = match settings.model {
         Model::Clean => "clean",

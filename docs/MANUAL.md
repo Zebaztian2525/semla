@@ -27,7 +27,8 @@ cp -r target/bundled/Semla.clap ~/.clap/
 ```
 
 Then rescan plugins in Bitwig (or restart it) and add Semla to a track or after an instrument: it
-is an audio effect, tagged as a filter.
+is an audio effect, tagged as a filter. To play its envelope with notes, put it on an instrument
+track, after the instrument (see [The filter envelope](#the-filter-envelope)).
 
 ---
 
@@ -44,7 +45,8 @@ is an audio effect, tagged as a filter.
   is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
   lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Mix, the model
-  and the oversampling, and redrawn as they change (Noise is not in it). It is the theory, which the tests check against the
+  and the oversampling, and redrawn as they change (Noise is not in it). It follows the cutoff as
+  the envelope and Keytrack move it. It is the theory, which the tests check against the
   filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
   Drive, bends the response (in OTA the resonance peak is held down): listen, or look at the
   scope.
@@ -57,6 +59,14 @@ is an audio effect, tagged as a filter.
 - Under the scope: **Pitch in**, the input's fundamental (20 Hz–4 kHz; – for silence, noise or
   chords), and **RMS in** / **RMS out**, the levels, all measured over the last 0.17 s, ten times
   a second. Both scope and meters show the mean of the left and right channels.
+- **ENVELOPE**: at the left the envelope's shape, with a dot where it is now (blue while it runs).
+  Each stage is as wide as its knob is turned up, not to a common time scale. Then the knobs
+  **Attack**, **Hold**, **Decay**, **Sustain** and **Release**; **Env Amount**, **Velocity** and
+  **Keytrack**; the **Trigger**, **Note** or **Audio**, over **Legato**; and **Threshold**. What
+  the trigger chosen doesn't use is dimmed (Threshold with Note; Velocity, Keytrack and Legato with
+  Audio).
+- While the envelope or Keytrack moves the cutoff, a **blue ring** around the Cutoff knob goes from
+  the knob's value to where the cutoff is.
 
 The window can be resized from its bottom-right corner; everything grows with it.
 
@@ -87,6 +97,19 @@ sawtooth pad, a drum loop) and start playback.
 6. **Turn Mix down** from 100 %: the untouched sound comes in under the filtered one, in phase
    with it. Good for keeping the body of a drum loop under a hard high-pass.
 
+**Filter Envelope, a recipe.** Semla on an instrument track, after a synth playing a sawtooth, the
+trigger on Note:
+
+- Cutoff about 200 Hz, Resonance 0.6
+- Env Amount +4 oct
+- Attack 1 ms, Hold 0, Decay 300 ms, Sustain 10 %, Release 300 ms
+
+Every note now opens the filter and lets it fall shut: the plucked synth bass. From there: a longer
+Decay for a slower sweep, Velocity up so that harder notes open it more, Keytrack up so that high
+notes stay as bright as low ones, a little Hold for more punch, a negative Env Amount for a filter
+that closes and opens again. On a **drum loop** set the trigger to Audio and turn Threshold down until
+the dot jumps at every hit.
+
 **Drive and Character:** use the OTA model (the default) and turn Drive up together with
 Resonance: the filter thickens and the resonance peak is held down by the saturation instead of
 just getting louder. Start with Character between 1.5 and 2.6 (the default 2 is in that range):
@@ -112,6 +135,17 @@ Oversampling, see below).
 | **Noise** | 0–100 % (default 0 %) | White noise into the filter, after Drive: see [Noise](#noise). Glides over 20 ms. |
 | **Noise Mode** | Follow, Free (default Follow) | Whether the noise follows the input's level or is constant: see [Noise](#noise). A change glides over 20 ms. |
 | **Output** | −12 to +12 dB (default 0) | The output level, dry and wet. Glides over 20 ms. |
+| **Attack** | 0.5 ms–10 s (default 1 ms) | The envelope's time from 0 to the top: see [The filter envelope](#the-filter-envelope). |
+| **Hold** | 0–2 s (default 0) | How long it stays at the top. |
+| **Decay** | 1 ms–10 s (default 300 ms) | The time to fall to Sustain. |
+| **Sustain** | 0–100 % (default 20 %) | The level while the note is held. |
+| **Release** | 1 ms–10 s (default 300 ms) | The time to fall to 0 after the note. |
+| **Env Amount** | −8 to +8 octaves (default 0) | How far the envelope moves the cutoff at its top. At 0 it does nothing. Glides over 20 ms. |
+| **Velocity** | 0–100 % (default 0 %) | How much the velocity scales Env Amount. Only with the trigger Note. |
+| **Keytrack** | 0–100 % (default 0 %) | How much the cutoff follows the note's pitch, from C3. Only with the trigger Note. |
+| **Trigger** | Note, Audio (default Note) | What starts the envelope: notes, or hits in the sound. |
+| **Threshold** | −60 to 0 dBFS (default −24) | The level that counts as a hit. Only with the trigger Audio. |
+| **Legato** | off / on (default off) | On: overlapping notes don't start the envelope again. Only with the trigger Note. |
 | **Oversampling** | 1×, 2×, 4× (default 2×) | How fast the filter runs. 1× is for Clean only: OTA runs at 2× at least (see [Oversampling](#7-oversampling-and-latency)). Not automatable: it changes the plugin's delay. |
 
 Older projects open as they sounded, bit for bit:
@@ -127,6 +161,9 @@ Older projects open as they sounded, bit for bit:
   now; it sounds a little different (exact near the top of the range, and 69 samples later).
 - Every project from before 0.4 gets Mix 100 %, Noise 0 % and Follow, which is exactly what it
   did.
+- Every project from before 0.5 gets Env Amount 0 and Keytrack 0 (the envelope's other knobs where a
+  new instance has them), which is exactly what it did. Its window opens taller, with room for the
+  ENVELOPE panel.
 
 ### Noise
 
@@ -150,6 +187,48 @@ keeps its level.
   silent when the input is. At an input peaking at −12 dBFS it is 12 dB below the table.
 - **Free** is the table's level all the time, in silence too. With a high Resonance the filter
   whistles by itself. Semla then asks the host to keep processing it on a silent track.
+
+### The filter envelope
+
+An AHDSR envelope that moves the cutoff, started by notes or by the sound itself.
+
+**The cutoff** is the Cutoff knob's, moved by a number of octaves:
+
+> Env Amount × the envelope (0 to 1) × the velocity's part + Keytrack × the octaves from C3
+
++1 octave is twice the frequency, −1 half. It stays between 20 Hz and 20 kHz. The Cutoff knob itself
+glides over 20 ms, but the envelope goes past that: an Attack of 0.5 ms is 0.5 ms.
+
+**What the times mean.** The curves are those of a capacitor charged through a resistor, as in an
+analog envelope: fast at first, then slower.
+
+- **Attack** is the time from 0 to the top. It charges toward 1.2 and is cut off at 1, so it is still
+  rising when it arrives.
+- **Hold** is the time at the top.
+- **Decay** is the time until a thousandth (−60 dB) of the way to Sustain is left: when the time is
+  up it is, to the ear, there. Most of it happens early: half of the way in the first tenth.
+- **Release** is the same, from where the envelope is to 0.
+
+**The trigger Note.** Semla must get the notes: put it **on an instrument track, after the
+synth**. On an audio track there are no notes, and the envelope never starts.
+
+- It is monophonic, as the filter is one for the whole sound. A new note starts the envelope again,
+  from the level it has (no click).
+- Notes over each other: the latest sounds. Let it go, and Keytrack goes back to the latest of those
+  still held, without a new start. The release comes when the last one is let go.
+- **Legato** on: a note played while another is held doesn't start the envelope again.
+- **Velocity** 0 %: every note gets all of Env Amount. 100 %: in proportion to the velocity (half the
+  velocity, half the octaves).
+- **Keytrack** 100 %: the cutoff moves as the pitch does, an octave for an octave; C4 gives twice the
+  cutoff of C3 (C3 is MIDI note 60, Bitwig's name for it). It stays at the last note when that is
+  let go.
+- Stopping the transport lets every note go, and so does All Notes Off.
+
+**The trigger Audio.** The envelope starts when the sound reaches **Threshold**, and is let go when it
+has fallen 6 dB under it, 20 ms after the start at the earliest. The sound must fall that far before
+a new hit counts, so a level that hovers around the threshold doesn't start it over and over. Two
+hits that run together count as one: turn Threshold up. It listens to the input as it comes in, before
+Drive.
 
 ---
 
@@ -258,7 +337,7 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 
 ### The signal path
 
-![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
+![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope and Keytrack, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
 
 1. **Drive** multiplies the input by 0 to +24 dB (gliding over 20 ms).
 2. **Noise** is added there: a generator per channel, scaled by the input's envelope (Follow) or
@@ -267,7 +346,9 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
    low-pass (a half-band FIR filter: 139 taps from 1× to 2×, then 29 more from 2× to 4×). At 1×
    (Clean only; OTA runs at 2× at least) it is a straight wire.
 4. **The filter core** (below), Clean or OTA, runs at that higher rate and gives three outputs
-   at once: high-pass, band-pass and low-pass.
+   at once: high-pass, band-pass and low-pass. **The envelope and Keytrack** move its cutoff, by
+   octaves, at every sample, delayed as much as the sound is on its way there, so a note opens the
+   filter for the very sample it came with.
 5. **Mode and BP** mix those three into one, still at the high rate (below).
 6. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
    filters delay the sound by **0, 69 or 76 samples** (1×, 2×, 4×) at the host's sample rate,
@@ -396,6 +477,14 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--noise-mode` | `follow`, `free` | `follow` |
 | `--oversample` | `1`, `2`, `4` (OTA: `1` runs at 2×) | `2` |
 | `--level` | dBFS of the test sines | −12 |
+| `--note` | `C3` (= 60), `F#2`, `Bb4` or a number: play a note, below | |
+| `--velocity` | the note's, 1–127 | 100 |
+| `--gate` | how long it is held, ms | 500 |
+| `--attack`, `--decay`, `--release` | ms | 1, 300, 300 |
+| `--hold` | ms | 0 |
+| `--sustain` | 0–100 % | 20 |
+| `--env-amount` | −8–8 octaves | 0 |
+| `--env-velocity`, `--keytrack` | 0–100 % | 0 |
 | `--fs` | sample rate, Hz | 48000 |
 
 The table: the small-signal response (the filter and Mix, at the rate it runs at, measured by FFT
@@ -404,6 +493,14 @@ protection), a sine per frequency. Under it the THD of a 220 Hz sine at `--level
 6, 12 and 24 dB. With `--noise` there is also the noise's level at the filter's input, at the
 output with no input, and at the output beside the sine (the response at `--level` and the THD
 then have the noise in them).
+
+With `--note` it prints the envelope instead: a note through the engine, with the stage, the level,
+the octaves and the cutoff over time, a line at every change of stage; and then the response with the
+note held at Sustain, next to the theory at that cutoff:
+
+```
+cargo run --release --bin measure -- --note C4 --velocity 100 --fc 200 --env-amount 4 --sustain 10
+```
 
 ---
 
@@ -438,6 +535,13 @@ or it is outside 20 Hz–4 kHz.
 **Noise doesn't sound.** In Follow it is silent when the input is: choose Free. With a low Cutoff
 or a lot of Drive little of it is left; at Mix 0 % none.
 
+**The envelope does nothing.** Env Amount is 0 in a new instance: turn it up. If the dot in the graph
+doesn't move either, the notes don't arrive (Semla must be on an instrument track, after the
+instrument) or, with the trigger Audio, the sound doesn't reach Threshold.
+
+**The filter opens only partly.** The cutoff stops at 20 kHz: with a high Cutoff there isn't room for
+many octaves up. And with Velocity up, soft notes open it less.
+
 **The resonance disappears when I turn Drive up (OTA).** That is the OTA model: at high levels
 the saturation holds the peak down. Less Drive (or a quieter input) lets it ring.
 
@@ -453,9 +557,11 @@ changes; set it before playing. The same at 1× when switching between Clean and
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Threshold −24 dB) |
 | BP | Click | Band-pass on / off |
 | Follow / Free | Click | The noise follows the input, or is constant |
+| Note / Audio | Click | What starts the envelope |
+| Legato | Click | Overlapping notes don't start the envelope again |
 | Clean / OTA | Click | The model |
 | 1× / 2× / 4× | Click | The oversampling (and the delay); 1× only in Clean |
 | **?** | Click | Help tips on / off |
@@ -466,7 +572,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 ## Appendix: Technical reference (for DSP developers)
 
 Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/engine.rs`,
-`src/noise.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
+`src/noise.rs`, `src/envelope.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
 rate the filter runs at (the host's rate × 1, 2 or 4), *x* the filter's input sample, *s₁*, *s₂*
 the band-pass and low-pass integrator states.
 
@@ -655,6 +761,8 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | Cutoff | 20 ms (`CUTOFF_SMOOTHING_SECONDS`) | equal ratios per sample (log Hz), g recomputed each sample | filter rate |
 | Drive, Output | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear in dB | host rate |
 | Mix | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | host rate |
+| Env Amount | 20 ms | linear in octaves | host rate |
+| Velocity's part, Keytrack (a new note) | 1 ms | linear | host rate |
 | Noise (its gain G), Noise Mode (f) | 20 ms (`noise::SMOOTHING_SECONDS`) | linear | host rate |
 | Mode | 1 ms (`MODE_SMOOTHING_SECONDS`) | linear | filter rate |
 | BP on/off | 20 ms (`FADE_SECONDS`) | smoothstep | filter rate |
@@ -682,7 +790,7 @@ and right share the cutoff glide and the mixer.
 
 ### A.8 Verification
 
-`cargo test` (91 tests; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (117 tests; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -724,8 +832,20 @@ current build.
 | `the_noise_is_uncorrelated_left_and_right` | Correlation over 5 s | < 0.05 | 0.005 |
 | `noise_makes_a_resonant_filter_sing` | Free 100 % at full resonance, Drive 0 and 24 dB, Output +12 dB; then off | finite, ≤ C; then exactly 0 | passes |
 | `noise.rs` tests | The mapping, whiteness, the follower's times, the same noise after a reset | as documented | passes |
-| state tests (`state.rs`) | Migration to v5 from fixtures saved by the real 0.1, 0.2 and 0.3 (versions 3 and 4) plugins (`tests/fixtures/`): Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
-| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with 1× locked and the noise at 100 % | fits | passes |
+| `without_amount_and_keytrack_it_is_0_4_exactly` | Env Amount 0, Keytrack 0, notes playing, vs 0.4's `process`, both models, 1×/2×/4×, all settings changing | bit-identical | bit-identical |
+| `the_times_are_as_documented` | Attack, Decay, Release, 5 ms–10 s, at 44.1, 48 and 96 kHz; Hold; Sustain | ±2 %; ±1 sample; exact | 0.23 %; passes; exact |
+| `the_shortest_times_are_within_a_sample` | Attack 0.5 ms, Decay 1 ms at 48 kHz | 24, 48 samples ±1 | passes |
+| `the_cutoff_is_where_the_octaves_put_it` | Response with a note held, Env Amount +1, +2, −1, +8; Keytrack C2, C3, C4; Velocity, vs the theory at that cutoff | ±0.1 dB | 0.0004 dB |
+| `the_velocity_scales_the_amount` | Velocity 0, 50, 100 %, several velocities | exact | passes |
+| `overlapping_notes_start_and_let_go_as_they_should` | 15 steps of overlapping notes, Legato off and on: stage and keytrack | as A.9 | passes |
+| `each_hit_of_a_drum_loop_starts_the_envelope_once` | Kick, snare, hats and noise floor, 32 hits, Threshold −24, −18, −12 dB | one start per hit, on the first sample over | 32 of 32 |
+| `the_audio_trigger_doesnt_flutter` | Tones of 30, 55 and 440 Hz going ±2 dB around the threshold | one start in 5 s | passes |
+| `a_note_starts_on_its_sample` | First change of octaves and, at 1×, of the sound | the note's sample | exact |
+| `the_attack_goes_past_the_cutoffs_glide` | Attack 0.5 ms, +5 octaves | there after 24 samples | passes |
+| `notes_dont_click` | What is over 8 kHz of a 110 Hz sine while notes come and go, vs the same with jumps | < half; < −50 dBFS | ≤ −102 dBFS (−56 to −63 with jumps) |
+| `wild_envelopes_stay_finite` | ±8 octaves, 0.5 ms attacks, full resonance and Drive, both triggers | finite, ≤ C, no subnormals; then exactly 0 | passes |
+| state tests (`state.rs`) | Migration to v6 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4) and 0.4 plugins (`tests/fixtures/`): Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with 1× locked, the noise at 100 % and the envelope's longest texts | fits | passes |
 
 Outside `cargo test`, `tests/state_compat.py` loads the built plugin through CLAP, restores each
 fixture and checks the parameters; with `--compare OLD.clap` it plays the same 1.5 s signal
@@ -734,7 +854,14 @@ through the old and new builds: the v1, v2-lowpass and v2-notch fixtures were bi
 Character clamped into 1–3. Against the 0.3 build of state version 3, every fixture is
 bit-identical except v3-ota-1x, which differs by design (OTA at 1× now runs at 2×). Against the
 last 0.3 build (state version 4), every v4 fixture is bit-identical, and so were 60 more settings
-(both models, 1×/2×/4×, LP, notch, HP, Mode 0.3 and BP, Drive 0 and 18 dB).
+(both models, 1×/2×/4×, LP, notch, HP, Mode 0.3 and BP, Drive 0 and 18 dB). Against the 0.4 build
+(state version 5) every v5 fixture is bit-identical, and so were 120 settings (the same, with Mix and
+Noise) while notes were sent to the new build only.
+
+`tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
+note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
+the same samples; and note off, velocity 0, All Notes Off, All Sound Off and a stopped transport all
+end a note.
 
 **The low-pass at 20 kHz is not flat:** at Resonance 0 (R = 1) it is 1/(1 + s)², 3.4 dB down at
 15 kHz at 2× and 3.8 dB at 4×, so half of it with half of the dry is 3.2 and 3.5 dB down there. That
@@ -742,7 +869,73 @@ is the filter, not the delay: the sum follows the theory within 0.0002 dB, and w
 flat in the band (the high-pass at 20 Hz) it is flat within 0.014 dB. One sample's error in the
 delay would make that 5.1 dB down at 15 kHz.
 
-### A.9 References
+### A.9 The filter envelope
+
+`src/envelope.rs`, at the host's rate fs; `Modulator::advance` runs once per frame, after the notes for
+that frame.
+
+**The envelope** (`Ahdsr`), level L, n samples into a stage, T the stage's time:
+
+| Stage | Per sample | Closed form | Ends |
+|-------|-----------|-------------|------|
+| Attack | L ← 1.2 − (1.2 − L)·6^(−1/(T·fs)) | 1.2 − (1.2 − L₀)·6^(−t/T) | at L ≥ 1, set to 1 |
+| Hold | L = 1 | | after round(T·fs) samples |
+| Decay, Sustain | L ← S + (L − S)·10^(−3/(T·fs)) | S + (1 − S)·10^(−3t/T) | never; L = S exactly once \|L − S\| < 10⁻⁶ |
+| Release | L ← L·10^(−3/(T·fs)) | L₀·10^(−3t/T) | L < 10⁻⁶: exactly 0 |
+
+- **Attack time** = from 0 to 1: ln(1.2/0.2) = ln 6 = 1.79 RC time constants.
+- **Decay and Release time** = until 10⁻³ (−60 dB) of the way is left: ln 1000 = 6.91 time constants. So
+  the time constant (to 1/e) is 0.145 T, and half the way takes 0.1 T.
+- A new start goes on from L₀, the level it has, so it takes less than T. Moving Sustain while a note is
+  held moves L there with Decay's time constant.
+- The first sample after a trigger is already one step up.
+
+**The knobs:** Attack, Decay and Release are exactly logarithmic, T = min·(10 s/min)^p at knob position
+p (the parameter's value is log₁₀ T). Hold has to reach 0: T = 2 s · p⁴.
+
+**The octaves** per frame, with A = Env Amount (glides 20 ms), V = Velocity, v = the velocity of the note
+that started the envelope, K = Keytrack:
+
+```
+o  = A · (1 − V·(1 − v)) · L  +  K · (note − 60) / 12
+fc = clamp( fc_knob · 2^o, 20 Hz, 20 kHz )           o = 0: fc = fc_knob, untouched
+```
+
+fc_knob is the Cutoff knob with its 20 ms glide; o is not smoothed by it. The velocity's factor jumps
+when the envelope starts from 0, and else goes to its new value in 1 ms, as the keytrack term always
+does: a step in either would click. With A = K = 0, o is exactly 0, the filter's coefficient is never
+touched, and the samples are 0.4's.
+
+**Timing:** the filter runs inside the oversampling, so a sample reaches it half the latency after it came
+in (34.5 frames at 2×, 38 at 4×, 0 at 1×). o is read that much later, with straight lines between
+frames for the filter's extra samples (`Modulator::octaves_before`). The coefficient g = tan(π·fc/fs)
+is then computed anew for each of the filter's samples where o changed.
+
+**The note stack** (`NoteStack`): 32 (channel, key) pairs, fixed; with more, the oldest is forgotten.
+
+- Note on: the key on top (moved there if it is held already); Keytrack to it. It starts the envelope,
+  unless Legato is on and another key was held. The velocity counts only for a note that starts it.
+- Note off: the key taken out wherever it is. Keys left: Keytrack to the top one, no start. None left:
+  Release, with Keytrack where it was.
+- Velocity 0 is a note off. CLAP's note off for every key, controllers 120 and 123, and a transport that
+  goes from playing to stopped empty the stack and release. A reset also sets the envelope to 0.
+- `process` takes each event before the frame it is for. While the envelope isn't idle it returns
+  `KeepAlive`, so a release ends also in silence.
+
+**The audio trigger** (`Detector`), per frame on x before Drive:
+
+```
+p    = max(|x_left|, |x_right|)
+e    = max(p, e · exp(−1/(0.03·fs)))                  peak: up at once, down with 30 ms
+open   when  e ≥ Threshold                            → start (v = 1)
+close  when  e < Threshold − 6 dB, ≥ 20 ms after      → Release
+```
+
+In 30 ms the level falls 8.7 dB, so a tone down to 30 Hz (peaks 17 ms apart, −4.8 dB) holds the gate.
+Notes still move the stack but start nothing, and the keytrack term is 0. A change of trigger releases
+the envelope.
+
+### A.10 References
 
 - Vadim Zavalishin, *The Art of VA Filter Design*, 2012: ch. 4–5 (TPT integrators, the ZDF
   state-variable filter) and ch. 6 (nonlinear SVFs, saturators inside the integrators).

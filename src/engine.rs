@@ -16,6 +16,10 @@
 //! - **Mix** (0–1): `(1 − Mix)·dry + Mix·wet`, the dry signal (the input, before Drive) delayed
 //!   by exactly what the oversampling delays the wet one, so the two are in phase. Glides over
 //!   20 ms. At 1 (with no noise) the output is 0.3's, bit for bit; at 0 the delayed input.
+//! - **The filter envelope** ([`crate::envelope`]): octaves on the cutoff per sample, from notes or
+//!   hits in the sound, and Keytrack. Past the cutoff's glide, so a fast attack stays fast; and
+//!   delayed as much as the sound is on its way into the filter (half the oversampling's latency),
+//!   so a note opens the filter on the very sample it came with. At 0 octaves nothing is changed.
 //! - **The protection** ([`protect`]): a soft limit that leaves everything up to +6 dBFS alone and
 //!   rounds off what is above, so that nothing over [`CEILING`] (+9 dBFS) can come out, whatever
 //!   the resonance does.
@@ -29,6 +33,7 @@
 //! the filter of Semla 0.1.0, sample for sample; and Mode 0 / 0.5 / 1 or BP are exactly 0.2's
 //! LP / Notch / HP / BP types (tested).
 
+use crate::envelope::{self, Modulator};
 use crate::filter::{mode_weights, Cutoff, FilterType, Svf, FADE_SECONDS};
 use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
@@ -40,6 +45,10 @@ pub const MIN_OUTPUT_DB: f64 = -12.0;
 pub const MAX_OUTPUT_DB: f64 = 12.0;
 /// How long a change of Drive, Output or Mix takes, in seconds.
 pub const LEVEL_SMOOTHING_SECONDS: f64 = 0.02;
+
+/// Where the modulated cutoff stays: the Cutoff knob's range, in Hz.
+pub const MIN_CUTOFF: f64 = 20.0;
+pub const MAX_CUTOFF: f64 = 20_000.0;
 
 /// The protection: untouched up to [`KNEE`] (+6.0 dBFS), never above [`CEILING`] (+9.0 dBFS).
 pub const KNEE: f64 = 1.995_262_314_968_879_5;
@@ -80,6 +89,8 @@ pub struct Settings {
     /// The Noise knob, 0–1 (see [`crate::noise::gain`]), and whether it follows the input.
     pub noise: f64,
     pub noise_mode: NoiseMode,
+    /// The filter envelope, its amount and Keytrack.
+    pub envelope: envelope::Settings,
 }
 
 impl Default for Settings {
@@ -96,6 +107,7 @@ impl Default for Settings {
             mix: 1.0,
             noise: 0.0,
             noise_mode: NoiseMode::Follow,
+            envelope: envelope::Settings::default(),
         }
     }
 }
@@ -428,6 +440,16 @@ pub fn effective_factor(chosen: Factor, model: Model) -> Factor {
     }
 }
 
+/// The cutoff `hz` moved by `octaves`, kept in the filter's range (0 octaves: `hz` itself).
+#[inline]
+pub fn modulated_cutoff(hz: f64, octaves: f64) -> f64 {
+    if octaves == 0.0 {
+        hz
+    } else {
+        (hz * octaves.exp2()).clamp(MIN_CUTOFF, MAX_CUTOFF)
+    }
+}
+
 /// The room for the dry signal: the longest latency and the sample itself, as a power of two.
 const DRY_LENGTH: usize = (Factor::X4.latency() as usize + 1).next_power_of_two();
 
@@ -469,6 +491,9 @@ pub struct Engine {
     oversamplers: [Oversampler; 2],
     /// The cutoff's glide, on the filter's clock (the oversampled rate).
     cutoff: Cutoff,
+    /// What moves it besides (the envelope, Keytrack), and the octaves the filters have now.
+    modulator: Modulator,
+    octaves: f64,
     /// Mode and BP, on the filter's clock.
     mixer: Mixer,
     drive: Level,
@@ -493,6 +518,8 @@ impl Engine {
             channels: [Channel::new(rate, &settings), Channel::new(rate, &settings)],
             oversamplers: [Oversampler::default(), Oversampler::default()],
             cutoff: Cutoff::new(rate, settings.cutoff),
+            modulator: Modulator::new(sample_rate, &settings.envelope),
+            octaves: 0.0,
             mixer: Mixer::new(rate, &settings),
             drive: Level::new(sample_rate, settings.drive_db),
             output: Level::new(sample_rate, settings.output_db),
@@ -541,6 +568,7 @@ impl Engine {
         self.channels = [Channel::new(rate, &settings), Channel::new(rate, &settings)];
         self.cutoff = Cutoff::new(rate, settings.cutoff);
         self.cutoff.set_target(self.settings.cutoff);
+        self.octaves = 0.0;
         self.mixer = Mixer::new(rate, &self.settings);
         for oversampler in &mut self.oversamplers {
             oversampler.reset();
@@ -551,6 +579,8 @@ impl Engine {
     pub fn reset(&mut self) {
         let settings = self.settings;
         self.cutoff.jump(settings.cutoff);
+        self.modulator.reset();
+        self.octaves = 0.0;
         self.mixer.jump();
         self.drive.jump(settings.drive_db);
         self.output.jump(settings.output_db);
@@ -573,6 +603,7 @@ impl Engine {
         self.settings = settings;
         self.run_at(effective_factor(self.chosen, settings.model));
         self.cutoff.set_target(settings.cutoff);
+        self.modulator.set(&settings.envelope);
         self.mixer.set(&settings);
         self.drive.set(settings.drive_db.clamp(0.0, MAX_DRIVE_DB));
         self.output
@@ -584,6 +615,24 @@ impl Engine {
         }
     }
 
+    /// A note before the next frame, `velocity` 0–1 (0: let go).
+    pub fn note_on(&mut self, channel: u8, note: u8, velocity: f64) {
+        self.modulator.note_on((channel, note), velocity);
+    }
+
+    pub fn note_off(&mut self, channel: u8, note: u8) {
+        self.modulator.note_off((channel, note));
+    }
+
+    pub fn all_notes_off(&mut self) {
+        self.modulator.all_notes_off();
+    }
+
+    /// The envelope and the octaves on the cutoff, after the latest frame.
+    pub fn modulator(&self) -> &Modulator {
+        &self.modulator
+    }
+
     /// One stereo frame at the host's rate.
     #[inline]
     pub fn process(&mut self, left: f64, right: f64) -> (f64, f64) {
@@ -591,8 +640,11 @@ impl Engine {
         let output = self.output.advance();
         let mix = self.mix.advance();
         let noise = self.noise.next([left, right]);
+        self.modulator.advance([left, right]);
         let latency = self.latency() as usize;
         let times = self.factor.times();
+        // The way into the filter: half the latency, in samples at the filter's rate.
+        let way_in = latency * times / 2;
         let mut high = [[0.0; 4]; 2];
         let mut dry = [0.0; 2];
         for (ch, x) in [left, right].into_iter().enumerate() {
@@ -606,8 +658,10 @@ impl Engine {
         // (Sample by sample across both channels: the cutoff's glide is shared.)
         #[allow(clippy::needless_range_loop)]
         for i in 0..times {
-            if self.cutoff.is_moving() {
-                let hz = self.cutoff.advance();
+            let octaves = self.modulator.octaves_before(way_in - i.min(way_in), times);
+            if self.cutoff.is_moving() || octaves != self.octaves {
+                self.octaves = octaves;
+                let hz = modulated_cutoff(self.cutoff.advance(), octaves);
                 for channel in &mut self.channels {
                     channel.set_cutoff(hz);
                 }

@@ -5,6 +5,8 @@
 //! - `oversampling`: 1×/2×/4× around the filter; `noise`: white noise into it; `engine`: the whole
 //!   signal path (Drive, the noise, the filter, Mix, Output, the protection). None of them depend
 //!   on nih-plug.
+//! - `envelope`: notes (or hits in the sound) to an AHDSR envelope to octaves on the cutoff;
+//!   `live`: where it is, from the audio thread to the window.
 //! - `analysis`: measuring them (the tests, `cargo run --bin measure`).
 //! - `scope`: audio from the audio thread to the window, lock-free; `meter`: the window's trigger,
 //!   pitch and levels.
@@ -22,11 +24,13 @@ pub mod analysis;
 mod config;
 mod editor;
 pub mod engine;
+pub mod envelope;
 pub mod filter;
 mod help;
 mod i18n;
 mod kind;
 mod knob;
+mod live;
 mod meter;
 pub mod noise;
 pub mod ota;
@@ -40,7 +44,9 @@ mod theme;
 mod widgets;
 
 use engine::{Engine, Model, Settings};
+use envelope::Trigger;
 use kind::KIND;
+use live::Live;
 use noise::NoiseMode;
 use oversampling::Factor;
 use scope::Scope;
@@ -138,6 +144,28 @@ impl NoiseModeParam {
     }
 }
 
+/// What starts the envelope, as a parameter.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriggerParam {
+    #[id = "note"]
+    #[name = "Note"]
+    Note,
+    #[id = "audio"]
+    #[name = "Audio"]
+    Audio,
+}
+
+impl TriggerParam {
+    pub const ALL: [TriggerParam; 2] = [TriggerParam::Note, TriggerParam::Audio];
+
+    pub fn trigger(self) -> Trigger {
+        match self {
+            TriggerParam::Note => Trigger::Note,
+            TriggerParam::Audio => Trigger::Audio,
+        }
+    }
+}
+
 #[derive(Params)]
 pub struct SemlaParams {
     /// The cutoff in Hz. Not smoothed by nih-plug: the engine glides it over 20 ms itself.
@@ -179,6 +207,35 @@ pub struct SemlaParams {
     #[id = "oversampling"]
     pub oversampling: EnumParam<OversamplingParam>,
 
+    /// The envelope's times. Attack, Decay and Release are the logarithm (base 10) of the time in
+    /// seconds, so the knob is exactly logarithmic ([`time_param`]); Hold is in seconds
+    /// ([`hold_param`]). What the times mean: [`envelope::Ahdsr`].
+    #[id = "env_attack"]
+    pub env_attack: FloatParam,
+    #[id = "env_hold"]
+    pub env_hold: FloatParam,
+    #[id = "env_decay"]
+    pub env_decay: FloatParam,
+    #[id = "env_sustain"]
+    pub env_sustain: FloatParam,
+    #[id = "env_release"]
+    pub env_release: FloatParam,
+    /// Octaves on the cutoff at the envelope's top. Glides in the engine.
+    #[id = "env_amount"]
+    pub env_amount: FloatParam,
+    /// How much the velocity scales Env Amount.
+    #[id = "env_velocity"]
+    pub env_velocity: FloatParam,
+    #[id = "keytrack"]
+    pub keytrack: FloatParam,
+    #[id = "env_trigger"]
+    pub env_trigger: EnumParam<TriggerParam>,
+    /// The level that counts as a hit, with the trigger Audio.
+    #[id = "env_threshold"]
+    pub env_threshold: FloatParam,
+    #[id = "env_legato"]
+    pub env_legato: BoolParam,
+
     /// The plugin's own state, saved with the host project (see [`state`]).
     #[persist = "state"]
     pub state: RwLock<state::State>,
@@ -208,6 +265,17 @@ impl Default for SemlaParams {
             noise: percent_param("Noise", 0.0),
             noise_mode: EnumParam::new("Noise Mode", NoiseModeParam::Follow),
             oversampling: EnumParam::new("Oversampling", OversamplingParam::X2).non_automatable(),
+            env_attack: time_param("Attack", DEFAULT_ATTACK, 0.0005),
+            env_hold: hold_param(0.0),
+            env_decay: time_param("Decay", DEFAULT_DECAY, 0.001),
+            env_sustain: percent_param("Sustain", DEFAULT_SUSTAIN),
+            env_release: time_param("Release", DEFAULT_RELEASE, 0.001),
+            env_amount: amount_param(0.0),
+            env_velocity: percent_param("Velocity", 0.0),
+            keytrack: percent_param("Keytrack", 0.0),
+            env_trigger: EnumParam::new("Trigger", TriggerParam::Note),
+            env_threshold: decibel_param("Threshold", DEFAULT_THRESHOLD, -60.0, 0.0),
+            env_legato: BoolParam::new("Legato", false),
             state: RwLock::new(state::State::default()),
             editor_state: EguiState::from_size(editor::WIDTH, editor::HEIGHT),
         }
@@ -288,6 +356,90 @@ fn decibel_param(name: &str, db: f32, min: f32, max: f32) -> FloatParam {
         .with_value_to_string(formatters::v2s_f32_rounded(1))
 }
 
+/// Where the envelope starts in new instances, and in projects from before it (where Env Amount 0
+/// keeps it out of the sound).
+pub const DEFAULT_ATTACK: f32 = 0.001;
+pub const DEFAULT_DECAY: f32 = 0.3;
+pub const DEFAULT_SUSTAIN: f32 = 0.2;
+pub const DEFAULT_RELEASE: f32 = 0.3;
+pub const DEFAULT_THRESHOLD: f32 = -24.0;
+const MAX_TIME: f32 = 10.0;
+
+/// A time as text: 0.5 ms, 300 ms, 1.20 s.
+fn time_text(seconds: f32) -> String {
+    let ms = seconds * 1000.0;
+    if ms <= 0.0 {
+        "0 ms".to_owned()
+    } else if ms < 9.95 {
+        format!("{ms:.1} ms")
+    } else if ms < 999.5 {
+        format!("{ms:.0} ms")
+    } else {
+        format!("{seconds:.2} s")
+    }
+}
+
+/// A time typed in, in seconds: "300 ms", "1.2 s", "300" (ms).
+fn parse_time(text: &str) -> Option<f32> {
+    let text = text.trim().to_lowercase().replace(',', ".");
+    let (number, unit) = if let Some(number) = text.strip_suffix("ms") {
+        (number, 0.001)
+    } else if let Some(number) = text.strip_suffix('s') {
+        (number, 1.0)
+    } else {
+        (text.as_str(), 0.001)
+    };
+    number.trim().parse().ok().map(|x: f32| x * unit)
+}
+
+/// A time from `min` seconds to 10 s, starting at `seconds`. The parameter's value is log₁₀ of it:
+/// nih-plug has no logarithmic range, and this is one, exactly.
+fn time_param(name: &str, seconds: f32, min: f32) -> FloatParam {
+    FloatParam::new(
+        name,
+        seconds.log10(),
+        FloatRange::Linear {
+            min: min.log10(),
+            max: MAX_TIME.log10(),
+        },
+    )
+    .with_value_to_string(Arc::new(|value| time_text(10f32.powf(value))))
+    .with_string_to_value(Arc::new(move |text| {
+        parse_time(text).map(|t| t.max(min).log10())
+    }))
+}
+
+/// Hold, 0–2 s, starting at `seconds`: it has to reach 0, which a logarithm doesn't, so the time is
+/// 2 s times the fourth power of the knob's position (the middle is 125 ms).
+fn hold_param(seconds: f32) -> FloatParam {
+    FloatParam::new(
+        "Hold",
+        seconds,
+        FloatRange::Skewed {
+            min: 0.0,
+            max: 2.0,
+            factor: FloatRange::skew_factor(-2.0),
+        },
+    )
+    .with_value_to_string(Arc::new(time_text))
+    .with_string_to_value(Arc::new(parse_time))
+}
+
+/// Env Amount, −8 to +8 octaves.
+fn amount_param(octaves: f32) -> FloatParam {
+    FloatParam::new(
+        "Env Amount",
+        octaves,
+        FloatRange::Linear {
+            min: -8.0,
+            max: 8.0,
+        },
+    )
+    .with_step_size(0.01)
+    .with_unit(" oct")
+    .with_value_to_string(formatters::v2s_f32_rounded(2))
+}
+
 /// A part of the whole, 0–1, shown as 0–100 %, starting at `value`.
 fn percent_param(name: &str, value: f32) -> FloatParam {
     FloatParam::new(name, value, FloatRange::Linear { min: 0.0, max: 1.0 })
@@ -324,6 +476,26 @@ impl SemlaParams {
             mix: self.mix.value() as f64,
             noise: self.noise.value() as f64,
             noise_mode: self.noise_mode.value().mode(),
+            envelope: self.envelope_settings(),
+        }
+    }
+}
+
+impl SemlaParams {
+    fn envelope_settings(&self) -> envelope::Settings {
+        let seconds = |param: &FloatParam| 10f64.powf(param.value() as f64);
+        envelope::Settings {
+            attack: seconds(&self.env_attack),
+            hold: self.env_hold.value() as f64,
+            decay: seconds(&self.env_decay),
+            sustain: self.env_sustain.value() as f64,
+            release: seconds(&self.env_release),
+            amount: self.env_amount.value() as f64,
+            velocity: self.env_velocity.value() as f64,
+            keytrack: self.keytrack.value() as f64,
+            trigger: self.env_trigger.value().trigger(),
+            threshold_db: self.env_threshold.value() as f64,
+            legato: self.env_legato.value(),
         }
     }
 }
@@ -351,6 +523,10 @@ pub struct Semla {
     /// The dry and the filtered signal, for the window.
     scope: Arc<Scope>,
     dry: DryDelay,
+    /// The envelope, for the window.
+    live: Arc<Live>,
+    /// The host's transport was running in the last block.
+    playing: bool,
 }
 
 impl Default for Semla {
@@ -369,6 +545,32 @@ impl Default for Semla {
                 buffer: [0.0; 128],
                 at: 0,
             },
+            live: Arc::new(Live::default()),
+            playing: false,
+        }
+    }
+}
+
+impl Semla {
+    /// A note or controller from the host, before the sample it is for.
+    fn note_event(&mut self, event: NoteEvent<()>) {
+        match event {
+            NoteEvent::NoteOn {
+                channel,
+                note,
+                velocity,
+                ..
+            } => self.engine.note_on(channel, note, velocity as f64),
+            // (CLAP's "every key", −1, arrives as 255.)
+            NoteEvent::NoteOff { note: 255, .. } | NoteEvent::Choke { note: 255, .. } => {
+                self.engine.all_notes_off()
+            }
+            NoteEvent::NoteOff { channel, note, .. } | NoteEvent::Choke { channel, note, .. } => {
+                self.engine.note_off(channel, note)
+            }
+            // All Sound Off and All Notes Off.
+            NoteEvent::MidiCC { cc: 120 | 123, .. } => self.engine.all_notes_off(),
+            _ => {}
         }
     }
 }
@@ -396,6 +598,7 @@ impl Plugin for Semla {
         editor::create(
             self.params.clone(),
             self.scope.clone(),
+            self.live.clone(),
             self.params.editor_state.clone(),
         )
     }
@@ -427,6 +630,7 @@ impl Plugin for Semla {
     fn reset(&mut self) {
         self.engine.set(self.params.settings());
         self.engine.reset();
+        self.live.publish(self.engine.modulator());
     }
 
     fn process(
@@ -449,7 +653,22 @@ impl Plugin for Semla {
             context.set_latency_samples(self.engine.latency());
         }
         let latency = self.engine.latency() as usize;
-        for mut frame in buffer.iter_samples() {
+        // The transport stopped: nothing held stays held (a note's end may never come).
+        let playing = context.transport().playing;
+        if self.playing && !playing {
+            self.engine.all_notes_off();
+        }
+        self.playing = playing;
+        // The notes, each before the very sample it is for.
+        let mut next_event = context.next_event();
+        for (i, mut frame) in buffer.iter_samples().enumerate() {
+            while let Some(event) = next_event {
+                if event.timing() as usize > i {
+                    break;
+                }
+                self.note_event(event);
+                next_event = context.next_event();
+            }
             let channels = frame.len();
             if channels == 0 {
                 continue;
@@ -469,8 +688,17 @@ impl Plugin for Semla {
             let dry = self.dry.process(0.5 * (left + right), latency);
             self.scope.push(dry, (0.5 * (out_left + out_right)) as f32);
         }
-        // Free noise sounds with no input: the host must not stop processing on a silent track.
-        if self.params.noise_mode.value() == NoiseModeParam::Free {
+        // (Any past the block's end: none, from a host that keeps to the rules.)
+        while let Some(event) = next_event {
+            self.note_event(event);
+            next_event = context.next_event();
+        }
+        self.live.publish(self.engine.modulator());
+        // Free noise sounds with no input, and an envelope must reach its end: the host must not
+        // stop processing on a silent track.
+        if self.params.noise_mode.value() == NoiseModeParam::Free
+            || self.engine.modulator().envelope().stage() != envelope::Stage::Idle
+        {
             ProcessStatus::KeepAlive
         } else {
             ProcessStatus::Normal
@@ -554,6 +782,59 @@ mod tests {
         assert_eq!(
             NoiseModeParam::ALL.map(|m| m.mode()),
             [NoiseMode::Follow, NoiseMode::Free]
+        );
+    }
+
+    /// The envelope's knobs: out of the sound in new instances, the times exactly logarithmic, and
+    /// their texts read back as the same time.
+    #[test]
+    fn the_envelopes_parameters() {
+        let params = SemlaParams::default();
+        let envelope = params.settings().envelope;
+        let default = envelope::Settings::default();
+        assert_eq!((envelope.amount, envelope.keytrack), (0.0, 0.0));
+        for (got, want) in [
+            (envelope.attack, default.attack),
+            (envelope.decay, default.decay),
+            (envelope.sustain, default.sustain),
+            (envelope.release, default.release),
+        ] {
+            assert!((got / want - 1.0).abs() < 1e-6, "{got} {want}");
+        }
+        let same = envelope::Settings {
+            attack: default.attack,
+            decay: default.decay,
+            sustain: default.sustain,
+            release: default.release,
+            ..envelope
+        };
+        assert_eq!(same, default);
+        for (param, min) in [
+            (&params.env_attack, 0.0005_f32),
+            (&params.env_decay, 0.001),
+            (&params.env_release, 0.001),
+        ] {
+            for i in 0..=10 {
+                let x = i as f32 / 10.0;
+                let seconds = 10f32.powf(param.preview_plain(x));
+                let want = min * (10.0 / min).powf(x);
+                assert!((seconds / want - 1.0).abs() < 1e-5, "{x}: {seconds} {want}");
+                let text = param.normalized_value_to_string(x, true);
+                let back = param.string_to_normalized_value(&text).unwrap();
+                assert!((back - x).abs() < 0.01, "{x}: {text} {back}");
+            }
+        }
+        let shown = |param: &FloatParam, x| param.normalized_value_to_string(x, true);
+        assert_eq!(shown(&params.env_attack, 0.0), "0.5 ms");
+        assert_eq!(shown(&params.env_attack, 1.0), "10.00 s");
+        assert_eq!(shown(&params.env_hold, 0.0), "0 ms");
+        assert_eq!(shown(&params.env_hold, 0.5), "125 ms");
+        assert_eq!(shown(&params.env_hold, 1.0), "2.00 s");
+        assert_eq!(params.env_amount.preview_plain(0.0), -8.0);
+        assert_eq!(params.env_amount.preview_plain(1.0), 8.0);
+        assert_eq!(
+            TriggerParam::ALL.map(|t| t.trigger()),
+            [Trigger::Note, Trigger::Audio]
         );
     }
 

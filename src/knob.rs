@@ -4,6 +4,10 @@
 //! - mouse wheel moves one step (the parameter's own stepping, if it has one)
 //! - double click resets to the default
 //!
+//! A knob can be off ([`Look::enabled`]): dimmed, and deaf to the mouse. And it can show where the
+//! value really is when something in the plugin moves it ([`Look::effective`]): a blue ring outside
+//! the value's arc, from the knob's value to there.
+//!
 //! Every change goes through [`ParamSetter`] with begin/set/end, so the host sees a gesture and can
 //! record automation. The knob always draws the parameter's current (possibly automated) value.
 //!
@@ -14,7 +18,7 @@ use nih_plug_egui::egui::{self, Align2, FontId, Id, Pos2, Rect, Sense, Shape, St
 use std::f32::consts::PI;
 
 use crate::theme::{
-    KNOB_ARC as ARC, KNOB_BODY as BODY, KNOB_POINTER as POINTER, KNOB_RING as RING,
+    BLUE, DIM_TEXT, KNOB_ARC as ARC, KNOB_BODY as BODY, KNOB_POINTER as POINTER, KNOB_RING as RING,
     KNOB_TRACK as TRACK, TEXT,
 };
 
@@ -41,6 +45,27 @@ const FINE_FACTOR: f32 = 10.0;
 /// Height of a knob with its name and value, at scale 1.
 pub const HEIGHT: f32 = 2.0 * (LABEL_HEIGHT + LABEL_GAP + TICK_OUTER);
 
+/// The effective value's ring, over the ticks.
+const RING_RADIUS: f32 = DIAMETER / 2.0 + 6.0;
+const RING_WIDTH: f32 = 2.5;
+
+/// How a knob is shown, besides its value.
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    pub enabled: bool,
+    /// The value in effect (normalized), where it isn't the knob's own.
+    pub effective: Option<f32>,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            enabled: true,
+            effective: None,
+        }
+    }
+}
+
 /// Draw a knob for `param` centred horizontally in `rect`, name above, value below, with every
 /// size multiplied by `scale`.
 pub fn knob<P: Param>(
@@ -50,6 +75,7 @@ pub fn knob<P: Param>(
     name: &str,
     param: &P,
     setter: &ParamSetter,
+    look: Look,
 ) {
     let center = Pos2::new(
         rect.center().x,
@@ -57,9 +83,22 @@ pub fn knob<P: Param>(
     );
     let hit = Rect::from_center_size(center, Vec2::splat(2.0 * TICK_OUTER * scale));
     let id = Id::new(("knob", name));
-    let response = ui.interact(hit, id, Sense::click_and_drag());
+    let response = ui.interact(
+        hit,
+        id,
+        if look.enabled {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        },
+    );
 
-    if response.double_clicked() {
+    if !look.enabled {
+        // (Switched off in the middle of a drag: the gesture ends.)
+        if ui.memory_mut(|m| m.data.remove_temp::<f32>(id)).is_some() {
+            setter.end_set_parameter(param);
+        }
+    } else if response.double_clicked() {
         setter.begin_set_parameter(param);
         setter.set_parameter(param, param.default_plain_value());
         setter.end_set_parameter(param);
@@ -102,10 +141,23 @@ pub fn knob<P: Param>(
         }
     }
 
-    paint(ui, rect, center, scale, name, param);
+    paint(ui, rect, center, scale, name, param, look);
 }
 
-fn paint<P: Param>(ui: &egui::Ui, rect: Rect, center: Pos2, scale: f32, name: &str, param: &P) {
+fn paint<P: Param>(
+    ui: &egui::Ui,
+    rect: Rect,
+    center: Pos2,
+    scale: f32,
+    name: &str,
+    param: &P,
+    look: Look,
+) {
+    let (arc_colour, pointer, text) = if look.enabled {
+        (ARC, POINTER, TEXT)
+    } else {
+        (RING, RING, DIM_TEXT)
+    };
     let painter = ui.painter();
     let radius = DIAMETER / 2.0 * scale;
     // Angle measured clockwise from 12 o'clock.
@@ -130,19 +182,29 @@ fn paint<P: Param>(ui: &egui::Ui, rect: Rect, center: Pos2, scale: f32, name: &s
 
     // The value arc: the whole sweep unlit, then lit from the minimum up to the value.
     let value = param.modulated_normalized_value();
-    let arc = |from: f32, to: f32, color| {
+    let arc = |from: f32, to: f32, radius: f32, width: f32, color| {
         let segments = ((ARC_SEGMENTS as f32 * (to - from)).ceil() as usize).max(1);
         let points: Vec<Pos2> = (0..=segments)
             .map(|i| {
                 let t = from + (to - from) * i as f32 / segments as f32;
-                point(angle_of(t), ARC_RADIUS * scale)
+                point(angle_of(t), radius * scale)
             })
             .collect();
-        painter.add(Shape::line(points, Stroke::new(ARC_WIDTH * scale, color)));
+        painter.add(Shape::line(points, Stroke::new(width * scale, color)));
     };
-    arc(0.0, 1.0, TRACK);
+    arc(0.0, 1.0, ARC_RADIUS, ARC_WIDTH, TRACK);
     if value > 0.0 {
-        arc(0.0, value.min(1.0), ARC);
+        arc(0.0, value.min(1.0), ARC_RADIUS, ARC_WIDTH, arc_colour);
+    }
+    if let Some(effective) = look.effective.filter(|e| (e - value).abs() > 1e-4) {
+        let effective = effective.clamp(0.0, 1.0);
+        let (from, to) = (value.min(effective), value.max(effective));
+        arc(from, to, RING_RADIUS, RING_WIDTH, BLUE);
+        painter.circle_filled(
+            point(angle_of(effective), RING_RADIUS * scale),
+            RING_WIDTH * scale,
+            BLUE,
+        );
     }
 
     painter.circle(center, radius, BODY, Stroke::new(scale, RING));
@@ -151,22 +213,22 @@ fn paint<P: Param>(ui: &egui::Ui, rect: Rect, center: Pos2, scale: f32, name: &s
             point(angle_of(value), radius * 0.3),
             point(angle_of(value), radius - 4.0 * scale),
         ],
-        Stroke::new(2.5 * scale, POINTER),
+        Stroke::new(2.5 * scale, pointer),
     );
 
     let font = FontId::proportional(LABEL_FONT_SIZE * scale);
-    painter.text(
-        Pos2::new(rect.center().x, rect.top()),
-        Align2::CENTER_TOP,
-        name,
-        font.clone(),
-        TEXT,
-    );
-    painter.text(
-        Pos2::new(rect.center().x, center.y + (TICK_OUTER + LABEL_GAP) * scale),
-        Align2::CENTER_TOP,
-        param.normalized_value_to_string(value, true),
-        font,
-        TEXT,
-    );
+    let shown = param.normalized_value_to_string(value, true);
+    for (label, top) in [
+        (name, rect.top()),
+        (&shown, center.y + (TICK_OUTER + LABEL_GAP) * scale),
+    ] {
+        let drawn = painter.text(
+            Pos2::new(rect.center().x, top),
+            Align2::CENTER_TOP,
+            label,
+            font.clone(),
+            text,
+        );
+        crate::widgets::log_text(label, rect, drawn, false);
+    }
 }

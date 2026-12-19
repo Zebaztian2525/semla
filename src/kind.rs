@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub enum Kind {
-    /// Stereo audio in and out: Semla.
+    /// Stereo audio in and out, and notes in (for the filter envelope): Semla.
     Effect,
     /// Notes in, stereo audio out (from the template; not used by Semla).
     Instrument,
@@ -50,7 +50,8 @@ impl Kind {
 
     pub const fn midi_input(self) -> MidiConfig {
         match self {
-            Kind::Effect => MidiConfig::None,
+            // With the controllers: All Notes Off is one.
+            Kind::Effect => MidiConfig::MidiCCs,
             Kind::Instrument | Kind::NoteFx => MidiConfig::Basic,
         }
     }
@@ -95,7 +96,7 @@ mod tests {
             let notes_out = kind.midi_output() != MidiConfig::None;
             let main = kind.clap_features()[0];
             let expected = match kind {
-                Kind::Effect => (true, true, false, false, ClapFeature::AudioEffect),
+                Kind::Effect => (true, true, true, false, ClapFeature::AudioEffect),
                 Kind::Instrument => (false, true, true, false, ClapFeature::Instrument),
                 Kind::NoteFx => (false, false, true, true, ClapFeature::NoteEffect),
             };

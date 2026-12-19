@@ -3,22 +3,25 @@
 //! Follow / Free; the Drive, Character, Mix and Output knobs; the model and the oversampling), and
 //! beside it the RESPONSE panel, the
 //! filter's low-level frequency response, over the SCOPE panel: an oscilloscope of the output
-//! over the input, and under it the input's pitch and the levels.
+//! over the input, and under it the input's pitch and the levels. Along the bottom the ENVELOPE
+//! panel: the envelope's shape with a dot where it is now, its knobs, and what starts it.
 //!
 //! The window can be resized from its bottom-right corner. Everything is laid out for
 //! [`WIDTH`] × [`HEIGHT`] and scaled with the window: sizes, gaps and text follow the smaller of
 //! the width and height ratios, `s`. A new panel: [`panel`] gives the room inside it.
 
-use crate::engine::effective_factor;
+use crate::engine::{effective_factor, modulated_cutoff};
+use crate::envelope::{attack_level, fall_level, Stage};
 use crate::i18n::{self, t, Lang};
 use crate::kind::{Kind, KIND};
-use crate::knob::{self, knob};
+use crate::knob::{self, knob, Look};
+use crate::live::{Live, Snapshot};
 use crate::response::Curve;
 use crate::scope::Scope;
 use crate::theme::{
     BACKGROUND, BLUE, BORDER, BUTTON_HOVER, DIM_TEXT, FIELD, ORANGE, ORANGE_DIM, PANEL, TEXT,
 };
-use crate::{ModelParam, NoiseModeParam, OversamplingParam, SemlaParams};
+use crate::{ModelParam, NoiseModeParam, OversamplingParam, SemlaParams, TriggerParam};
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2,
@@ -29,10 +32,10 @@ use std::sync::Arc;
 
 /// Start size, and the size every layout constant below is designed for (scale 1).
 pub const WIDTH: u32 = 860;
-pub const HEIGHT: u32 = 420;
+pub const HEIGHT: u32 = 560;
 /// The smallest the window can be made (scale 0.75).
 const MIN_WIDTH: f32 = 645.0;
-const MIN_HEIGHT: f32 = 315.0;
+const MIN_HEIGHT: f32 = 420.0;
 
 const CORNER_RADIUS: u8 = 3;
 /// Space around the panels, and between them.
@@ -67,6 +70,16 @@ const RESPONSE_LOW_HZ: f64 = 20.0;
 const RESPONSE_HIGH_HZ: f64 = 20_000.0;
 const RESPONSE_GRID_HZ: [(f64, &str); 3] = [(100.0, "100"), (1000.0, "1k"), (10_000.0, "10k")];
 const RESPONSE_POINTS: usize = 240;
+/// The ENVELOPE panel: its height, the graph's width and the gaps beside it, each knob's width, and
+/// the trigger column's (between the knobs and Threshold).
+const ENVELOPE_PANEL_HEIGHT: f32 = 132.0;
+const ENVELOPE_GRAPH_WIDTH: f32 = 124.0;
+const ENVELOPE_GAP: f32 = 4.0;
+const ENVELOPE_KNOB_WIDTH: f32 = 65.0;
+const TRIGGER_WIDTH: f32 = 94.0;
+/// The graph: the least part of its width a stage has, and the points a curve is drawn with.
+const STAGE_MIN_WIDTH: f32 = 0.03;
+const STAGE_POINTS: usize = 24;
 /// The meter line under the scope, and the gap above it.
 const METER_HEIGHT: f32 = 16.0;
 const METER_GAP: f32 = 6.0;
@@ -134,6 +147,7 @@ impl Default for EditorUi {
 pub fn create(
     params: Arc<SemlaParams>,
     scope: Arc<Scope>,
+    live: Arc<Live>,
     egui_state: Arc<EguiState>,
 ) -> Option<Box<dyn Editor>> {
     create_egui_editor(
@@ -150,7 +164,15 @@ pub fn create(
             ResizableWindow::new("semla-window")
                 .min_size(Vec2::new(MIN_WIDTH, MIN_HEIGHT))
                 .show(ctx, &egui_state, |ui| {
-                    draw_editor(ui, &params, &scope, setter, KIND, editor_ui);
+                    draw_editor(
+                        ui,
+                        &params,
+                        &scope,
+                        live.snapshot(),
+                        setter,
+                        KIND,
+                        editor_ui,
+                    );
                 });
             // The scope moves: draw again next frame.
             ctx.request_repaint();
@@ -163,6 +185,7 @@ pub(crate) fn draw_editor(
     ui: &mut egui::Ui,
     params: &SemlaParams,
     scope: &Scope,
+    live: Snapshot,
     setter: &ParamSetter,
     kind: Kind,
     editor_ui: &mut EditorUi,
@@ -176,17 +199,29 @@ pub(crate) fn draw_editor(
     let title = area.with_max_y(area.top() + PANEL_HEADER * s);
     title_strip(ui, title, s, kind);
 
-    let below = area.with_min_y(title.bottom() + PANEL_GAP * s);
+    let envelope_panel = area.with_min_y(area.bottom() - ENVELOPE_PANEL_HEIGHT * s);
+    let below = Rect::from_min_max(
+        Pos2::new(area.left(), title.bottom() + PANEL_GAP * s),
+        Pos2::new(area.right(), envelope_panel.top() - PANEL_GAP * s),
+    );
     let filter_panel = below.with_max_x(below.left() + FILTER_PANEL_WIDTH * s);
     let right = below.with_min_x(filter_panel.right() + PANEL_GAP * s);
     let response_panel = right.with_max_y(right.top() + RESPONSE_PANEL_HEIGHT * s);
     let scope_panel = right.with_min_y(response_panel.bottom() + PANEL_GAP * s);
 
     let filter = panel(ui, filter_panel, s, t().filter_panel);
-    filter_controls(ui, filter, s, params, setter);
+    filter_controls(ui, filter, s, params, live.octaves, setter);
 
     let response = panel(ui, response_panel, s, t().response_panel);
-    draw_response(ui, response, s, &curve_of(params, scope.sample_rate()));
+    draw_response(
+        ui,
+        response,
+        s,
+        &curve_of(params, scope.sample_rate(), live.octaves),
+    );
+
+    let envelope = panel(ui, envelope_panel, s, t().envelope_panel);
+    envelope_controls(ui, envelope, s, params, live, setter);
 
     let inside = panel(ui, scope_panel, s, t().scope_panel);
     measure(ui, scope, editor_ui);
@@ -201,13 +236,14 @@ pub(crate) fn draw_editor(
 }
 
 /// The filter's knobs (Cutoff, Resonance, Mode) and Noise in a row, the BP switch under Mode and
-/// Follow / Free under Noise; the level's knobs (Drive, Character, Mix, Output) under them; then the model and the oversampling, each under
-/// a caption.
+/// Follow / Free under Noise; the level's knobs (Drive, Character, Mix, Output) under them; then the
+/// model and the oversampling, each under a caption. `octaves`: what moves the cutoff now.
 fn filter_controls(
     ui: &mut egui::Ui,
     room: Rect,
     s: f32,
     params: &SemlaParams,
+    octaves: f32,
     setter: &ParamSetter,
 ) {
     let height = 2.0 * knob::HEIGHT
@@ -225,7 +261,15 @@ fn filter_controls(
                 Pos2::new(room.left() + i as f32 * each, top),
                 Vec2::new(each, knob::HEIGHT * s),
             );
-            param.draw(ui, rect, s, name, setter);
+            // The cutoff's knob shows where the cutoff is.
+            let look = Look {
+                effective: (name == "Cutoff").then(|| {
+                    let hz = effective_cutoff(params, octaves) as f32;
+                    params.cutoff.preview_normalized(hz)
+                }),
+                ..Look::default()
+            };
+            param.draw(ui, rect, s, name, setter, look);
             crate::help::tip_at(ui, rect, name, tip);
         }
     };
@@ -340,21 +384,266 @@ fn filter_controls(
 
 /// A knob's parameter, whatever its type (the knob is generic over it).
 trait KnobParam {
-    fn draw(&self, ui: &mut egui::Ui, rect: Rect, s: f32, name: &str, setter: &ParamSetter);
+    fn draw(
+        &self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        s: f32,
+        name: &str,
+        setter: &ParamSetter,
+        look: Look,
+    );
 }
 
 impl<P: Param> KnobParam for P {
-    fn draw(&self, ui: &mut egui::Ui, rect: Rect, s: f32, name: &str, setter: &ParamSetter) {
-        knob(ui, rect, s, name, self, setter);
+    fn draw(
+        &self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        s: f32,
+        name: &str,
+        setter: &ParamSetter,
+        look: Look,
+    ) {
+        knob(ui, rect, s, name, self, setter, look);
     }
 }
 
-/// The curve the RESPONSE panel shows for the parameters as they are, at the rate the filter
-/// runs at.
-fn curve_of(params: &SemlaParams, sample_rate: f32) -> Curve {
+/// The ENVELOPE panel: the graph, the five stages' knobs, how much it does and to which notes, what
+/// starts it (Note / Audio, Legato under them), and Threshold. What the trigger chosen doesn't use
+/// is dimmed, and its tip says so.
+fn envelope_controls(
+    ui: &mut egui::Ui,
+    room: Rect,
+    s: f32,
+    params: &SemlaParams,
+    live: Snapshot,
+    setter: &ParamSetter,
+) {
+    let audio = params.env_trigger.value() == TriggerParam::Audio;
+    let top = room.center().y - knob::HEIGHT * s / 2.0;
+    let row = Rect::from_min_size(
+        Pos2::new(room.left(), top),
+        Vec2::new(room.width(), knob::HEIGHT * s),
+    );
+    let graph = row.with_max_x(row.left() + ENVELOPE_GRAPH_WIDTH * s);
+    draw_envelope(ui, graph, s, params, live);
+
+    let mut x = graph.right() + ENVELOPE_GAP * s;
+    let knob_at = |ui: &mut egui::Ui, x: f32, name, param: &dyn KnobParam, tip, enabled| {
+        let rect = Rect::from_min_size(
+            Pos2::new(x, top),
+            Vec2::new(ENVELOPE_KNOB_WIDTH * s, knob::HEIGHT * s),
+        );
+        let look = Look {
+            enabled,
+            ..Look::default()
+        };
+        param.draw(ui, rect, s, name, setter, look);
+        crate::help::tip_at(ui, rect, name, tip);
+    };
+    let only_note = |tip| if audio { t().only_note_tip } else { tip };
+    let knobs: [(&str, &dyn KnobParam, &str, bool); 8] = [
+        ("Attack", &params.env_attack, t().attack_tip, true),
+        ("Hold", &params.env_hold, t().hold_tip, true),
+        ("Decay", &params.env_decay, t().decay_tip, true),
+        ("Sustain", &params.env_sustain, t().sustain_tip, true),
+        ("Release", &params.env_release, t().release_tip, true),
+        ("Env Amount", &params.env_amount, t().amount_tip, true),
+        (
+            "Velocity",
+            &params.env_velocity,
+            only_note(t().velocity_tip),
+            !audio,
+        ),
+        (
+            "Keytrack",
+            &params.keytrack,
+            only_note(t().keytrack_tip),
+            !audio,
+        ),
+    ];
+    for (name, param, tip, enabled) in knobs {
+        knob_at(ui, x, name, param, tip, enabled);
+        x += ENVELOPE_KNOB_WIDTH * s;
+    }
+
+    // What starts it, under its caption, and Legato.
+    let column = Rect::from_min_size(
+        Pos2::new(x + ENVELOPE_GAP * s, top),
+        Vec2::new(TRIGGER_WIDTH * s, knob::HEIGHT * s),
+    );
+    let caption_room = column.with_max_y(column.top() + CAPTION_HEIGHT * s);
+    let drawn = ui.painter().text(
+        caption_room.left_center(),
+        Align2::LEFT_CENTER,
+        t().trigger,
+        FontId::proportional(BUTTON_FONT_SIZE * s),
+        DIM_TEXT,
+    );
+    crate::widgets::log_text(t().trigger, caption_room, drawn, false);
+    let buttons = Rect::from_min_size(
+        Pos2::new(column.left(), caption_room.bottom()),
+        Vec2::new(column.width(), BUTTON_HEIGHT * s),
+    );
+    choices(
+        ui,
+        s,
+        buttons,
+        "trigger",
+        &TriggerParam::ALL,
+        &t().triggers,
+        &params.env_trigger,
+        setter,
+        t().trigger_tip,
+        None,
+    );
+    let legato = buttons.translate(Vec2::new(0.0, (BUTTON_HEIGHT + BP_TO_KNOBS) * s));
+    let on = params.env_legato.value();
+    if crate::widgets::text_button(ui, s, "legato", legato, t().legato, on && !audio, !audio) {
+        setter.begin_set_parameter(&params.env_legato);
+        setter.set_parameter(&params.env_legato, !on);
+        setter.end_set_parameter(&params.env_legato);
+    }
+    crate::help::tip_at(ui, legato, "legato", only_note(t().legato_tip));
+
+    let threshold_tip = if audio {
+        t().threshold_tip
+    } else {
+        t().only_audio_tip
+    };
+    knob_at(
+        ui,
+        column.right() + ENVELOPE_GAP * s,
+        "Threshold",
+        &params.env_threshold,
+        threshold_tip,
+        audio,
+    );
+}
+
+/// Where each stage of the graph begins and the last one ends, as parts of its width: attack, hold,
+/// decay, sustain, release. A stage is as wide as its knob is turned up (at least a little; a Hold of
+/// 0 nothing), so that 1 ms and 10 s fit in the same picture.
+fn stage_edges(params: &SemlaParams) -> [f32; 6] {
+    let least = |knob: f32| STAGE_MIN_WIDTH + (0.2 - STAGE_MIN_WIDTH) * knob;
+    let hold = params.env_hold.modulated_normalized_value();
+    let widths = [
+        least(params.env_attack.modulated_normalized_value()),
+        if hold > 0.0 { least(hold) } else { 0.0 },
+        1.4 * least(params.env_decay.modulated_normalized_value()),
+        0.0,
+        1.4 * least(params.env_release.modulated_normalized_value()),
+    ];
+    // Sustain, which has no time, gets what is left.
+    let mut edges = [0.0; 6];
+    for (i, width) in widths.into_iter().enumerate() {
+        let width = if i == 3 {
+            1.0 - widths.iter().sum::<f32>()
+        } else {
+            width
+        };
+        edges[i + 1] = edges[i] + width;
+    }
+    edges
+}
+
+/// The envelope's level at part `at` of `stage`, for a full envelope (released from Sustain).
+fn stage_level(stage: Stage, at: f32, sustain: f32) -> f32 {
+    let at = at as f64;
+    match stage {
+        Stage::Idle => 0.0,
+        Stage::Attack => attack_level(at) as f32,
+        Stage::Hold => 1.0,
+        Stage::Decay => sustain + (1.0 - sustain) * fall_level(at) as f32,
+        Stage::Sustain => sustain,
+        Stage::Release => sustain * fall_level(at) as f32,
+    }
+}
+
+/// Where the dot is in the graph, as parts of its width and height (0: the bottom).
+fn envelope_dot(params: &SemlaParams, live: Snapshot) -> (f32, f32) {
+    let edges = stage_edges(params);
+    let (stage, at) = match live.stage {
+        Stage::Idle => return (0.0, 0.0),
+        Stage::Attack => (0, live.progress),
+        Stage::Hold => (1, live.progress),
+        Stage::Decay => (2, live.progress),
+        Stage::Sustain => (3, 0.5),
+        Stage::Release => (4, live.progress),
+    };
+    (
+        edges[stage] + at * (edges[stage + 1] - edges[stage]),
+        live.level,
+    )
+}
+
+/// The envelope's shape in `rect`, with a dot where it is now.
+fn draw_envelope(ui: &egui::Ui, rect: Rect, s: f32, params: &SemlaParams, live: Snapshot) {
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        corner_radius(s),
+        BACKGROUND,
+        Stroke::new(1.0_f32, BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let plot = rect.shrink(8.0 * s);
+    let point = |x: f32, y: f32| {
+        Pos2::new(
+            plot.left() + x * plot.width(),
+            plot.bottom() - y * plot.height(),
+        )
+    };
+    for y in [0.0, 0.5, 1.0] {
+        let colour = if y == 0.0 { BORDER } else { FIELD };
+        painter.hline(
+            plot.x_range(),
+            point(0.0, y).y,
+            Stroke::new(1.0_f32, colour),
+        );
+    }
+    let edges = stage_edges(params);
+    let sustain = params.env_sustain.value();
+    let stages = [
+        Stage::Attack,
+        Stage::Hold,
+        Stage::Decay,
+        Stage::Sustain,
+        Stage::Release,
+    ];
+    let mut points = Vec::with_capacity(stages.len() * (STAGE_POINTS + 1));
+    for (i, stage) in stages.into_iter().enumerate() {
+        for j in 0..=STAGE_POINTS {
+            let at = j as f32 / STAGE_POINTS as f32;
+            points.push(point(
+                edges[i] + at * (edges[i + 1] - edges[i]),
+                stage_level(stage, at, sustain),
+            ));
+        }
+    }
+    painter.add(Shape::line(points, Stroke::new(OUT_WIDTH * s, ORANGE)));
+    let (x, y) = envelope_dot(params, live);
+    let colour = if live.stage == Stage::Idle {
+        DIM_TEXT
+    } else {
+        BLUE
+    };
+    painter.circle_filled(point(x, y), 3.5 * s, colour);
+    crate::help::tip_at(ui, rect, "envelope", t().envelope_tip);
+}
+
+/// The cutoff in effect: the knob's, moved by `octaves`.
+fn effective_cutoff(params: &SemlaParams, octaves: f32) -> f64 {
+    modulated_cutoff(params.cutoff.value() as f64, octaves as f64)
+}
+
+/// The curve the RESPONSE panel shows for the parameters as they are and the cutoff moved by
+/// `octaves`, at the rate the filter runs at.
+fn curve_of(params: &SemlaParams, sample_rate: f32, octaves: f32) -> Curve {
     Curve {
         model: params.model.value().model(),
-        cutoff: params.cutoff.value() as f64,
+        cutoff: effective_cutoff(params, octaves),
         resonance: params.resonance.value() as f64,
         mode: params.mode.value() as f64,
         bp: params.bp.value(),
@@ -887,9 +1176,13 @@ mod tests {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ctx, |ui| {
-                    draw_editor(ui, params, scope, &setter, kind, &mut editor_ui)
+                    draw_editor(ui, params, scope, at_rest(), &setter, kind, &mut editor_ui)
                 });
         });
+    }
+
+    fn at_rest() -> Snapshot {
+        Live::default().snapshot()
     }
 
     fn full() -> Vec2 {
@@ -963,12 +1256,28 @@ mod tests {
             noise_mode: EnumParam::new("Noise Mode", NoiseModeParam::Free),
             ..SemlaParams::default()
         };
-        let params = [SemlaParams::default(), ota_at_1x(), noisy];
+        // The envelope's knobs at their longest texts, with the trigger Audio (Threshold on, and
+        // Velocity, Keytrack and Legato dimmed).
+        let wide = SemlaParams {
+            env_attack: crate::time_param("Attack", 10.0, 0.0005),
+            env_hold: crate::hold_param(0.999),
+            env_decay: crate::time_param("Decay", 10.0, 0.001),
+            env_sustain: crate::percent_param("Sustain", 1.0),
+            env_release: crate::time_param("Release", 0.888, 0.001),
+            env_amount: crate::amount_param(-7.88),
+            env_velocity: crate::percent_param("Velocity", 1.0),
+            keytrack: crate::percent_param("Keytrack", 1.0),
+            env_trigger: EnumParam::new("Trigger", TriggerParam::Audio),
+            env_threshold: crate::decibel_param("Threshold", -48.8, -60.0, 0.0),
+            ..SemlaParams::default()
+        };
+        let params = [SemlaParams::default(), ota_at_1x(), noisy, wide];
         for (scope, params) in [
             (Scope::default(), &params[0]),
             (playing_scope(2000.0, 0.9), &params[0]),
             (Scope::default(), &params[1]),
             (Scope::default(), &params[2]),
+            (Scope::default(), &params[3]),
         ] {
             for lang in Lang::ALL {
                 for kind in Kind::ALL {
@@ -1173,12 +1482,126 @@ mod tests {
             ..SemlaParams::default()
         };
         assert_eq!(
-            curve_of(&half, 48_000.0),
+            curve_of(&half, 48_000.0, 0.0),
             Curve {
                 mix: 0.5,
-                ..curve_of(&params, 48_000.0)
+                ..curve_of(&params, 48_000.0, 0.0)
             }
         );
+    }
+
+    /// The envelope's controls set their parameters; with the trigger Note Threshold is off (its tip
+    /// says why), with Audio it is on and Velocity, Keytrack and Legato are off.
+    #[test]
+    fn the_envelopes_controls_follow_the_trigger() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let scope = Scope::default();
+        let taken = || crate::preview::SET.with(|set| std::mem::take(&mut *set.borrow_mut()));
+        let with = |trigger| SemlaParams {
+            env_trigger: EnumParam::new("Trigger", trigger),
+            ..SemlaParams::default()
+        };
+        // A wheel notch over a knob.
+        let wheel = |params: &SemlaParams, name: &'static str| {
+            let pos = ctx
+                .read_response(Id::new(("knob", name)))
+                .expect("the knob")
+                .rect
+                .center();
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, 1.0),
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = vec![egui::Event::PointerMoved(pos)];
+            frame(&ctx, params, &scope, KIND, full(), events, 0.0);
+            frame(&ctx, params, &scope, KIND, full(), vec![wheel], 0.0);
+            taken().len()
+        };
+        for (trigger, on, off) in [
+            (
+                TriggerParam::Note,
+                &["Attack", "Env Amount", "Velocity", "Keytrack"][..],
+                &["Threshold"][..],
+            ),
+            (
+                TriggerParam::Audio,
+                &["Hold", "Decay", "Sustain", "Release", "Threshold"],
+                &["Velocity", "Keytrack"],
+            ),
+        ] {
+            let params = with(trigger);
+            frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+            taken();
+            for name in on {
+                assert_eq!(wheel(&params, name), 1, "{trigger:?} {name}");
+            }
+            for name in off {
+                assert_eq!(wheel(&params, name), 0, "{trigger:?} {name}");
+            }
+            click(&ctx, &params, &scope, Id::new("legato"));
+            let legato = taken();
+            match trigger {
+                TriggerParam::Note => assert_eq!(legato, [("Legato".to_owned(), 1.0)]),
+                TriggerParam::Audio => assert_eq!(legato, []),
+            }
+        }
+        let params = with(TriggerParam::Note);
+        click(&ctx, &params, &scope, Id::new(("trigger", 1)));
+        assert_eq!(taken(), [("Trigger".to_owned(), 1.0)]);
+    }
+
+    /// The graph: the stages fill it in order whatever the knobs are; and the dot of a full
+    /// envelope is on the curve, at every stage.
+    #[test]
+    fn the_envelopes_dot_is_on_its_curve() {
+        for (attack, hold, time) in [(0.0005, 0.0, 0.001), (0.001, 0.0, 0.3), (10.0, 2.0, 10.0)] {
+            let params = SemlaParams {
+                env_attack: crate::time_param("Attack", attack, 0.0005),
+                env_hold: crate::hold_param(hold),
+                env_decay: crate::time_param("Decay", time, 0.001),
+                env_release: crate::time_param("Release", time, 0.001),
+                ..SemlaParams::default()
+            };
+            let edges = stage_edges(&params);
+            assert!(edges.windows(2).all(|w| w[1] >= w[0]), "{edges:?}");
+            assert!(edges[4] - edges[3] > 0.02, "room for Sustain: {edges:?}");
+            assert_eq!(edges[0], 0.0);
+            assert!((edges[5] - 1.0).abs() < 1e-5);
+            for (i, stage) in [
+                Stage::Attack,
+                Stage::Hold,
+                Stage::Decay,
+                Stage::Sustain,
+                Stage::Release,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let level = stage_level(stage, 0.5, 0.2);
+                let live = Snapshot {
+                    stage,
+                    progress: 0.5,
+                    level,
+                    octaves: 0.0,
+                };
+                let (x, y) = envelope_dot(&params, live);
+                assert!((x - 0.5 * (edges[i] + edges[i + 1])).abs() < 1e-5);
+                assert_eq!(y, level);
+            }
+        }
+        assert_eq!(envelope_dot(&SemlaParams::default(), at_rest()), (0.0, 0.0));
+    }
+
+    /// The curve and the Cutoff knob's ring are at the cutoff in effect.
+    #[test]
+    fn the_curve_follows_the_modulated_cutoff() {
+        let params = SemlaParams::default();
+        assert_eq!(curve_of(&params, 48_000.0, 0.0).cutoff, 1000.0);
+        assert_eq!(curve_of(&params, 48_000.0, 2.0).cutoff, 4000.0);
+        assert_eq!(curve_of(&params, 48_000.0, 8.0).cutoff, 20_000.0);
+        assert_eq!(curve_of(&params, 48_000.0, -8.0).cutoff, 20.0);
     }
 
     /// In the OTA model 1× is locked: its button does nothing and says why; 2× still sets the
@@ -1265,14 +1688,24 @@ mod tests {
     }
 
     /// The editor as a picture, for the README and the manual: `target/manual/overview.ppm`, with
-    /// a 110 Hz saw through the low-pass at 800 Hz, resonance 0.8, OTA, Drive +6 dB, 2×. Run
+    /// a 110 Hz saw through the low-pass at 800 Hz (400 Hz, the envelope an octave up), resonance 0.8, OTA, Drive +6 dB, 2×. Run
     /// `cargo test render_manual_images -- --ignored`, then make a PNG with
-    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 860 420 1`.
+    /// `python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 860 560 1`.
     #[test]
     #[ignore]
     fn render_manual_images() {
         i18n::set_lang(Lang::En);
-        let params = SemlaParams::at(800.0, 0.8, 6.0);
+        let params = SemlaParams {
+            env_amount: crate::amount_param(3.0),
+            ..SemlaParams::at(400.0, 0.8, 6.0)
+        };
+        // A note a moment ago: the envelope on its way down, the cutoff an octave up (800 Hz).
+        let live = Snapshot {
+            stage: Stage::Decay,
+            progress: 0.26,
+            level: 1.0 / 3.0,
+            octaves: 1.0,
+        };
         let host = crate::preview::NoHost;
         let setter = ParamSetter::new(&host);
         let scope = playing_scope(800.0, 0.8);
@@ -1280,7 +1713,7 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/manual/overview.ppm");
         crate::preview::render(WIDTH, HEIGHT, visuals(), fonts(), &path, |ui| {
-            draw_editor(ui, &params, &scope, &setter, KIND, &mut editor_ui)
+            draw_editor(ui, &params, &scope, live, &setter, KIND, &mut editor_ui)
         });
     }
 }

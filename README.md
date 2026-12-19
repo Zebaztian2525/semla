@@ -15,6 +15,8 @@ notch from the same filter, with an oscilloscope of what it does in its window.
 - Mix (dry/wet), the dry signal delayed as the filtered one so the two stay in phase
 - Noise into the filter, following the input's level (Follow) or constant (Free): with a high
   resonance the filter sings by itself
+- A filter envelope (AHDSR, analog curves), from −8 to +8 octaves on the cutoff, started by notes
+  (sample-accurate, with velocity, keytrack and legato) or by hits in the sound
 - Two models of the filter, both zero-delay-feedback (TPT) state-variable filters:
   - **OTA**: the saturation at the integrators' inputs, as in the circuit, solved per sample
   - **Clean**: tanh on the integrators' states, ported sample for sample from

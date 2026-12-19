@@ -105,6 +105,7 @@ pub struct Text {
     pub filter_panel: &'static str,
     pub scope_panel: &'static str,
     pub response_panel: &'static str,
+    pub envelope_panel: &'static str,
     /// The kinds of plugin, at the top left.
     pub effect: &'static str,
     pub instrument: &'static str,
@@ -115,6 +116,10 @@ pub struct Text {
     pub response_legend: &'static str,
     /// The noise's mode: following the input, or free.
     pub noise_modes: [&'static str; 2],
+    /// What starts the envelope (a note, or the sound), with its caption, and the Legato switch.
+    pub trigger: &'static str,
+    pub triggers: [&'static str; 2],
+    pub legato: &'static str,
     /// The model buttons (Clean, OTA) and the oversampling buttons, with their captions.
     pub model: &'static str,
     pub models: [&'static str; 2],
@@ -141,6 +146,21 @@ pub struct Text {
     pub noise_tip: &'static str,
     pub noise_mode_tip: &'static str,
     pub model_tip: &'static str,
+    pub attack_tip: &'static str,
+    pub hold_tip: &'static str,
+    pub decay_tip: &'static str,
+    pub sustain_tip: &'static str,
+    pub release_tip: &'static str,
+    pub amount_tip: &'static str,
+    pub velocity_tip: &'static str,
+    pub keytrack_tip: &'static str,
+    pub trigger_tip: &'static str,
+    pub threshold_tip: &'static str,
+    pub legato_tip: &'static str,
+    /// Velocity, Keytrack and Legato with the trigger Audio, and Threshold with Note.
+    pub only_note_tip: &'static str,
+    pub only_audio_tip: &'static str,
+    pub envelope_tip: &'static str,
     pub oversampling_tip: &'static str,
     /// The 1× button while the model is OTA (which runs at 2× at least).
     pub oversampling_ota_tip: &'static str,
@@ -154,6 +174,7 @@ pub static EN: Text = Text {
     filter_panel: "FILTER",
     scope_panel: "SCOPE",
     response_panel: "RESPONSE",
+    envelope_panel: "ENVELOPE",
     effect: "Audio effect",
     instrument: "Instrument",
     note_fx: "Note effect",
@@ -161,6 +182,9 @@ pub static EN: Text = Text {
     bp: "BP",
     response_legend: "Low-level response (not the saturation)",
     noise_modes: ["Follow", "Free"],
+    trigger: "Trigger",
+    triggers: ["Note", "Audio"],
+    legato: "Legato",
     model: "Model",
     models: ["Clean", "OTA"],
     oversampling: "Oversampling",
@@ -174,7 +198,8 @@ pub static EN: Text = Text {
     kind_tip: "What this plugin is: an audio effect, an instrument or a note effect. Set when \
                the plugin is built (src/kind.rs).",
     cutoff_tip: "The cutoff frequency, 20 Hz to 20 kHz; a change glides there in 20 ms. Drag up \
-                 or down (Shift: finer), or use the mouse wheel. Double-click: 1 kHz.",
+                 or down (Shift: finer), or use the mouse wheel. Double-click: 1 kHz. The blue ring \
+                 shows where the envelope and Keytrack have it now.",
     resonance_tip: "How much the filter rings at the cutoff: from none (0) to the most (1, a \
                     gain of 25, +28 dB, at the cutoff). Double-click: 0.",
     mode_tip: "From low-pass (0) through notch (0.5) to high-pass (1), as on the SEM: a mix of \
@@ -183,8 +208,9 @@ pub static EN: Text = Text {
     bp_tip: "Band-pass: on, the filter's band-pass output is heard and Mode is ignored, as on \
              the original. Switching fades over 20 ms.",
     response_tip: "The filter's frequency response for small signals, from Cutoff, Resonance, \
-                   Mode, BP, Mix, the model and the oversampling, 20 Hz to 20 kHz. Louder signals \
-                   saturate, which the curve doesn't show: listen, or look at the scope.",
+                   Mode, BP, Mix, the model and the oversampling, 20 Hz to 20 kHz. It \
+                   moves with the envelope. Louder signals saturate, which the curve doesn't \
+                   show: listen, or look at the scope.",
     drive_tip: "Level into the filter, 0 to +24 dB, taken off again after it: more Drive, more \
                 saturation, not more volume. Double-click: 0 dB.",
     character_tip: "How soon the OTA model saturates, 1 to 3. Lower: sooner and more, the \
@@ -204,6 +230,32 @@ pub static EN: Text = Text {
     model_tip: "Clean: the filter of Semla 0.1 (saturation on its two integrators' states). \
                 OTA: saturation at the integrators' inputs, as in the original circuit: it \
                 bends near and above the cutoff, and holds the resonance down at high levels.",
+    attack_tip: "The time from nothing to the top, 0.5 ms to 10 s. Double-click: 1 ms.",
+    hold_tip: "How long the envelope stays at the top before it falls, 0 to 2 s. Double-click: 0.",
+    decay_tip: "The time to fall from the top to Sustain (until a thousandth of the way is left), \
+                1 ms to 10 s. Most of it happens early: half the way in a tenth of the time. \
+                Double-click: 300 ms.",
+    sustain_tip: "The level the envelope stays at while the note is held, 0 to 100 % of the top. \
+                  Double-click: 20 %.",
+    release_tip: "The time to fall to nothing once the note is let go (until a thousandth is \
+                  left), 1 ms to 10 s. Double-click: 300 ms.",
+    amount_tip: "How far the envelope moves the cutoff at its top, −8 to +8 octaves: +1 is twice \
+                 the frequency, −1 half. At 0 the envelope does nothing. Double-click: 0.",
+    velocity_tip: "How much a softly played note gets less of Env Amount: 0 % every note gets all \
+                   of it, 100 % in proportion to the velocity. Double-click: 0 %.",
+    keytrack_tip: "The cutoff follows the note, from C3: at 100 % an octave higher note has twice \
+                   the cutoff. Double-click: 0 %.",
+    trigger_tip: "What starts the envelope. Note: notes to the plugin (put it after the \
+                  instrument on an instrument track). Audio: hits in the sound, over Threshold.",
+    threshold_tip: "The level that starts the envelope, −60 to 0 dBFS. It is let go when the \
+                    sound has fallen 6 dB under it. Double-click: −24 dB.",
+    legato_tip: "On: a note played while another is held doesn't start the envelope again. Off: \
+                 every note does.",
+    only_note_tip: "Only with the trigger Note: hits in the sound have no pitch or velocity, and \
+                    don't overlap.",
+    only_audio_tip: "Only with the trigger Audio.",
+    envelope_tip: "The envelope's shape. The dot is where it is now. Each part is as wide as its \
+                   knob is turned up, not to a common time scale.",
     oversampling_tip: "Runs the filter at 2 or 4 times the sample rate, so that its distortion \
                        doesn't fold back as inharmonic tones. Delays the sound a little \
                        (reported to the host). 1× is for Clean only.",
@@ -222,6 +274,7 @@ pub static SV: Text = Text {
     filter_panel: "FILTER",
     scope_panel: "SKOP",
     response_panel: "FREKVENSSVAR",
+    envelope_panel: "ENVELOPE",
     effect: "Ljudeffekt",
     instrument: "Instrument",
     note_fx: "Noteffekt",
@@ -229,6 +282,9 @@ pub static SV: Text = Text {
     bp: "BP",
     response_legend: "Lågnivåsvar (visar inte mättningen)",
     noise_modes: ["Följ", "Fritt"],
+    trigger: "Trigger",
+    triggers: ["Not", "Ljud"],
+    legato: "Legato",
     model: "Modell",
     models: ["Ren", "OTA"],
     oversampling: "Översampling",
@@ -242,7 +298,8 @@ pub static SV: Text = Text {
     kind_tip: "Vad pluginet är: en ljudeffekt, ett instrument eller en noteffekt. Bestäms när \
                pluginet byggs (src/kind.rs).",
     cutoff_tip: "Brytfrekvensen, 20 Hz till 20 kHz; en ändring glider dit på 20 ms. Dra uppåt \
-                 eller nedåt (Shift: finare), eller använd mushjulet. Dubbelklick: 1 kHz.",
+                 eller nedåt (Shift: finare), eller använd mushjulet. Dubbelklick: 1 kHz. \
+                 Den blå ringen visar var envelopet och Keytrack har den just nu.",
     resonance_tip: "Hur mycket filtret ringar vid brytfrekvensen: från inget (0) till mest (1, \
                     25 gångers förstärkning, +28 dB, vid brytfrekvensen). Dubbelklick: 0.",
     mode_tip: "Från lågpass (0) via notch (0,5) till högpass (1), som på SEM: en blandning av \
@@ -251,8 +308,9 @@ pub static SV: Text = Text {
     bp_tip: "Bandpass: på hörs filtrets bandpassutgång och Mode gäller inte, som på \
              originalet. Bytet tonas över på 20 ms.",
     response_tip: "Filtrets frekvenssvar för svaga signaler, från Cutoff, Resonance, Mode, BP, \
-                   Mix, modellen och översamplingen, 20 Hz till 20 kHz. Starkare signaler mättas, \
-                   vilket kurvan inte visar: lyssna, eller titta på skopet.",
+                   Mix, modellen och översamplingen, 20 Hz till 20 kHz. Den rör sig med envelopet. \
+                   Starkare signaler mättas, vilket kurvan inte visar: lyssna, eller titta på \
+                   skopet.",
     drive_tip: "Nivån in i filtret, 0 till +24 dB, som tas bort igen efter det: mer Drive ger mer \
                 mättning, inte högre volym. Dubbelklick: 0 dB.",
     character_tip: "Hur tidigt OTA-modellen mättas, 1 till 3. Lägre: tidigare och mer, \
@@ -272,6 +330,35 @@ pub static SV: Text = Text {
     model_tip: "Ren: filtret från Semla 0.1 (mättning på de två integratorernas tillstånd). OTA: \
                 mättning på integratorernas ingångar, som i originalkretsen: det böjer av nära \
                 och över brytfrekvensen och håller nere resonansen vid höga nivåer.",
+    attack_tip: "Tiden från noll till toppen, 0,5 ms till 10 s. Dubbelklick: 1 ms.",
+    hold_tip: "Hur länge envelopet stannar på toppen innan det faller, 0 till 2 s. \
+               Dubbelklick: 0.",
+    decay_tip: "Tiden att falla från toppen till Sustain (tills en tusendel av vägen är kvar), \
+                1 ms till 10 s. Det mesta händer tidigt: halva vägen på en tiondel av tiden. \
+                Dubbelklick: 300 ms.",
+    sustain_tip: "Nivån envelopet stannar på medan noten hålls, 0 till 100 % av toppen. \
+                  Dubbelklick: 20 %.",
+    release_tip: "Tiden att falla till noll när noten släpps (tills en tusendel är kvar), 1 ms \
+                  till 10 s. Dubbelklick: 300 ms.",
+    amount_tip:
+        "Hur långt envelopet flyttar brytfrekvensen på sin topp, −8 till +8 oktaver: +1 är \
+                 dubbla frekvensen, −1 halva. På 0 gör envelopet inget. Dubbelklick: 0.",
+    velocity_tip: "Hur mycket mindre av Env Amount en svagt spelad not får: 0 % alla noter får \
+                   allt, 100 % i proportion till anslaget. Dubbelklick: 0 %.",
+    keytrack_tip: "Brytfrekvensen följer noten, räknat från C3: på 100 % får en oktav högre not \
+                   dubbla brytfrekvensen. Dubbelklick: 0 %.",
+    trigger_tip: "Vad som startar envelopet. Not: noter till pluginet (lägg det efter \
+                  instrumentet på ett instrumentspår). Ljud: slag i ljudet, över Threshold.",
+    threshold_tip:
+        "Nivån som startar envelopet, −60 till 0 dBFS. Det släpps när ljudet har fallit \
+                    6 dB under den. Dubbelklick: −24 dB.",
+    legato_tip: "På: en not som spelas medan en annan hålls startar inte om envelopet. Av: varje \
+                 not gör det.",
+    only_note_tip: "Bara med triggern Not: slag i ljudet har ingen tonhöjd eller anslagsstyrka, \
+                    och överlappar inte.",
+    only_audio_tip: "Bara med triggern Ljud.",
+    envelope_tip: "Envelopets form. Pricken är var det är just nu. Varje del är så bred som dess \
+                   ratt är uppvriden, inte i en gemensam tidsskala.",
     oversampling_tip: "Kör filtret på 2 eller 4 gånger samplingsfrekvensen, så att dess \
                        distorsion inte viks tillbaka som oharmoniska toner. Fördröjer ljudet lite \
                        (rapporteras till värden). 1× gäller bara Ren.",

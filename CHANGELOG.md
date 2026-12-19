@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 – Unreleased
+
+- A filter envelope: Attack, Hold, Decay, Sustain and Release with analog (RC) curves, Env Amount
+  −8 to +8 octaves on the cutoff, per sample and past the Cutoff knob's glide. In new instances Env
+  Amount is 0.
+- Semla takes notes (a CLAP note port): each starts the envelope on its very sample. Velocity scales
+  Env Amount, Keytrack lets the cutoff follow the pitch, Legato keeps overlapping notes from
+  starting it again. Put Semla after the instrument on an instrument track.
+- Or the trigger Audio: hits in the sound over Threshold start it.
+- An ENVELOPE panel, with the envelope's shape and where it is now. The Cutoff knob's blue ring and
+  the RESPONSE curve follow the cutoff as it moves. The window is taller (860 × 560).
+- Projects saved with 0.4 and before open with Env Amount 0 and Keytrack 0; a project from 0.4 sounds
+  the same, bit for bit.
+- `measure`: `--note` and the envelope's options, for the envelope over time. `tests/note_input.py`:
+  notes through the built plugin.
+
 ## 0.4.0 – Unreleased
 
 - Mix (0–100 %, 100 % for new instances): the untouched input with the filtered sound, the dry

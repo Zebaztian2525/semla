@@ -1223,3 +1223,422 @@ fn noise_makes_a_resonant_filter_sing() {
         }
     }
 }
+
+/// The envelope's settings with a note that stays at the top.
+fn held(amount: f64) -> crate::envelope::Settings {
+    crate::envelope::Settings {
+        amount,
+        sustain: 1.0,
+        ..Default::default()
+    }
+}
+
+/// `Engine::process` as Semla 0.4 had it (commit 9082d7b), word for word: no envelope.
+fn process_of_0_4(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
+    let drive = engine.drive.advance();
+    let output = engine.output.advance();
+    let mix = engine.mix.advance();
+    let noise = engine.noise.next([left, right]);
+    let latency = engine.latency() as usize;
+    let times = engine.factor.times();
+    let mut high = [[0.0; 4]; 2];
+    let mut dry = [0.0; 2];
+    for (ch, x) in [left, right].into_iter().enumerate() {
+        dry[ch] = engine.dry[ch].next(x, latency);
+        let mut filtered = x * drive;
+        if let Some(noise) = noise {
+            filtered += noise[ch];
+        }
+        engine.oversamplers[ch].up(engine.factor, filtered, &mut high[ch]);
+    }
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..times {
+        if engine.cutoff.is_moving() {
+            let hz = engine.cutoff.advance();
+            for channel in &mut engine.channels {
+                channel.set_cutoff(hz);
+            }
+        }
+        let outputs = engine.mixer.advance();
+        for (ch, channel) in engine.channels.iter_mut().enumerate() {
+            high[ch][i] = channel.process(high[ch][i], &outputs);
+        }
+    }
+    let gain = output / drive;
+    let mut out = [0.0; 2];
+    for (ch, y) in out.iter_mut().enumerate() {
+        let wet = engine.oversamplers[ch].down(engine.factor, &high[ch]) * gain;
+        *y = protect(if mix == 1.0 {
+            wet
+        } else if mix == 0.0 {
+            dry[ch] * output
+        } else {
+            (1.0 - mix) * (dry[ch] * output) + mix * wet
+        });
+    }
+    (out[0], out[1])
+}
+
+/// With Env Amount and Keytrack at 0 the engine gives 0.4's samples, bit for bit, whatever notes are
+/// played and wherever the envelope's other knobs are: every model and oversampling, every other
+/// setting changing as it plays.
+#[test]
+fn without_amount_and_keytrack_it_is_0_4_exactly() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(77);
+        let mut settings = Settings {
+            model,
+            ..Settings::default()
+        };
+        let mut new = Engine::new(FS, factor, settings);
+        let mut old = new.clone();
+        for block in 0..600 {
+            if block % 8 == 0 {
+                let mut chance = |p: f64| rng.next() < p;
+                settings = Settings {
+                    bp: chance(0.3),
+                    model: if chance(0.8) { model } else { Model::Clean },
+                    noise_mode: if chance(0.5) {
+                        NoiseMode::Follow
+                    } else {
+                        NoiseMode::Free
+                    },
+                    envelope: crate::envelope::Settings {
+                        trigger: if chance(0.7) {
+                            crate::envelope::Trigger::Note
+                        } else {
+                            crate::envelope::Trigger::Audio
+                        },
+                        legato: chance(0.5),
+                        attack: 0.0005,
+                        sustain: rng.next(),
+                        velocity: rng.next(),
+                        ..Default::default()
+                    },
+                    cutoff: 20.0 * 1000.0_f64.powf(rng.next()),
+                    resonance: rng.next(),
+                    mode: rng.next(),
+                    drive_db: 24.0 * rng.next(),
+                    output_db: 24.0 * rng.next() - 12.0,
+                    character: 1.0 + 2.0 * rng.next(),
+                    mix: (1.5 * rng.next()).min(1.0),
+                    noise: (rng.next() - 0.3).max(0.0),
+                };
+            }
+            new.set(settings);
+            old.set(settings);
+            let note = (128.0 * rng.next()) as u8;
+            if block % 3 == 0 {
+                new.note_on(0, note, rng.next());
+            } else if block % 10 == 0 {
+                new.all_notes_off();
+            }
+            for _ in 0..64 {
+                let (l, r) = (4.0 * (rng.next() - 0.5), 2.0 * (rng.next() - 0.5));
+                let (a, b) = (process_of_0_4(&mut old, l, r), new.process(l, r));
+                assert_eq!(
+                    (a.0.to_bits(), a.1.to_bits()),
+                    (b.0.to_bits(), b.1.to_bits()),
+                    "{model:?} {factor:?} block {block}"
+                );
+            }
+        }
+    }
+}
+
+/// The small-signal response of an engine with `note` held, at most this far (dB) from the theory
+/// at `cutoff`.
+fn off_from_theory(
+    settings: Settings,
+    factor: Factor,
+    note: u8,
+    velocity: f64,
+    cutoff: f64,
+) -> f64 {
+    let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
+    let mut engine = Engine::new(FS, factor, settings);
+    engine.note_on(0, note, velocity);
+    let curve = Curve {
+        model: settings.model,
+        cutoff,
+        resonance: settings.resonance,
+        mode: settings.mode,
+        bp: settings.bp,
+        mix: settings.mix,
+        rate: FS * effective_factor(factor, settings.model).times() as f64,
+    };
+    crate::analysis::sines_through_db(engine, FS, &frequencies, 1e-5)
+        .into_iter()
+        .zip(frequencies)
+        .fold(0.0, |m, (got, hz)| m.max((got - curve.db_at(hz)).abs()))
+}
+
+/// At Sustain 100 % the cutoff is Env Amount octaves from the knob's: the response is that of twice,
+/// four times and half the cutoff, within 0.1 dB. Keytrack 100 %: C4 gives twice C3's. Velocity
+/// 100 %: half the velocity, half the octaves. And it stops at the filter's range.
+#[test]
+fn the_cutoff_is_where_the_octaves_put_it() {
+    let mut worst = 0.0_f64;
+    for (model, factor) in models_and_factors() {
+        let base = Settings {
+            cutoff: 800.0,
+            resonance: 0.8,
+            model,
+            ..Settings::default()
+        };
+        let amount = |amount| Settings {
+            envelope: held(amount),
+            ..base
+        };
+        let track = Settings {
+            envelope: crate::envelope::Settings {
+                keytrack: 1.0,
+                ..held(0.0)
+            },
+            ..base
+        };
+        let sensitive = Settings {
+            envelope: crate::envelope::Settings {
+                velocity: 1.0,
+                ..held(2.0)
+            },
+            ..base
+        };
+        for (settings, note, velocity, cutoff) in [
+            (amount(1.0), 60, 1.0, 1600.0),
+            (amount(2.0), 60, 0.3, 3200.0),
+            (amount(-1.0), 72, 1.0, 400.0),
+            (amount(8.0), 60, 1.0, 20_000.0),
+            (track, 60, 1.0, 800.0),
+            (track, 72, 1.0, 1600.0),
+            (track, 48, 1.0, 400.0),
+            (sensitive, 60, 0.5, 1600.0),
+            (sensitive, 60, 1.0, 3200.0),
+        ] {
+            let off = off_from_theory(settings, factor, note, velocity, cutoff);
+            assert!(off < 0.1, "{model:?} {factor:?} {cutoff} Hz: {off}");
+            worst = worst.max(off);
+        }
+    }
+    eprintln!("modulated cutoff against the theory at 2×, 4×, ½ …: at most {worst:.4} dB off");
+}
+
+/// A note changes nothing before its sample and the sound from that very sample (Clean at 1×, no
+/// filters in between); and at 2× and 4× the cutoff moves when the sound of that sample is in the
+/// filter: the octaves' delay is half the latency.
+#[test]
+fn a_note_starts_on_its_sample() {
+    let at = 1234;
+    for (model, factor) in models_and_factors() {
+        let settings = Settings {
+            model,
+            envelope: held(4.0),
+            ..Settings::default()
+        };
+        let mut plain = Engine::new(FS, factor, settings);
+        let mut noted = plain.clone();
+        let mut rng = Lcg(9);
+        let mut first_different = None;
+        let mut first_moved = None;
+        for i in 0..3000 {
+            if i == at {
+                noted.note_on(0, 60, 1.0);
+            }
+            let x = rng.next() - 0.5;
+            let (a, b) = (plain.process(x, x), noted.process(x, x));
+            if a != b {
+                first_different.get_or_insert(i);
+            }
+            if noted.octaves != 0.0 {
+                first_moved.get_or_insert(i);
+            }
+            assert_eq!(noted.modulator().octaves() != 0.0, i >= at, "sample {i}");
+        }
+        let half = noted.latency() as usize / 2;
+        // (At 4× three of the filter's samples lie between the frame before the note's and its own,
+        // and are already on the line between the two.)
+        let between = (noted.factor() == Factor::X4) as usize;
+        assert_eq!(
+            first_moved,
+            Some(at + half - between),
+            "{model:?} {factor:?}"
+        );
+        if noted.factor() == Factor::X1 {
+            assert_eq!(first_different, Some(at));
+        }
+    }
+}
+
+/// The attack isn't blurred by the cutoff's 20 ms glide: 0.5 ms after the note the cutoff is all the
+/// way up.
+#[test]
+fn the_attack_goes_past_the_cutoffs_glide() {
+    let mut envelope = held(5.0);
+    envelope.attack = 0.0005;
+    let mut engine = Engine::new(
+        FS,
+        Factor::X1,
+        Settings {
+            model: Model::Clean,
+            envelope,
+            ..Settings::default()
+        },
+    );
+    engine.note_on(0, 60, 1.0);
+    let octaves: Vec<f64> = (0..24)
+        .map(|_| {
+            engine.process(0.0, 0.0);
+            engine.octaves
+        })
+        .collect();
+    assert!(octaves[22] < 5.0);
+    assert_eq!(octaves[23], 5.0);
+}
+
+/// Fast envelopes at the largest amounts, full resonance and Drive, notes on top of each other:
+/// every sample finite, under the ceiling and not subnormal, in both triggers; and silence after.
+#[test]
+fn wild_envelopes_stay_finite() {
+    for (model, factor) in models_and_factors() {
+        for trigger in [
+            crate::envelope::Trigger::Note,
+            crate::envelope::Trigger::Audio,
+        ] {
+            let mut rng = Lcg(4);
+            let mut settings = Settings {
+                resonance: 1.0,
+                model,
+                drive_db: 24.0,
+                output_db: 12.0,
+                character: 1.0,
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            let fine = |(l, r): (f64, f64)| {
+                for y in [l, r] {
+                    assert!(y.is_finite() && y.abs() <= CEILING, "{y}");
+                    assert!(y == 0.0 || y.is_normal(), "{y}");
+                }
+            };
+            for block in 0..1500 {
+                if block % 10 == 0 {
+                    settings.envelope = crate::envelope::Settings {
+                        attack: 0.0005,
+                        hold: 0.002 * rng.next(),
+                        decay: 0.001 + 0.01 * rng.next(),
+                        sustain: rng.next(),
+                        release: 0.001 + 0.01 * rng.next(),
+                        amount: if rng.next() < 0.5 { 8.0 } else { -8.0 },
+                        velocity: rng.next(),
+                        keytrack: rng.next(),
+                        trigger,
+                        threshold_db: -20.0,
+                        legato: false,
+                    };
+                    settings.cutoff = 20.0 * 1000.0_f64.powf(rng.next());
+                }
+                engine.set(settings);
+                let note = (128.0 * rng.next()) as u8;
+                if rng.next() < 0.7 {
+                    engine.note_on(0, note, rng.next());
+                } else {
+                    engine.all_notes_off();
+                }
+                let loud = (block / 20 % 2) as f64;
+                for _ in 0..64 {
+                    let x = 2.0 * loud * (rng.next() - 0.5);
+                    fine(engine.process(x, -x));
+                }
+            }
+            engine.all_notes_off();
+            // (From wherever it was to a cutoff where full resonance dies out in seconds.)
+            settings.cutoff = 5000.0;
+            settings.envelope.keytrack = 0.0;
+            engine.set(settings);
+            for _ in 0..5 * FS as usize {
+                fine(engine.process(0.0, 0.0));
+            }
+            assert_eq!(engine.process(0.0, 0.0), (0.0, 0.0), "{model:?} {factor:?}");
+            assert_eq!(
+                engine.modulator().envelope().stage(),
+                crate::envelope::Stage::Idle
+            );
+        }
+    }
+}
+
+/// No clicks at notes: what a note adds above 8 kHz to a 110 Hz sine (a step would add a lot
+/// there), for a soft attack, notes over each other with other velocities and pitches, and the
+/// release, is far under what a step of the cutoff itself gives.
+#[test]
+fn notes_dont_click() {
+    for (model, factor) in models_and_factors() {
+        for mode in [0.0, 1.0] {
+            let settings = Settings {
+                cutoff: 200.0,
+                resonance: 0.3,
+                model,
+                mode,
+                envelope: crate::envelope::Settings {
+                    attack: 0.005,
+                    decay: 0.1,
+                    sustain: 0.5,
+                    release: 0.05,
+                    amount: 3.0,
+                    velocity: 1.0,
+                    keytrack: 1.0,
+                    ..Default::default()
+                },
+                ..Settings::default()
+            };
+            // The largest sample of the output through a steep high-pass (8 kHz, four poles).
+            let highs = |smooth: bool| {
+                let mut engine = Engine::new(FS, factor, settings);
+                let mut filters = [(); 2].map(|_| {
+                    let mut filter = crate::filter::Svf::new(FS);
+                    filter.set_cutoff(8000.0);
+                    filter.set_type(FilterType::Highpass);
+                    filter.reset();
+                    filter
+                });
+                let mut largest = 0.0_f64;
+                for i in 0..48_000 {
+                    if i >= 12_000 && i % 2400 == 0 {
+                        let n = (i - 12_000) / 2400;
+                        let (note, velocity) =
+                            (48 + (n * 7 % 24) as u8, 0.3 + 0.1 * (n % 7) as f64);
+                        match n % 4 {
+                            3 => engine.all_notes_off(),
+                            _ => engine.note_on(0, note, velocity),
+                        }
+                        if !smooth {
+                            // The same cutoffs without any smoothing.
+                            engine.modulator.jump();
+                        }
+                    }
+                    let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                    let mut y = engine.process(x, x).0;
+                    for filter in &mut filters {
+                        y = filter.process(y);
+                    }
+                    // (After the tone's own start.)
+                    if i > 6000 {
+                        largest = largest.max(y.abs());
+                    }
+                }
+                largest
+            };
+            let (smooth, steps) = (highs(true), highs(false));
+            eprintln!(
+                "{model:?} {factor:?} Mode {mode}: {:.1} dBFS over 8 kHz at notes ({:.1} with steps)",
+                db(smooth),
+                db(steps)
+            );
+            assert!(
+                smooth < 0.5 * steps,
+                "{model:?} {factor:?}: {smooth} {steps}"
+            );
+            assert!(db(smooth) < -50.0, "{model:?} {factor:?}: {}", db(smooth));
+        }
+    }
+}
