@@ -1,6 +1,6 @@
 //! The plugin's own saved state (beyond its parameters, which nih-plug saves by itself), with a
-//! format version and tolerant loading. Semla has nothing of its own to save yet: the state is
-//! its version, which also tells which version of Semla saved the parameters, so that
+//! format version and tolerant loading: the seed of its Vintage ([`crate::vintage`]), and the
+//! version, which also tells which version of Semla saved the parameters, so that
 //! [`migrate_plugin_state`] can bring those up to date.
 //!
 //! Loading never fails as a whole: every field is read on its own, and a field that is missing or
@@ -20,10 +20,15 @@
 //! it, for states older than the version it came in (nih-plug calls it, through
 //! `Plugin::filter_state`, before it loads a state).
 
+use crate::vintage::DEFAULT_SEED;
+use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::PluginState;
 use nih_plug::wrapper::state::ParamValue;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Version of the saved format:
 ///
@@ -42,7 +47,10 @@ use serde_json::{Map, Value};
 /// - 6 (Semla 0.5.0): none still. The filter envelope's eleven parameters are new; in an older
 ///   project Env Amount and Keytrack are 0, so it sounds as it did, and the rest as in new instances
 ///   ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 6;
+/// - 7 (Semla 0.6.0): the field `seed`, which unit Vintage makes it (a whole number, 0 to 2³² − 1);
+///   an older project gets [`DEFAULT_SEED`]. The parameter Vintage is new; in an older project it is
+///   0, so it sounds as it did ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 7;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -74,6 +82,8 @@ fn saved_version(field: &str) -> u32 {
 /// - Version 5 → 6: the envelope's parameters: Env Amount 0 and Keytrack 0, with which the engine
 ///   gives exactly 0.4's samples (`engine` tests), the others at their defaults. And the window's
 ///   saved size gets the ENVELOPE panel's height, so that the rest stays the size it was.
+///
+/// - Version 6 → 7: Vintage 0 %, with which the engine gives exactly 0.5's samples (`engine` tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -159,6 +169,12 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             }
         }
     }
+    if version < 7 {
+        state
+            .params
+            .entry("vintage".into())
+            .or_insert(ParamValue::F32(0.0));
+    }
 }
 
 /// A window size saved before the ENVELOPE panel (then 860 × 420 at scale 1, or 800 × 420), at the
@@ -174,17 +190,71 @@ fn with_the_envelope_panel(saved: &str) -> Option<String> {
     serde_json::to_string(&value).ok()
 }
 
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct State {}
+#[derive(Debug, Clone, PartialEq)]
+pub struct State {
+    /// Which unit this is (see [`crate::vintage`]).
+    pub seed: u32,
+}
+
+/// What a project from before the seed has.
+impl Default for State {
+    fn default() -> Self {
+        State { seed: DEFAULT_SEED }
+    }
+}
+
+/// The plugin's [`State`] in use, as nih-plug saves and loads it. Read by the audio thread and
+/// changed by the window: no locks.
+pub struct Saved {
+    seed: AtomicU32,
+}
+
+impl Saved {
+    /// A new instance: a unit of its own.
+    pub fn new_unit() -> Saved {
+        Saved {
+            seed: AtomicU32::new(random_seed()),
+        }
+    }
+
+    pub fn seed(&self) -> u32 {
+        self.seed.load(Ordering::Relaxed)
+    }
+
+    /// Another unit in its place (the window's New unit button).
+    pub fn change_unit(&self) {
+        let old = self.seed();
+        let new = std::iter::repeat_with(random_seed).find(|&seed| seed != old);
+        self.seed.store(new.unwrap_or(old), Ordering::Relaxed);
+    }
+}
+
+impl<'a> PersistentField<'a, State> for Saved {
+    fn set(&self, new: State) {
+        self.seed.store(new.seed, Ordering::Relaxed);
+    }
+
+    fn map<F: Fn(&State) -> R, R>(&self, f: F) -> R {
+        f(&State { seed: self.seed() })
+    }
+}
+
+/// A seed no one can foresee: the standard library's hash keys, which come from the system's random
+/// numbers. (Not on the audio thread.)
+fn random_seed() -> u32 {
+    RandomState::new().build_hasher().finish() as u32
+}
 
 impl Serialize for State {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Saved {
             version: u32,
+            seed: u32,
         }
         Saved {
             version: STATE_VERSION,
+            seed: self.seed,
         }
         .serialize(serializer)
     }
@@ -208,22 +278,25 @@ impl State {
             .and_then(Value::as_u64)
             .unwrap_or(1)
             .min(u32::MAX as u64) as u32;
-        let _map = migrate(map, version);
-        // Each field: `read(&map, "name", &mut state.name, |v| …)`.
-        State::default()
+        let map = migrate(map, version);
+        let mut state = State::default();
+        read(&map, "seed", &mut state.seed, |v| {
+            v.as_u64().and_then(|seed| u32::try_from(seed).ok())
+        });
+        state
     }
 }
 
 /// Convert an older saved state to the current field layout. Fields are then read leniently, so a
 /// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
-/// fields: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 7 { … }`.
+/// fields, and version 7's only one, the seed, is read with its default when it is missing: nothing
+/// to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes here as
+/// `if version < 8 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
 
 /// Overwrite `target` with the field's value, if it is present and readable.
-#[allow(dead_code)]
 fn read<T>(
     map: &Map<String, Value>,
     key: &str,
@@ -246,7 +319,7 @@ mod tests {
     #[test]
     fn a_state_round_trips_with_its_version() {
         let json = serde_json::to_string(&State::default()).unwrap();
-        assert_eq!(json, r#"{"version":6}"#);
+        assert_eq!(json, r#"{"version":7,"seed":1}"#);
         assert_eq!(load(&json), State::default());
     }
 
@@ -330,6 +403,40 @@ mod tests {
         5
     );
 
+    // Semla 0.5.0 (version 6): everything kept, Vintage 0 % and the fixed seed.
+    fixture_test!(version_6_ota_gets_vintage, "version6-ota", 6);
+    fixture_test!(version_6_clean_gets_vintage, "version6-clean", 6);
+    fixture_test!(
+        version_6_audio_noise_4x_gets_vintage,
+        "version6-audio-noise-4x",
+        6
+    );
+
+    /// The seed is saved and comes back; a project without one, or with one that can't be read, gets
+    /// the fixed one; a new instance and New unit get another.
+    #[test]
+    fn the_seed_is_saved_and_a_new_unit_gets_another() {
+        let new = Saved::new_unit();
+        for _ in 0..100 {
+            let old = new.seed();
+            new.change_unit();
+            assert_ne!(new.seed(), old);
+            let json = new.map(|state| serde_json::to_string(state).unwrap());
+            let loaded = Saved::new_unit();
+            loaded.set(load(&json));
+            assert_eq!(loaded.seed(), new.seed());
+        }
+        assert_eq!(load(r#"{"version":7,"seed":4294967295}"#).seed, u32::MAX);
+        for lost in ["4294967296", "-1", "1.5", "\"7\"", "null"] {
+            let json = format!(r#"{{"version":7,"seed":{lost}}}"#);
+            assert_eq!(load(&json).seed, DEFAULT_SEED, "{lost}");
+        }
+        assert_eq!(load(r#"{"version":6}"#).seed, DEFAULT_SEED);
+        // (Four new instances with one seed: once in 10²⁸.)
+        let seeds = [(); 4].map(|_| Saved::new_unit().seed());
+        assert!(seeds.iter().any(|&s| s != seeds[0]), "{seeds:?}");
+    }
+
     /// The window of an older project keeps its scale, with the new panel's height.
     #[test]
     fn an_old_window_gets_room_for_the_envelope() {
@@ -353,8 +460,8 @@ mod tests {
         // (OTA at 1× too: saved by this version it stays, and runs at 2×.)
         let json = r#"{"version":"0.5.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
-            "env_amount":{"f32":3.0}},
-            "fields":{"state":"{\"version\":6}"}}"#;
+            "env_amount":{"f32":3.0},"vintage":{"f32":0.5}},
+            "fields":{"state":"{\"version\":7,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -367,6 +474,8 @@ mod tests {
         assert_eq!(params["env_amount"]["f32"], 3.0);
         assert!(params.get("keytrack").is_none());
         assert!(params.get("mode").is_none());
+        assert_eq!(params["vintage"]["f32"], 0.5);
+        assert_eq!(load(&saved.fields["state"]).seed, 99);
     }
 
     #[test]

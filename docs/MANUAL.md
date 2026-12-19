@@ -39,14 +39,14 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)).
 - At the top: what kind of plugin it is (an audio effect), and at the right **?** (help tips) and
   **EN / SV** (the language).
 - **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
-  under Mode, and **Noise** with **Follow / Free** under it; the level's knobs **Drive**,
-  **Character**, **Mix** and **Output**; the **Model**: **Clean**
+  under Mode, and **Noise** with **Follow / Free** under it; below them **Drive**,
+  **Character**, **Vintage** (with the button **New unit** under it), **Mix** and **Output**; the **Model**: **Clean**
   or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×** (1× only for Clean: in OTA it
   is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
   lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Mix, the model
   and the oversampling, and redrawn as they change (Noise is not in it). It follows the cutoff as
-  the envelope and Keytrack move it. It is the theory, which the tests check against the
+  the envelope, Keytrack and Vintage move it (the mean of left and right). It is the theory, which the tests check against the
   filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
   Drive, bends the response (in OTA the resonance peak is held down): listen, or look at the
   scope.
@@ -65,8 +65,8 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)).
   **Keytrack**; the **Trigger**, **Note** or **Audio**, over **Legato**; and **Threshold**. What
   the trigger chosen doesn't use is dimmed (Threshold with Note; Velocity, Keytrack and Legato with
   Audio).
-- While the envelope or Keytrack moves the cutoff, a **blue ring** around the Cutoff knob goes from
-  the knob's value to where the cutoff is.
+- While the envelope, Keytrack or Vintage moves the cutoff, a **blue ring** around the Cutoff knob
+  goes from the knob's value to where the cutoff is. (Vintage's part is small: a few degrees at most.)
 
 The window can be resized from its bottom-right corner; everything grows with it.
 
@@ -110,6 +110,13 @@ notes stay as bright as low ones, a little Hold for more punch, a negative Env A
 that closes and opens again. On a **drum loop** set the trigger to Audio and turn Threshold down until
 the dot jumps at every hit.
 
+**Vintage on a pad.** Put Semla on a wide, sustained pad, Cutoff where you hear it work (about 800 Hz)
+and Resonance around 0.6. Turn Vintage to **30–50 %** and listen **in stereo**, best in headphones:
+the two sides are no longer quite the same filter, and over some seconds the sound moves a little by
+itself. Go back to 0 % to hear what it did. Then press **New unit** a few times: each is
+another specimen of the same filter, some with the sides close to each other, some further apart. It is
+easiest to hear at 100 %.
+
 **Drive and Character:** use the OTA model (the default) and turn Drive up together with
 Resonance: the filter thickens and the resonance peak is held down by the saturation instead of
 just getting louder. Start with Character between 1.5 and 2.6 (the default 2 is in that range):
@@ -131,6 +138,7 @@ Oversampling, see below).
 | **Model** | Clean, OTA (default OTA) | Which filter: see [The filter](#5-the-filter-two-models). A change hands the filter's state over and crossfades over 20 ms. |
 | **Drive** | 0 to +24 dB (default 0) | Level into the filter, taken off again after it: more saturation, not more volume. Glides over 20 ms. |
 | **Character** | 1–3 (default 2), logarithmic | How soon the OTA model saturates (its OTAs' linear range): lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. (2 chosen by listening: 1.5–2.6 sounded best.) |
+| **Vintage** | 0–100 % (default 0 %) | How much it behaves like an old analog unit: slow drift, and small differences between left and right. See [Vintage](#vintage). Glides over 20 ms. |
 | **Mix** | 0–100 % (default 100 %) | Dry to wet: 0 % is the untouched input, 100 % the filter alone, linear between. The dry signal is delayed as much as the oversampling delays the wet one, so they are in phase. Glides over 20 ms. |
 | **Noise** | 0–100 % (default 0 %) | White noise into the filter, after Drive: see [Noise](#noise). Glides over 20 ms. |
 | **Noise Mode** | Follow, Free (default Follow) | Whether the noise follows the input's level or is constant: see [Noise](#noise). A change glides over 20 ms. |
@@ -164,6 +172,8 @@ Older projects open as they sounded, bit for bit:
 - Every project from before 0.5 gets Env Amount 0 and Keytrack 0 (the envelope's other knobs where a
   new instance has them), which is exactly what it did. Its window opens taller, with room for the
   ENVELOPE panel.
+- Every project from before 0.6 gets Vintage 0 %, which is exactly what it did, and all of them the
+  same unit: press New unit if you turn Vintage up and want one of its own.
 
 ### Noise
 
@@ -188,6 +198,32 @@ keeps its level.
 - **Free** is the table's level all the time, in silence too. With a high Resonance the filter
   whistles by itself. Semla then asks the host to keep processing it on a silent track.
 
+### Vintage
+
+No two analog filters are quite alike, and none stays quite the same. **Vintage** sets how much of
+that there is, from none (0 %, the exact filter, both sides identical) to a unit in need of
+service (100 %):
+
+| At 100 % | At most | |
+|----------|---------|-|
+| Drift of the cutoff | ±0.1 octave (±7 %); typically ±0.02 | Slow: the movement takes seconds, so it is never a vibrato. Left and right drift mostly together, partly by themselves. |
+| Cutoff, fixed difference | ±3 % | One for each side. |
+| Resonance, fixed difference | ±2 % of the damping | One for each side: the peak at most 0.17 dB higher or lower, so at most 0.35 dB between the sides, wherever the knob is. |
+| Character, fixed difference | ±3 % | One for each side. Only OTA. |
+
+At 50 % everything is half of that.
+
+**The project sounds the same every time.** The differences and the drift look random but follow
+from a number, the *seed*, which is saved with the project. Open it again and the same unit is
+there, with the same differences. The drift starts from the beginning each time the host starts or
+resets the plugin, and then goes the same way. (So if you play the same bar twice without that, the
+drift has moved on in between, as it would in a real unit.)
+
+**New unit** changes the seed: other differences, another drift, as if you had taken the next one
+off the shelf. It is not a parameter, so it can't be automated, and **it can't be undone**: save the
+project first if you like the one you have. Every new Semla you add is a unit of its own; a copy of a
+track or device is the same unit as the original until you press New unit in one of them.
+
 ### The filter envelope
 
 An AHDSR envelope that moves the cutoff, started by notes or by the sound itself.
@@ -195,6 +231,8 @@ An AHDSR envelope that moves the cutoff, started by notes or by the sound itself
 **The cutoff** is the Cutoff knob's, moved by a number of octaves:
 
 > Env Amount × the envelope (0 to 1) × the velocity's part + Keytrack × the octaves from C3
+
+(and by Vintage's few hundredths of an octave, if it is on)
 
 +1 octave is twice the frequency, −1 half. It stays between 20 Hz and 20 kHz. The Cutoff knob itself
 glides over 20 ms, but the envelope goes past that: an Attack of 0.5 ms is 0.5 ms.
@@ -337,7 +375,7 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 
 ### The signal path
 
-![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope and Keytrack, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
+![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope, Keytrack and Vintage, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
 
 1. **Drive** multiplies the input by 0 to +24 dB (gliding over 20 ms).
 2. **Noise** is added there: a generator per channel, scaled by the input's envelope (Follow) or
@@ -348,7 +386,8 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 4. **The filter core** (below), Clean or OTA, runs at that higher rate and gives three outputs
    at once: high-pass, band-pass and low-pass. **The envelope and Keytrack** move its cutoff, by
    octaves, at every sample, delayed as much as the sound is on its way there, so a note opens the
-   filter for the very sample it came with.
+   filter for the very sample it came with. **Vintage** adds its octaves there too, different left and
+   right, and makes each side's resonance and Character a little other than the knobs say.
 5. **Mode and BP** mix those three into one, still at the high rate (below).
 6. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
    filters delay the sound by **0, 69 or 76 samples** (1×, 2×, 4×) at the host's sample rate,
@@ -362,7 +401,8 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
    along a tanh curve (starting with the same slope, so there is no corner) toward **+9 dBFS**,
    which it never reaches.
 
-Left and right each have their own filter and their own noise, with the same settings.
+Left and right each have their own filter and their own noise, with the same settings (but for
+Vintage's small differences).
 
 ### The filter core
 
@@ -485,6 +525,8 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--sustain` | 0–100 % | 20 |
 | `--env-amount` | −8–8 octaves | 0 |
 | `--env-velocity`, `--keytrack` | 0–100 % | 0 |
+| `--vintage` | 0–100 % | 0 |
+| `--seed` | which unit, 0–4294967295 | 1 |
 | `--fs` | sample rate, Hz | 48000 |
 
 The table: the small-signal response (the filter and Mix, at the rate it runs at, measured by FFT
@@ -542,6 +584,12 @@ instrument) or, with the trigger Audio, the sound doesn't reach Threshold.
 **The filter opens only partly.** The cutoff stops at 20 kHz: with a high Cutoff there isn't room for
 many octaves up. And with Velocity up, soft notes open it less.
 
+**Left and right sound different.** That is Vintage; at 0 % they are the same. If they are too far
+apart for you, press New unit until they aren't, or turn it down.
+
+**I pressed New unit and Bitwig doesn't ask to save.** The host isn't told that the unit changed, as it
+is no parameter. It is saved whenever the project is: save it yourself.
+
 **The resonance disappears when I turn Drive up (OTA).** That is the OTA model: at high levels
 the saturation holds the peak down. Less Drive (or a quieter input) lets it ring.
 
@@ -557,7 +605,8 @@ changes; set it before playing. The same at 1× when switching between Clean and
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Threshold −24 dB) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Threshold −24 dB, Vintage 0 %) |
+| New unit | Click | Another unit for Vintage (other differences and drift; can't be undone) |
 | BP | Click | Band-pass on / off |
 | Follow / Free | Click | The noise follows the input, or is constant |
 | Note / Audio | Click | What starts the envelope |
@@ -572,7 +621,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 ## Appendix: Technical reference (for DSP developers)
 
 Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/engine.rs`,
-`src/noise.rs`, `src/envelope.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
+`src/noise.rs`, `src/envelope.rs`, `src/vintage.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
 rate the filter runs at (the host's rate × 1, 2 or 4), *x* the filter's input sample, *s₁*, *s₂*
 the band-pass and low-pass integrator states.
 
@@ -763,14 +812,15 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | Mix | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | host rate |
 | Env Amount | 20 ms | linear in octaves | host rate |
 | Velocity's part, Keytrack (a new note) | 1 ms | linear | host rate |
+| Vintage; a new seed (from the old unit's values to the new one's) | 20 ms (`vintage::SMOOTHING_SECONDS`) | linear | host rate |
 | Noise (its gain G), Noise Mode (f) | 20 ms (`noise::SMOOTHING_SECONDS`) | linear | host rate |
 | Mode | 1 ms (`MODE_SMOOTHING_SECONDS`) | linear | filter rate |
 | BP on/off | 20 ms (`FADE_SECONDS`) | smoothstep | filter rate |
 | Model Clean ↔ OTA | 20 ms (`FADE_SECONDS`) | smoothstep; states handed over, both run during the fade (at 1×: a restart at the new rate instead, A.5) | filter rate |
 | Type (`Svf::process`, the port only) | 20 ms | smoothstep of the tap weights (`oberheimFade`) | filter rate |
 
-Resonance and Character take effect as they arrive (once per block), without smoothing. Left
-and right share the cutoff glide and the mixer.
+Resonance and Character take effect as they arrive (once per block), without smoothing (Vintage's
+factors on them glide with it). Left and right share the cutoff glide and the mixer.
 
 ### A.7 Denormals and stability
 
@@ -790,7 +840,7 @@ and right share the cutoff glide and the mixer.
 
 ### A.8 Verification
 
-`cargo test` (117 tests; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (136 tests; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -844,7 +894,18 @@ current build.
 | `the_attack_goes_past_the_cutoffs_glide` | Attack 0.5 ms, +5 octaves | there after 24 samples | passes |
 | `notes_dont_click` | What is over 8 kHz of a 110 Hz sine while notes come and go, vs the same with jumps | < half; < −50 dBFS | ≤ −102 dBFS (−56 to −63 with jumps) |
 | `wild_envelopes_stay_finite` | ±8 octaves, 0.5 ms attacks, full resonance and Drive, both triggers | finite, ≤ C, no subnormals; then exactly 0 | passes |
-| state tests (`state.rs`) | Migration to v6 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4) and 0.4 plugins (`tests/fixtures/`): Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `at_vintage_0_it_is_0_5_exactly` | Vintage 0 %, the seed changing, vs 0.5's `process`, both models, 1×/2×/4×, with and without notes; left = right | bit-identical | bit-identical |
+| `the_drift_stays_in_its_range_and_scales_with_the_knob` | 20 units, 10 minutes each, both channels; 10, 50, 75 % vs 100 % | ≤ 0.1 oct; proportional within 10⁻¹² | ≤ 0.0750 oct (0.0217 RMS); passes |
+| `the_drift_is_slow` | The drift's spectrum, 10 units, 10 minutes each | < 0.1 % over 0.5 Hz; < 10⁻⁶ over 2 Hz | 0.0002 %; 3.1·10⁻¹⁰ |
+| `the_drift_is_smooth` | Its speed and the speed's change | no jumps | ≤ 0.022 oct/s; ≤ 0.027 oct/s² |
+| `left_and_right_drift_partly_together` | Correlation, 40 units, 10 minutes each | 0.845 ± 0.05 | 0.847 |
+| `the_tolerances_are_spread_evenly_and_fixed` | 20 000 units in ten bins; the same a minute later | ±10 % per bin; exact | passes |
+| `each_channel_is_the_unit_the_seed_says` | Each channel's small-signal response vs the theory with its own cutoff and damping | ±0.1 dB | 0.005 dB |
+| `the_peaks_differ_as_much_at_every_resonance` | Left − right peak at Resonance 0, 0.5, 0.9, 0.99 and 1, both models, the widest of 100 000 units and seed 1 | ±0.001 dB from −20·log₁₀ of the dampings' ratio | passes; 0.347 dB in the widest |
+| `the_seed_decides_every_sample` | The same seed in a new engine, after a reset, at another block size; another seed | bit-identical; different | passes |
+| `vintage_doesnt_click` | Over 8 kHz of a 110 Hz sine at 100 %, and while the unit and the knob change, vs the same with jumps | < −90; < −70 dBFS | ≤ −140; ≤ −120 dBFS (−65 to −105 with jumps) |
+| `wild_vintage_stays_finite` | 100 %, new units, full resonance and Drive, ±8 octaves of envelope | finite, ≤ C, no subnormals; then exactly 0 | passes |
+| state tests (`state.rs`) | Migration to v7 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4 and 0.5 plugins (`tests/fixtures/`): Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
 | `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with 1× locked, the noise at 100 % and the envelope's longest texts | fits | passes |
 
 Outside `cargo test`, `tests/state_compat.py` loads the built plugin through CLAP, restores each
@@ -856,12 +917,19 @@ bit-identical except v3-ota-1x, which differs by design (OTA at 1× now runs at 
 last 0.3 build (state version 4), every v4 fixture is bit-identical, and so were 60 more settings
 (both models, 1×/2×/4×, LP, notch, HP, Mode 0.3 and BP, Drive 0 and 18 dB). Against the 0.4 build
 (state version 5) every v5 fixture is bit-identical, and so were 120 settings (the same, with Mix and
-Noise) while notes were sent to the new build only.
+Noise) while notes were sent to the new build only. Against the 0.5 build (state version 6) all 16
+fixtures sound the same, bit for bit, without notes and with them (`--notes`), and so did 288 settings
+(both models, 1×/2×/4×, LP, notch, HP and BP, the envelope off, on notes and on the sound, Mix and
+Noise, with and without notes), also with other seeds at Vintage 0 %.
 
 `tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
 note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
 the same samples; and note off, velocity 0, All Notes Off, All Sound Off and a stopped transport all
 end a note.
+
+`tests/vintage.py` does the same for the seed: it is saved as it was loaded; the same seed, and a
+saved project opened again, give the same samples, another seed others; at 0 % left and right are the
+same; and new instances get seeds of their own.
 
 **The low-pass at 20 kHz is not flat:** at Resonance 0 (R = 1) it is 1/(1 + s)², 3.4 dB down at
 15 kHz at 2× and 3.8 dB at 4×, so half of it with half of the dry is 3.2 and 3.5 dB down there. That
@@ -935,7 +1003,78 @@ In 30 ms the level falls 8.7 dB, so a tone down to 30 Hz (peaks 17 ms apart, −
 Notes still move the stack but start nothing, and the keytrack term is 0. A change of trigger releases
 the envelope.
 
-### A.10 References
+### A.10 Vintage
+
+`src/vintage.rs`, at the host's rate fs; `Vintage::advance` runs once per frame. V is the knob, 0–1
+(glides 20 ms). Nothing is allocated or locked.
+
+**Random numbers** (`random`): a function of the seed (32 bits), a stream and an index, with no state:
+the SplitMix64 finalizer M over a 64-bit word, twice:
+
+```
+random(seed, stream, index) = 2 · (M( M(seed·2³² + stream) xor index ) >> 11) / 2⁵³ − 1      in [−1, 1)
+M(z): z += 9E3779B97F4A7C15;  z = (z ^ z>>30)·BF58476D1CE4E5B9;  z = (z ^ z>>27)·94D049BB133111EB;  z ^ z>>31
+```
+
+**The drift.** Two layers, each a row of random points P joined by a uniform cubic B-spline:
+
+| Layer | Between points, T | Part, w |
+|-------|-------------------|---------|
+| Slow | 10 s | 0.6 |
+| Faster | 2 s | 0.4 |
+
+```
+p = t / T,  k = ⌊p⌋,  u = p − k                         t = frames since the last reset / fs
+B = [ (1−u)³, 3u³ − 6u² + 4, −3u³ + 3u² + 3u + 1, u³ ] / 6
+d = Σ over the layers  w · Σ(j = 0…3) B[j] · P[k + j]
+P = 0.7 · common + 0.3 · own                            own: left's or right's
+```
+
+- The spline is the low-pass filter: white points through a kernel with the spectrum sinc⁴(f·T), so the
+  energy falls as sinc⁸: for the 2 s layer the first null is at 0.5 Hz, with 3·10⁻¹⁰ of the whole left
+  over 2 Hz. The curve and its first two derivatives are continuous.
+- The weights B are ≥ 0 with the sum 1, as are 0.6 + 0.4 and 0.7 + 0.3, and |P| ≤ 1: so |d| ≤ 1 always,
+  without a clamp. In practice it is within ±0.75 (RMS 0.22).
+- Left and right correlate by 0.7² / (0.7² + 0.3²) = 0.845.
+- d depends only on the seed and the time, so not on the block size, nor (but for rounding) on the sample
+  rate. The time also runs at V = 0, so the knob can be automated without moving the drift.
+
+**The tolerances** are three numbers per channel, c, r and h, `random` of stream 0 with the index 0–2
+(left) and 3–5 (right): evenly spread over [−1, 1), independent, and fixed for the seed.
+
+**What they do** to each channel:
+
+```
+octaves    = V · 0.1 · d  +  log₂(1 + V · 0.03 · c)      added to the envelope's o (A.9), then the clamp
+R          = max(1 − knob, floor) · (1 + V · 0.02 · r)   the model's floor (A.1) first
+Character  = knob · (1 + V · 0.03 · h)
+```
+
+| Constant | Value at V = 1 |
+|----------|----------------|
+| `DRIFT_OCTAVES` | ±0.1 octave |
+| `CUTOFF_TOLERANCE` | ±3 % (+0.043 / −0.044 octaves) |
+| `DAMPING_TOLERANCE` | ±2 % of the damping R |
+| `CHARACTER_TOLERANCE` | ±3 % |
+
+- The resonance's tolerance is on the damping R, not on the knob: the peak is 1/(2R), so a channel's is
+  moved by −20·log₁₀(1 + V·0.02·r) dB, at most +0.175 / −0.172 dB, the same wherever the knob is. Left
+  and right differ by at most 0.347 dB. (On the knob, 2 % would be 0.35 dB at 0.5 but 3.2 dB at 0.9 and
+  up to 15 dB at 0.99 in OTA.)
+- The factor comes after the model's floor on R, so the sides differ as much with the knob at its top.
+  R can then be 2 % under the floor (OTA 0.0049, Clean 0.0196): still over 0, no self-oscillation.
+- At V = 0 the octaves are exactly 0 and the factors exactly 1: 0.5's samples.
+- The drift isn't delayed as the envelope's octaves are: it moves by less than 10⁻⁶ octaves a sample.
+- A new seed: for 20 ms each of d, c, r and h goes in a straight line from what it was to the new
+  unit's.
+
+**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 7, "seed": n}`, n a
+whole number from 0 to 2³² − 1. It is no parameter. In the plugin it is an atomic, read by the audio
+thread once per block. A new instance and New unit take theirs from the system's random numbers (through
+the standard library's hash keys); a state without a seed (version 6 and before), or with one that can't
+be read, gets 1 (`DEFAULT_SEED`).
+
+### A.11 References
 
 - Vadim Zavalishin, *The Art of VA Filter Design*, 2012: ch. 4–5 (TPT integrators, the ZDF
   state-variable filter) and ch. 6 (nonlinear SVFs, saturators inside the integrators).

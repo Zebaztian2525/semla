@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 – Unreleased
+
+- Vintage (0–100 %, 0 % for new instances): an analog unit's slow drift of the cutoff (at most ±0.1
+  octave, nearly all of it slower than 0.5 Hz, left and right mostly together) and fixed differences
+  between left and right (cutoff ±3 %, the resonance's damping ±2 %, Character ±3 %).
+- All of it follows from a seed saved with the project, which sounds the same every time it is
+  opened. New instances get one of their own; the button New unit draws another.
+- The Cutoff knob's blue ring and the RESPONSE curve show Vintage's part too.
+- Projects saved with 0.5 and before open with Vintage 0 % and a fixed seed, and sound the same, bit
+  for bit.
+- `measure`: `--vintage` and `--seed`, for the unit's tolerances and drift. `tests/vintage.py`: the
+  seed through the built plugin; `tests/state_compat.py`: `--notes`.
+
 ## 0.5.0 – Unreleased
 
 - A filter envelope: Attack, Hold, Decay, Sustain and Release with analog (RC) curves, Env Amount

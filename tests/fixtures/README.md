@@ -41,5 +41,16 @@ python3 tests/state_compat.py target/bundled/Semla.clap --compare OLD/Semla.clap
 
 with `OLD` a build of 3e1bd15.
 
+`state-version6-*.json` were saved by Semla 0.5.0 itself (state version 6, built from commit eef43cc):
+ota (the envelope on notes, with velocity and Keytrack), clean (at 1x, with Legato), and the
+trigger Audio with Mix and Free noise at 4x (audio-noise-4x). They get Vintage 0 % and the seed 1, and
+must sound as they did, also with notes:
+
+```
+python3 tests/state_compat.py target/bundled/Semla.clap --compare OLD/Semla.clap --notes
+```
+
+with `OLD` a build of eef43cc.
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.

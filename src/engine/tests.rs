@@ -1323,6 +1323,8 @@ fn without_amount_and_keytrack_it_is_0_4_exactly() {
                     character: 1.0 + 2.0 * rng.next(),
                     mix: (1.5 * rng.next()).min(1.0),
                     noise: (rng.next() - 0.3).max(0.0),
+                    vintage: 0.0,
+                    seed: settings.seed + 1,
                 };
             }
             new.set(settings);
@@ -1449,7 +1451,7 @@ fn a_note_starts_on_its_sample() {
             if a != b {
                 first_different.get_or_insert(i);
             }
-            if noted.octaves != 0.0 {
+            if noted.octaves != [0.0; 2] {
                 first_moved.get_or_insert(i);
             }
             assert_eq!(noted.modulator().octaves() != 0.0, i >= at, "sample {i}");
@@ -1488,7 +1490,7 @@ fn the_attack_goes_past_the_cutoffs_glide() {
     let octaves: Vec<f64> = (0..24)
         .map(|_| {
             engine.process(0.0, 0.0);
-            engine.octaves
+            engine.octaves[0]
         })
         .collect();
     assert!(octaves[22] < 5.0);
@@ -1639,6 +1641,439 @@ fn notes_dont_click() {
                 "{model:?} {factor:?}: {smooth} {steps}"
             );
             assert!(db(smooth) < -50.0, "{model:?} {factor:?}: {}", db(smooth));
+        }
+    }
+}
+
+/// `Engine::process` as Semla 0.5 had it (commit eef43cc), word for word (but that the octaves the
+/// filters have are kept per channel now): no Vintage.
+fn process_of_0_5(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
+    let drive = engine.drive.advance();
+    let output = engine.output.advance();
+    let mix = engine.mix.advance();
+    let noise = engine.noise.next([left, right]);
+    engine.modulator.advance([left, right]);
+    let latency = engine.latency() as usize;
+    let times = engine.factor.times();
+    let way_in = latency * times / 2;
+    let mut high = [[0.0; 4]; 2];
+    let mut dry = [0.0; 2];
+    for (ch, x) in [left, right].into_iter().enumerate() {
+        dry[ch] = engine.dry[ch].next(x, latency);
+        let mut filtered = x * drive;
+        if let Some(noise) = noise {
+            filtered += noise[ch];
+        }
+        engine.oversamplers[ch].up(engine.factor, filtered, &mut high[ch]);
+    }
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..times {
+        let octaves = engine
+            .modulator
+            .octaves_before(way_in - i.min(way_in), times);
+        if engine.cutoff.is_moving() || octaves != engine.octaves[0] {
+            engine.octaves = [octaves; 2];
+            let hz = modulated_cutoff(engine.cutoff.advance(), octaves);
+            for channel in &mut engine.channels {
+                channel.set_cutoff(hz);
+            }
+        }
+        let outputs = engine.mixer.advance();
+        for (ch, channel) in engine.channels.iter_mut().enumerate() {
+            high[ch][i] = channel.process(high[ch][i], &outputs);
+        }
+    }
+    let gain = output / drive;
+    let mut out = [0.0; 2];
+    for (ch, y) in out.iter_mut().enumerate() {
+        let wet = engine.oversamplers[ch].down(engine.factor, &high[ch]) * gain;
+        *y = protect(if mix == 1.0 {
+            wet
+        } else if mix == 0.0 {
+            dry[ch] * output
+        } else {
+            (1.0 - mix) * (dry[ch] * output) + mix * wet
+        });
+    }
+    (out[0], out[1])
+}
+
+/// At Vintage 0 the engine gives 0.5's samples, bit for bit, whatever the unit is (and while it
+/// changes), with the envelope and Keytrack moving the cutoff and without notes; and left and right
+/// are the same for the same input.
+#[test]
+fn at_vintage_0_it_is_0_5_exactly() {
+    for (model, factor) in models_and_factors() {
+        for notes in [false, true] {
+            let mut rng = Lcg(19);
+            let mut settings = Settings {
+                model,
+                ..Settings::default()
+            };
+            let mut new = Engine::new(FS, factor, settings);
+            let mut old = new.clone();
+            for block in 0..500 {
+                if block % 8 == 0 {
+                    let mut chance = |p: f64| rng.next() < p;
+                    settings = Settings {
+                        bp: chance(0.3),
+                        model: if chance(0.8) { model } else { Model::Clean },
+                        noise_mode: NoiseMode::Follow,
+                        envelope: crate::envelope::Settings {
+                            trigger: if chance(0.7) {
+                                crate::envelope::Trigger::Note
+                            } else {
+                                crate::envelope::Trigger::Audio
+                            },
+                            legato: chance(0.5),
+                            attack: 0.002,
+                            decay: 0.05,
+                            sustain: rng.next(),
+                            amount: 16.0 * rng.next() - 8.0,
+                            velocity: rng.next(),
+                            keytrack: rng.next(),
+                            ..Default::default()
+                        },
+                        cutoff: 20.0 * 1000.0_f64.powf(rng.next()),
+                        resonance: rng.next(),
+                        mode: rng.next(),
+                        drive_db: 24.0 * rng.next(),
+                        output_db: 24.0 * rng.next() - 12.0,
+                        character: 1.0 + 2.0 * rng.next(),
+                        mix: (1.5 * rng.next()).min(1.0),
+                        noise: 0.0,
+                        vintage: 0.0,
+                        seed: (1e6 * rng.next()) as u32,
+                    };
+                }
+                new.set(settings);
+                old.set(settings);
+                if notes {
+                    let (note, velocity) = ((128.0 * rng.next()) as u8, rng.next());
+                    for engine in [&mut new, &mut old] {
+                        if block % 3 == 0 {
+                            engine.note_on(0, note, velocity);
+                        } else if block % 10 == 0 {
+                            engine.all_notes_off();
+                        }
+                    }
+                }
+                for _ in 0..64 {
+                    let x = 4.0 * (rng.next() - 0.5);
+                    let (a, b) = (process_of_0_5(&mut old, x, x), new.process(x, x));
+                    assert_eq!(
+                        (a.0.to_bits(), a.1.to_bits()),
+                        (b.0.to_bits(), b.1.to_bits()),
+                        "{model:?} {factor:?} block {block}"
+                    );
+                    assert_eq!(b.0.to_bits(), b.1.to_bits(), "left and right");
+                }
+            }
+        }
+    }
+}
+
+fn vintage(amount: f64, seed: u32) -> Settings {
+    Settings {
+        vintage: amount,
+        seed,
+        ..Settings::default()
+    }
+}
+
+/// Each channel's cutoff, damping and Character are the knobs' with its drift and tolerances: its
+/// small-signal response is the theory's for those, and the two channels differ.
+#[test]
+fn each_channel_is_the_unit_the_seed_says() {
+    use crate::vintage::{tolerances, CHARACTER_TOLERANCE, DAMPING_TOLERANCE};
+    let frequencies = [211.0, 499.0, 751.0, 997.0, 1201.0, 1999.0, 4001.0];
+    for (model, factor) in models_and_factors() {
+        for (seed, amount) in [(1, 1.0), (2, 0.5), (77, 1.0)] {
+            let settings = Settings {
+                model,
+                resonance: 0.8,
+                ..vintage(amount, seed)
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            let unit = tolerances(seed);
+            let mut worst = 0.0_f64;
+            let mut peaks = [[0.0; 2]; 2];
+            // A second of steady tones; the drift moves meanwhile by less than 0.02 octaves, so the
+            // theory is taken at the middle of it.
+            let (settle, n) = (24_000, 48_000);
+            let mut out = [vec![], vec![]];
+            let mut octaves = [0.0; 2];
+            for i in 0..settle + n {
+                let x: f64 = frequencies
+                    .iter()
+                    .map(|hz| 1e-5 * (2.0 * PI * hz * i as f64 / FS).sin())
+                    .sum();
+                let (l, r) = engine.process(x, x);
+                if i == settle + n / 2 {
+                    octaves = engine.vintage().offsets().map(|o| o.octaves);
+                }
+                if i >= settle {
+                    out[0].push(l);
+                    out[1].push(r);
+                }
+            }
+            for ch in 0..2 {
+                let offsets = engine.vintage().offsets()[ch];
+                let want = 1.0 + amount * DAMPING_TOLERANCE * unit[ch].damping;
+                assert!((offsets.damping - want).abs() < 1e-12);
+                let want = 1.0 + amount * CHARACTER_TOLERANCE * unit[ch].character;
+                assert!((offsets.character - want).abs() < 1e-12);
+                let curve = Curve {
+                    model,
+                    cutoff: settings.cutoff * octaves[ch].exp2(),
+                    resonance: 1.0 - (1.0 - settings.resonance) * offsets.damping,
+                    mode: 0.0,
+                    bp: false,
+                    mix: 1.0,
+                    rate: FS * engine.factor().times() as f64,
+                };
+                let spectrum = crate::analysis::Spectrum::of(&out[ch], FS);
+                for &hz in &frequencies {
+                    let measured = db(spectrum.amplitude_at(hz) * 2.0 / n as f64 / 1e-5);
+                    worst = worst.max((measured - curve.db_at(hz)).abs());
+                    if hz == 997.0 {
+                        peaks[ch] = [measured, offsets.octaves];
+                    }
+                }
+            }
+            eprintln!(
+                "{model:?} {factor:?} seed {seed} at {amount}: {worst:.3} dB from the theory; L {:.2} dB {:+.4} oct, R {:.2} dB {:+.4} oct",
+                peaks[0][0], peaks[0][1], peaks[1][0], peaks[1][1]
+            );
+            assert!(worst < 0.1, "{model:?} {factor:?}: {worst}");
+            assert!(
+                (peaks[0][0] - peaks[1][0]).abs() > 0.01,
+                "left and right differ"
+            );
+        }
+    }
+}
+
+/// The same seed: the same samples, from a new engine, after a reset and at any block size; another
+/// seed: others.
+#[test]
+fn the_seed_decides_every_sample() {
+    let play = |engine: &mut Engine, settings: Settings, block: usize| -> Vec<(u64, u64)> {
+        let mut rng = Lcg(5);
+        (0..72_000)
+            .map(|i| {
+                if i % block == 0 {
+                    engine.set(settings);
+                }
+                let x = rng.next() - 0.5;
+                let (l, r) = engine.process(x, x);
+                (l.to_bits(), r.to_bits())
+            })
+            .collect()
+    };
+    for (model, factor) in models_and_factors() {
+        let settings = Settings {
+            model,
+            resonance: 0.9,
+            drive_db: 6.0,
+            ..vintage(0.7, 4711)
+        };
+        let mut engine = Engine::new(FS, factor, settings);
+        let first = play(&mut engine, settings, 64);
+        engine.reset();
+        assert!(first == play(&mut engine, settings, 64), "after a reset");
+        let mut again = Engine::new(FS, factor, settings);
+        assert!(first == play(&mut again, settings, 480), "a new engine");
+        let other = Settings {
+            seed: 4712,
+            ..settings
+        };
+        // Set to the seed before it starts, as a project loaded.
+        engine.set(other);
+        engine.reset();
+        let others = play(&mut engine, other, 64);
+        assert!(first != others, "another seed");
+        assert!(others == play(&mut Engine::new(FS, factor, other), other, 64));
+    }
+}
+
+/// No clicks at Vintage 100 %, while it plays, when the unit changes and when the knob is turned:
+/// what there is over 8 kHz in a 110 Hz sine, and the largest bend of the output (its second
+/// difference) next to the sine's own.
+#[test]
+fn vintage_doesnt_click() {
+    for (model, factor) in models_and_factors() {
+        for mode in [0.0, 1.0] {
+            let highs = |amount: f64, changes: bool, steps: bool| {
+                let mut settings = Settings {
+                    cutoff: 200.0,
+                    resonance: 0.5,
+                    model,
+                    mode,
+                    ..vintage(amount, 1)
+                };
+                let mut engine = Engine::new(FS, factor, settings);
+                let mut filters = [(); 2].map(|_| {
+                    let mut filter = crate::filter::Svf::new(FS);
+                    filter.set_cutoff(8000.0);
+                    filter.set_type(FilterType::Highpass);
+                    filter.reset();
+                    filter
+                });
+                let (mut largest, mut bend, mut last) = (0.0_f64, 0.0_f64, [0.0; 2]);
+                for i in 0..144_000 {
+                    if changes && i >= 12_000 && i % 4800 == 0 {
+                        settings.seed += 1;
+                        if i % 14_400 == 0 {
+                            settings.vintage = 1.0 - settings.vintage;
+                        }
+                        engine.set(settings);
+                        if steps {
+                            // The same without the glide.
+                            engine.vintage.jump();
+                            engine.set_channels();
+                        }
+                    }
+                    let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                    let y = engine.process(x, x).1;
+                    let mut high = y;
+                    for filter in &mut filters {
+                        high = filter.process(high);
+                    }
+                    if i > 6000 {
+                        largest = largest.max(high.abs());
+                        bend = bend.max((y - 2.0 * last[0] + last[1]).abs());
+                    }
+                    last = [y, last[0]];
+                }
+                (db(largest), bend)
+            };
+            let none = highs(0.0, false, false);
+            let drifting = highs(1.0, false, false);
+            let changing = highs(1.0, true, false);
+            let jumping = highs(1.0, true, true);
+            eprintln!(
+                "{model:?} {factor:?} Mode {mode}, over 8 kHz: {:.1} dBFS at 0 %, {:.1} at 100 %, {:.1} with new units, {:.1} if they jumped; bend ×{:.3}, ×{:.3}",
+                none.0, drifting.0, changing.0, jumping.0, drifting.1 / none.1, changing.1 / none.1
+            );
+            assert!(drifting.0 < -90.0 && changing.0 < -70.0);
+            assert!(changing.0 < jumping.0 - 6.0);
+            assert!(drifting.1 < 1.25 * none.1 && changing.1 < 1.4 * none.1);
+        }
+    }
+}
+
+/// Everything at once: Vintage at 100 % and turned, new units, full resonance and Drive, ±8 octaves
+/// of envelope: finite, under the ceiling, no subnormal numbers; and then silence, exactly.
+#[test]
+fn wild_vintage_stays_finite() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(8);
+        let mut settings = Settings {
+            resonance: 1.0,
+            model,
+            drive_db: 24.0,
+            output_db: 12.0,
+            character: 1.0,
+            ..vintage(1.0, 1)
+        };
+        let mut engine = Engine::new(FS, factor, settings);
+        let fine = |(l, r): (f64, f64)| {
+            for y in [l, r] {
+                assert!(y.is_finite() && y.abs() <= CEILING, "{y}");
+                assert!(y == 0.0 || y.is_normal(), "{y}");
+            }
+        };
+        for block in 0..3000 {
+            if block % 10 == 0 {
+                settings.seed = (1e9 * rng.next()) as u32;
+                settings.vintage = if rng.next() < 0.7 { 1.0 } else { rng.next() };
+                settings.cutoff = 20.0 * 1000.0_f64.powf(rng.next());
+                settings.envelope = crate::envelope::Settings {
+                    attack: 0.0005,
+                    decay: 0.001 + 0.01 * rng.next(),
+                    sustain: rng.next(),
+                    release: 0.001 + 0.01 * rng.next(),
+                    amount: if rng.next() < 0.5 { 8.0 } else { -8.0 },
+                    keytrack: rng.next(),
+                    ..Default::default()
+                };
+            }
+            engine.set(settings);
+            if rng.next() < 0.5 {
+                engine.note_on(0, (128.0 * rng.next()) as u8, rng.next());
+            } else {
+                engine.all_notes_off();
+            }
+            let loud = (block / 20 % 2) as f64;
+            for _ in 0..64 {
+                let x = 2.0 * loud * (rng.next() - 0.5);
+                fine(engine.process(x, -x));
+            }
+        }
+        engine.all_notes_off();
+        settings.cutoff = 5000.0;
+        settings.envelope.keytrack = 0.0;
+        settings.vintage = 1.0;
+        engine.set(settings);
+        for _ in 0..8 * FS as usize {
+            fine(engine.process(0.0, 0.0));
+        }
+        assert_eq!(engine.process(0.0, 0.0), (0.0, 0.0), "{model:?} {factor:?}");
+    }
+}
+
+fn engine_offsets(seed: u32) -> [Offsets; 2] {
+    *Vintage::new(FS, 1.0, seed).offsets()
+}
+
+/// The resonance's tolerance is on the damping R: left and right differ as much in their peaks, in
+/// dB, wherever the Resonance knob is, at its top too. Measured on the channels' own filters as the
+/// engine has set them (an impulse, the cutoff held at 1 kHz so that the drift isn't in it), on the
+/// band-pass, whose top is 1/(2R): the unit with the largest difference of 100 000, and seed 1.
+#[test]
+fn the_peaks_differ_as_much_at_every_resonance() {
+    let difference = |seed: u32| {
+        let [l, r] = crate::vintage::tolerances(seed);
+        l.damping - r.damping
+    };
+    let widest = (0..100_000)
+        .max_by(|&a, &b| difference(a).abs().total_cmp(&difference(b).abs()))
+        .unwrap();
+    for (model, factor) in [(Model::Clean, Factor::X1), (Model::Ota, Factor::X2)] {
+        for seed in [widest, 1] {
+            let mut differences = vec![];
+            for resonance in [0.0, 0.5, 0.9, 0.99, 1.0] {
+                let settings = Settings {
+                    model,
+                    resonance,
+                    ..vintage(1.0, seed)
+                };
+                let engine = Engine::new(FS, factor, settings);
+                let rate = FS * factor.times() as f64;
+                let peaks = engine.channels.clone().map(|mut channel| {
+                    channel.set_cutoff(1000.0);
+                    let mix = Mix::new(0.0, 1.0);
+                    let response: Vec<f64> = (0..rate as usize)
+                        .map(|i| channel.process(if i == 0 { 1e-6 } else { 0.0 }, &mix) * 1e6)
+                        .collect();
+                    db(crate::analysis::Spectrum::of(&response, rate).amplitude_at(1000.0))
+                });
+                eprintln!(
+                    "{model:?} seed {seed} ({:+.3}), Resonance {resonance}: L {:.3} dB, R {:.3} dB, difference {:.3} dB",
+                    difference(seed), peaks[0], peaks[1], peaks[0] - peaks[1]
+                );
+                differences.push(peaks[0] - peaks[1]);
+            }
+            // What the two dampings come to, the same at each.
+            let [l, r] = engine_offsets(seed);
+            for difference in differences {
+                assert!(
+                    (difference - db(r.damping / l.damping)).abs() < 1e-3,
+                    "{difference}"
+                );
+                assert!(difference.abs() < 0.35, "±2 % each way: {difference}");
+            }
         }
     }
 }

@@ -110,6 +110,13 @@ impl OtaSvf {
         self.r = (1.0 - resonance).max(MIN_DAMPING);
     }
 
+    /// The damping R times `factor` (after [`OtaSvf::set_resonance`]; 1 changes nothing): the
+    /// plugin's Vintage, at most 2 % either way, so R is at least 0.98 · [`MIN_DAMPING`], still over
+    /// 0.
+    pub fn scale_damping(&mut self, factor: f64) {
+        self.r *= factor;
+    }
+
     /// The OTAs' linear range H (positive; small signals are not affected).
     pub fn set_headroom(&mut self, headroom: f64) {
         self.headroom = headroom.max(1e-3);

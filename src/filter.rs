@@ -188,6 +188,12 @@ impl Svf {
         self.r = 1.0 - resonance;
     }
 
+    /// The damping R times `factor` (after [`Svf::set_resonance`]; 1 changes nothing). Not in the
+    /// package: the plugin's Vintage.
+    pub fn scale_damping(&mut self, factor: f64) {
+        self.r *= factor;
+    }
+
     /// A new type: the output fades over 20 ms from the taps it has to the new type's.
     pub fn set_type(&mut self, filter_type: FilterType) {
         if filter_type != self.filter_type {

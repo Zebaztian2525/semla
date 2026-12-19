@@ -1,8 +1,9 @@
 //! The envelope as it is now, from the audio thread to the window: its stage, how far through it,
-//! its level and the octaves on the cutoff. Written once per block, read once per picture; no locks.
+//! its level and the octaves on the cutoff (Vintage's among them). Written once per block, read once per picture; no locks.
 //! (Each value is whole; two of them may be from blocks next to each other, which no one can see.)
 
-use crate::envelope::{Modulator, Stage};
+use crate::engine::Engine;
+use crate::envelope::Stage;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Default)]
@@ -24,13 +25,13 @@ pub struct Snapshot {
 }
 
 impl Live {
-    pub fn publish(&self, modulator: &Modulator) {
-        let envelope = modulator.envelope();
+    pub fn publish(&self, engine: &Engine) {
+        let envelope = engine.modulator().envelope();
         self.store(Snapshot {
             stage: envelope.stage(),
             progress: envelope.progress() as f32,
             level: envelope.level() as f32,
-            octaves: modulator.octaves() as f32,
+            octaves: engine.octaves() as f32,
         });
     }
 

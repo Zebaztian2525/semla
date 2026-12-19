@@ -120,6 +120,8 @@ pub struct Text {
     pub trigger: &'static str,
     pub triggers: [&'static str; 2],
     pub legato: &'static str,
+    /// The button that makes it another analog unit (a new seed for Vintage).
+    pub new_unit: &'static str,
     /// The model buttons (Clean, OTA) and the oversampling buttons, with their captions.
     pub model: &'static str,
     pub models: [&'static str; 2],
@@ -143,6 +145,8 @@ pub struct Text {
     pub character_tip: &'static str,
     pub output_tip: &'static str,
     pub mix_tip: &'static str,
+    pub vintage_tip: &'static str,
+    pub new_unit_tip: &'static str,
     pub noise_tip: &'static str,
     pub noise_mode_tip: &'static str,
     pub model_tip: &'static str,
@@ -185,6 +189,7 @@ pub static EN: Text = Text {
     trigger: "Trigger",
     triggers: ["Note", "Audio"],
     legato: "Legato",
+    new_unit: "New unit",
     model: "Model",
     models: ["Clean", "OTA"],
     oversampling: "Oversampling",
@@ -199,7 +204,7 @@ pub static EN: Text = Text {
                the plugin is built (src/kind.rs).",
     cutoff_tip: "The cutoff frequency, 20 Hz to 20 kHz; a change glides there in 20 ms. Drag up \
                  or down (Shift: finer), or use the mouse wheel. Double-click: 1 kHz. The blue ring \
-                 shows where the envelope and Keytrack have it now.",
+                 shows where the envelope, Keytrack and Vintage have it now.",
     resonance_tip: "How much the filter rings at the cutoff: from none (0) to the most (1, a \
                     gain of 25, +28 dB, at the cutoff). Double-click: 0.",
     mode_tip: "From low-pass (0) through notch (0.5) to high-pass (1), as on the SEM: a mix of \
@@ -221,6 +226,13 @@ pub static EN: Text = Text {
     mix_tip: "Dry to wet: 0 % is the untouched input, 100 % the filter alone. The dry signal is \
               delayed as much as the filter's oversampling delays the sound, so they stay in \
               phase. Double-click: 100 %.",
+    vintage_tip: "How much it behaves like an old analog unit: the cutoff drifts slowly (at most a \
+                  tenth of an octave), and left and right differ a little in cutoff, resonance \
+                  and Character. At 0 % nothing drifts and both sides are the same. \
+                  Double-click: 0 %.",
+    new_unit_tip: "Another unit of the same filter: new small differences between left and right, and \
+                   a new drift. Heard when Vintage is over 0 %. Saved with the project, which then \
+                   sounds the same every time. Can't be undone.",
     noise_tip: "White noise into the filter, after Drive: 100 % is −20 dBFS, 50 % −38 dBFS, 0 % \
                 none. Only in the filtered sound, not in the dry. More Drive makes it quieter. \
                 Double-click: 0 %.",
@@ -285,6 +297,7 @@ pub static SV: Text = Text {
     trigger: "Trigger",
     triggers: ["Not", "Ljud"],
     legato: "Legato",
+    new_unit: "Nytt exemplar",
     model: "Modell",
     models: ["Ren", "OTA"],
     oversampling: "Översampling",
@@ -299,7 +312,7 @@ pub static SV: Text = Text {
                pluginet byggs (src/kind.rs).",
     cutoff_tip: "Brytfrekvensen, 20 Hz till 20 kHz; en ändring glider dit på 20 ms. Dra uppåt \
                  eller nedåt (Shift: finare), eller använd mushjulet. Dubbelklick: 1 kHz. \
-                 Den blå ringen visar var envelopet och Keytrack har den just nu.",
+                 Den blå ringen visar var envelopet, Keytrack och Vintage har den just nu.",
     resonance_tip: "Hur mycket filtret ringar vid brytfrekvensen: från inget (0) till mest (1, \
                     25 gångers förstärkning, +28 dB, vid brytfrekvensen). Dubbelklick: 0.",
     mode_tip: "Från lågpass (0) via notch (0,5) till högpass (1), som på SEM: en blandning av \
@@ -321,6 +334,14 @@ pub static SV: Text = Text {
     mix_tip: "Från torrt till filtrerat: 0 % är den orörda insignalen, 100 % bara filtret. Den \
               torra signalen fördröjs lika mycket som filtrets översampling fördröjer ljudet, så \
               att de ligger i fas. Dubbelklick: 100 %.",
+    vintage_tip: "Hur mycket det beter sig som en gammal analog enhet: brytfrekvensen driver \
+                  långsamt (högst en tiondels oktav), och vänster och höger skiljer sig lite i \
+                  brytfrekvens, resonans och Character. På 0 % driver inget och båda sidor är \
+                  lika. Dubbelklick: 0 %.",
+    new_unit_tip:
+        "Ett annat exemplar av samma filter: nya små skillnader mellan vänster och höger, \
+                   och en ny drift. Hörs när Vintage är över 0 %. Sparas med projektet, som sedan \
+                   låter likadant varje gång. Kan inte ångras.",
     noise_tip: "Vitt brus in i filtret, efter Drive: 100 % är −20 dBFS, 50 % −38 dBFS, 0 % inget. \
                 Bara i det filtrerade ljudet, inte i det torra. Mer Drive gör det svagare. \
                 Dubbelklick: 0 %.",

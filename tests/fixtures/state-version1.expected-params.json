@@ -62,5 +62,8 @@
   },
   "env_legato": {
     "bool": false
+  },
+  "vintage": {
+    "f32": 0.0
   }
 }

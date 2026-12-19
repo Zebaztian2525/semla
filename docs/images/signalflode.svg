@@ -16,12 +16,12 @@
     <path class="ah" d="M0,0 L10,5 L0,10 z"/>
   </marker>
 </defs>
-<rect class="l" x="345" y="-52" width="150" height="42" rx="6"/>
-<text x="420" y="-35" text-anchor="middle" class="h">Envelope, Keytrack</text>
+<rect class="l" x="315" y="-52" width="210" height="42" rx="6"/>
+<text x="420" y="-35" text-anchor="middle" class="h">Envelope, Keytrack, Vintage</text>
 <text x="420" y="-18" text-anchor="middle" class="s">octaves on the cutoff</text>
 <polyline class="l" points="420,-10 420,58" marker-end="url(#arrow)"/>
-<text x="170" y="-26" text-anchor="start" class="s">Notes, or hits in the input</text>
-<polyline class="l" points="325,-31 343,-31" marker-end="url(#arrow)"/>
+<text x="140" y="-26" text-anchor="start" class="s">Notes, or hits in the input</text>
+<polyline class="l" points="295,-31 313,-31" marker-end="url(#arrow)"/>
 <text x="14" y="96" text-anchor="start" class="h">In</text>
 <polyline class="l" points="38,91 58,91" marker-end="url(#arrow)"/>
 <rect class="l" x="60" y="60" width="100" height="62" rx="6"/>
@@ -85,6 +85,6 @@
 <text x="136" y="333" text-anchor="middle" class="s">0 / 69 / 76</text>
 <polyline class="l" points="206,320 360,320 360,269" marker-end="url(#arrow)"/>
 <text x="216" y="314" text-anchor="start" class="s">dry</text>
-<text x="14" y="378" text-anchor="start" class="s">Each channel (left, right) has its own filter and noise; the settings are shared. Delay in samples at the host's rate.</text>
+<text x="14" y="378" text-anchor="start" class="s">Each channel (left, right) has its own filter, noise and Vintage tolerances; the knobs are shared. Delay in samples at the host's rate.</text>
 <text x="14" y="400" text-anchor="start" class="s i">Simplified block diagram – not a circuit diagram</text>
 </svg>

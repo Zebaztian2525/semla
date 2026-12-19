@@ -7,6 +7,7 @@
 //!   on nih-plug.
 //! - `envelope`: notes (or hits in the sound) to an AHDSR envelope to octaves on the cutoff;
 //!   `live`: where it is, from the audio thread to the window.
+//! - `vintage`: the analog unit: slow drift and fixed tolerances, from a seed.
 //! - `analysis`: measuring them (the tests, `cargo run --bin measure`).
 //! - `scope`: audio from the audio thread to the window, lock-free; `meter`: the window's trigger,
 //!   pitch and levels.
@@ -18,7 +19,7 @@
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 pub mod analysis;
 mod config;
@@ -41,6 +42,7 @@ pub mod response;
 mod scope;
 mod state;
 mod theme;
+pub mod vintage;
 mod widgets;
 
 use engine::{Engine, Model, Settings};
@@ -236,9 +238,13 @@ pub struct SemlaParams {
     #[id = "env_legato"]
     pub env_legato: BoolParam,
 
-    /// The plugin's own state, saved with the host project (see [`state`]).
+    /// Drift and tolerances ([`vintage`]), 0–1, shown in percent. Glides in the engine.
+    #[id = "vintage"]
+    pub vintage: FloatParam,
+
+    /// The plugin's own state, saved with the host project (see [`state`]): which unit it is.
     #[persist = "state"]
-    pub state: RwLock<state::State>,
+    pub state: state::Saved,
 
     /// Editor window size, saved with the host project.
     #[persist = "editor-state"]
@@ -276,7 +282,9 @@ impl Default for SemlaParams {
             env_trigger: EnumParam::new("Trigger", TriggerParam::Note),
             env_threshold: decibel_param("Threshold", DEFAULT_THRESHOLD, -60.0, 0.0),
             env_legato: BoolParam::new("Legato", false),
-            state: RwLock::new(state::State::default()),
+            vintage: percent_param("Vintage", 0.0),
+            // (A saved project's replaces it.)
+            state: state::Saved::new_unit(),
             editor_state: EguiState::from_size(editor::WIDTH, editor::HEIGHT),
         }
     }
@@ -477,6 +485,8 @@ impl SemlaParams {
             noise: self.noise.value() as f64,
             noise_mode: self.noise_mode.value().mode(),
             envelope: self.envelope_settings(),
+            vintage: self.vintage.value() as f64,
+            seed: self.state.seed(),
         }
     }
 }
@@ -630,7 +640,7 @@ impl Plugin for Semla {
     fn reset(&mut self) {
         self.engine.set(self.params.settings());
         self.engine.reset();
-        self.live.publish(self.engine.modulator());
+        self.live.publish(&self.engine);
     }
 
     fn process(
@@ -693,7 +703,7 @@ impl Plugin for Semla {
             self.note_event(event);
             next_event = context.next_event();
         }
-        self.live.publish(self.engine.modulator());
+        self.live.publish(&self.engine);
         // Free noise sounds with no input, and an envelope must reach its end: the host must not
         // stop processing on a silent track.
         if self.params.noise_mode.value() == NoiseModeParam::Free
@@ -836,6 +846,24 @@ mod tests {
             TriggerParam::ALL.map(|t| t.trigger()),
             [Trigger::Note, Trigger::Audio]
         );
+    }
+
+    #[test]
+    fn vintage_is_off_and_every_new_instance_is_its_own_unit() {
+        let params = SemlaParams::default();
+        assert_eq!(params.vintage.value(), 0.0);
+        assert!(!params.vintage.flags().contains(ParamFlags::NON_AUTOMATABLE));
+        assert_eq!(params.settings().vintage, 0.0);
+        assert_eq!(params.settings().seed, params.state.seed());
+        // The seed is saved in the state, not as a parameter.
+        assert!(params.param_map().iter().all(|(id, ..)| id != "seed"));
+        let field: serde_json::Value =
+            serde_json::from_str(&params.serialize_fields()["state"]).unwrap();
+        assert_eq!(field["seed"], params.state.seed());
+        // And loaded from it.
+        let other = SemlaParams::default();
+        other.deserialize_fields(&params.serialize_fields());
+        assert_eq!(other.state.seed(), params.state.seed());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The window: a title strip (the kind of plugin, the name, help tips and the language), then the
 //! FILTER panel (the Cutoff, Resonance, Mode and Noise knobs, with the BP switch and the noise's
-//! Follow / Free; the Drive, Character, Mix and Output knobs; the model and the oversampling), and
-//! beside it the RESPONSE panel, the
+//! Follow / Free; the Drive, Character, Vintage, Mix and Output knobs, with New unit under Vintage;
+//! the model and the oversampling), and beside it the RESPONSE panel, the
 //! filter's low-level frequency response, over the SCOPE panel: an oscilloscope of the output
 //! over the input, and under it the input's pitch and the levels. Along the bottom the ENVELOPE
 //! panel: the envelope's shape with a dot where it is now, its knobs, and what starts it.
@@ -55,6 +55,8 @@ const BP_WIDTH: f32 = 44.0;
 /// The noise's Follow and Free, in the same row under the Noise knob.
 const NOISE_MODE_WIDTH: f32 = 90.0;
 const KNOB_TO_BP: f32 = 2.0;
+/// The New unit button under the Vintage knob.
+const NEW_UNIT_WIDTH: f32 = 92.0;
 const BP_TO_KNOBS: f32 = 10.0;
 const KNOBS_TO_BUTTONS: f32 = 14.0;
 const CAPTION_HEIGHT: f32 = 16.0;
@@ -236,8 +238,8 @@ pub(crate) fn draw_editor(
 }
 
 /// The filter's knobs (Cutoff, Resonance, Mode) and Noise in a row, the BP switch under Mode and
-/// Follow / Free under Noise; the level's knobs (Drive, Character, Mix, Output) under them; then the
-/// model and the oversampling, each under a caption. `octaves`: what moves the cutoff now.
+/// Follow / Free under Noise; under them Drive, Character, Vintage (New unit under it), Mix and Output;
+/// then the model and the oversampling, each under a caption. `octaves`: what moves the cutoff now.
 fn filter_controls(
     ui: &mut egui::Ui,
     room: Rect,
@@ -250,13 +252,16 @@ fn filter_controls(
         + KNOB_TO_BP
         + BUTTON_HEIGHT
         + BP_TO_KNOBS
+        + KNOB_TO_BP
+        + BUTTON_HEIGHT
         + KNOBS_TO_BUTTONS
         + CAPTION_HEIGHT
         + BUTTON_HEIGHT;
     let top = room.center().y - height * s / 2.0;
     let each = room.width() / 4.0;
-    let knob_row = |ui: &mut egui::Ui, top: f32, knobs: [(&str, &dyn KnobParam, &str); 4]| {
-        for (i, (name, param, tip)) in knobs.into_iter().enumerate() {
+    let knob_row = |ui: &mut egui::Ui, top: f32, knobs: &[(&str, &dyn KnobParam, &str)]| {
+        let each = room.width() / knobs.len() as f32;
+        for (i, (name, param, tip)) in knobs.iter().copied().enumerate() {
             let rect = Rect::from_min_size(
                 Pos2::new(room.left() + i as f32 * each, top),
                 Vec2::new(each, knob::HEIGHT * s),
@@ -276,7 +281,7 @@ fn filter_controls(
     knob_row(
         ui,
         top,
-        [
+        &[
             ("Cutoff", &params.cutoff, t().cutoff_tip),
             ("Resonance", &params.resonance, t().resonance_tip),
             ("Mode", &params.mode, t().mode_tip),
@@ -318,16 +323,29 @@ fn filter_controls(
     knob_row(
         ui,
         second,
-        [
+        &[
             ("Drive", &params.drive, t().drive_tip),
             ("Character", &params.character, t().character_tip),
+            ("Vintage", &params.vintage, t().vintage_tip),
             ("Mix", &params.mix, t().mix_tip),
             ("Output", &params.output, t().output_tip),
         ],
     );
+    // Another unit, under Vintage. Not a parameter: it is saved with the project (`state`).
+    let new_unit = Rect::from_center_size(
+        Pos2::new(
+            room.center().x,
+            second + (knob::HEIGHT + KNOB_TO_BP + BUTTON_HEIGHT / 2.0) * s,
+        ),
+        Vec2::new(NEW_UNIT_WIDTH * s, BUTTON_HEIGHT * s),
+    );
+    if crate::widgets::text_button(ui, s, "new-unit", new_unit, t().new_unit, false, true) {
+        params.state.change_unit();
+    }
+    crate::help::tip_at(ui, new_unit, "new-unit", t().new_unit_tip);
 
     // The model on the left, the oversampling on the right, each under its caption.
-    let caption_top = second + (knob::HEIGHT + KNOBS_TO_BUTTONS) * s;
+    let caption_top = new_unit.bottom() + KNOBS_TO_BUTTONS * s;
     let half = (room.width() - GROUP_GAP * s) / 2.0;
     for (i, caption) in [t().model, t().oversampling].into_iter().enumerate() {
         let left = room.left() + i as f32 * (half + GROUP_GAP * s);
@@ -1269,6 +1287,7 @@ mod tests {
             keytrack: crate::percent_param("Keytrack", 1.0),
             env_trigger: EnumParam::new("Trigger", TriggerParam::Audio),
             env_threshold: crate::decibel_param("Threshold", -48.8, -60.0, 0.0),
+            vintage: crate::percent_param("Vintage", 1.0),
             ..SemlaParams::default()
         };
         let params = [SemlaParams::default(), ota_at_1x(), noisy, wide];
@@ -1457,6 +1476,27 @@ mod tests {
         click(&ctx, &params, &scope, Id::new("bp"));
         let set = crate::preview::SET.with(|set| set.borrow().clone());
         assert_eq!(set, [("BP".to_owned(), 1.0)]);
+    }
+
+    /// New unit changes the seed and no parameter; the Vintage knob has its tip.
+    #[test]
+    fn new_unit_changes_the_seed_and_no_parameter() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let (params, scope) = (SemlaParams::default(), Scope::default());
+        frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+        crate::preview::SET.with(|set| set.borrow_mut().clear());
+        let mut seeds = vec![params.state.seed()];
+        for _ in 0..3 {
+            click(&ctx, &params, &scope, Id::new("new-unit"));
+            seeds.push(params.state.seed());
+        }
+        assert!(seeds.windows(2).all(|s| s[0] != s[1]), "{seeds:?}");
+        assert!(crate::preview::SET.with(|set| set.borrow().is_empty()));
+        assert!(ctx.read_response(Id::new(("knob", "Vintage"))).is_some());
+        for id in ["Vintage", "new-unit"] {
+            assert!(ctx.read_response(Id::new(("help", id))).is_some(), "{id}");
+        }
     }
 
     /// Follow / Free set the noise's mode; the Mix and Noise knobs are there with their tips; and the
@@ -1697,6 +1737,7 @@ mod tests {
         i18n::set_lang(Lang::En);
         let params = SemlaParams {
             env_amount: crate::amount_param(3.0),
+            vintage: crate::percent_param("Vintage", 0.3),
             ..SemlaParams::at(400.0, 0.8, 6.0)
         };
         // A note a moment ago: the envelope on its way down, the cutoff an octave up (800 Hz).

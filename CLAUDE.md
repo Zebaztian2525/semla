@@ -46,6 +46,7 @@ cargo check --target x86_64-apple-darwin --lib
 cargo xtask bundle semla --release
 python3 tests/state_compat.py target/bundled/Semla.clap
 python3 tests/note_input.py target/bundled/Semla.clap
+python3 tests/vintage.py target/bundled/Semla.clap
 cp -r target/bundled/Semla.clap ~/.clap/
 ```
 

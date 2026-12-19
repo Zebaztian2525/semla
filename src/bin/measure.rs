@@ -6,7 +6,7 @@
 //!       [--oversample 1|2|4] [--level DBFS] [--fs HZ]
 //!       [--note C3 [--velocity 1–127] [--gate MS]] [--attack MS] [--hold MS] [--decay MS]
 //!       [--sustain 0–100] [--release MS] [--env-amount OCT] [--env-velocity 0–100]
-//!       [--keytrack 0–100]
+//!       [--keytrack 0–100] [--vintage 0–100] [--seed 0–4294967295]
 //!
 //! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB,
 //! Character 2, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
@@ -26,6 +26,11 @@
 //!   time through the engine: a note at 0 ms, held for `--gate` (500 ms), and the cutoff it gives;
 //!   and the filter's response while it is held at Sustain, against the theory at that cutoff.
 //!
+//! - With `--vintage` (and `--seed`, 1 if not given): the unit first: each channel's tolerances, and
+//!   its drift over ten minutes. After it, what goes through the engine (the response at `--level`,
+//!   THD, `--note`) is the left channel of that unit; the small-signal response and the theory are
+//!   the knobs', without Vintage.
+//!
 //! The resonance is the knob's: each model keeps its least damping (clean R ≥ 0.02, OTA
 //! R ≥ 0.005).
 
@@ -38,6 +43,7 @@ use semla::filter::FilterType;
 use semla::noise::{self, NoiseMode};
 use semla::oversampling::Factor;
 use semla::response::Curve;
+use semla::vintage::{self, Vintage, CHARACTER_TOLERANCE, CUTOFF_TOLERANCE, DAMPING_TOLERANCE};
 
 const FREQUENCIES: [f64; 22] = [
     20.0, 50.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0,
@@ -52,7 +58,8 @@ fn usage() -> ! {
          \x20              [--noise-mode follow|free] [--oversample 1|2|4] [--level DBFS] [--fs HZ]\n\
          \x20              [--note C3 [--velocity 1-127] [--gate MS]] [--attack MS] [--hold MS]\n\
          \x20              [--decay MS] [--sustain 0-100] [--release MS] [--env-amount OCT]\n\
-         \x20              [--env-velocity 0-100] [--keytrack 0-100]"
+         \x20              [--env-velocity 0-100] [--keytrack 0-100]\n\
+         \x20              [--vintage 0-100] [--seed 0-4294967295]"
     );
     std::process::exit(2)
 }
@@ -85,6 +92,59 @@ fn note_number(text: &str) -> Option<u8> {
     };
     let number = (octave.parse::<i32>().ok()? + 2) * 12 + step + sharp;
     (0..=127).contains(&number).then_some(number as u8)
+}
+
+/// The unit: its tolerances, and its drift over ten minutes.
+fn show_unit(settings: &Settings, fs: f64) {
+    let (amount, seed) = (settings.vintage, settings.seed);
+    println!("Vintage {} %, seed {seed}", 100.0 * amount);
+    println!(
+        "{:>14}  {:>8}  {:>9}  {:>9}",
+        "tolerances", "cutoff", "damping R", "Character"
+    );
+    for (name, unit) in ["left", "right"].iter().zip(vintage::tolerances(seed)) {
+        let percent = |x: f64| format!("{:+.2} %", 100.0 * amount * x);
+        println!(
+            "{name:>14}  {:>8}  {:>9}  {:>9}",
+            percent(CUTOFF_TOLERANCE * unit.cutoff),
+            percent(DAMPING_TOLERANCE * unit.damping),
+            percent(CHARACTER_TOLERANCE * unit.character),
+        );
+    }
+    println!(
+        "{:>14}  {:>19}  {:>19}",
+        "drift, s", "left (oct, Hz)", "right (oct, Hz)"
+    );
+    let mut unit = Vintage::new(fs, amount, seed);
+    let fixed =
+        vintage::tolerances(seed).map(|t| (1.0 + amount * CUTOFF_TOLERANCE * t.cutoff).log2());
+    let mut largest = [0.0_f64; 2];
+    let (seconds, every) = (600, 30);
+    for i in 0..=seconds * fs as usize {
+        unit.advance();
+        let octaves = unit.offsets().map(|o| o.octaves);
+        let drift = [octaves[0] - fixed[0], octaves[1] - fixed[1]];
+        for (largest, drift) in largest.iter_mut().zip(drift) {
+            *largest = largest.max(drift.abs());
+        }
+        if i % (every * fs as usize) == 0 {
+            let show = |ch: usize| {
+                let hz = modulated_cutoff(settings.cutoff, octaves[ch]);
+                format!("{:+.4}  {hz:>8.1} Hz", drift[ch])
+            };
+            println!("{:>14}  {}  {}", i / fs as usize, show(0), show(1));
+        }
+    }
+    println!(
+        "{:>14}  {:.4} oct left, {:.4} right",
+        "at most ±", largest[0], largest[1]
+    );
+    println!();
+}
+
+/// All the octaves on the left channel's cutoff.
+fn octaves_left(engine: &Engine) -> f64 {
+    engine.modulator().octaves() + engine.vintage().offsets()[0].octaves
 }
 
 /// The envelope over time, from a note through the engine, and the response at Sustain.
@@ -126,7 +186,7 @@ fn play_note(settings: Settings, factor: Factor, fs: f64, note: u8, velocity: f6
         let envelope = engine.modulator().envelope();
         if envelope.stage() != stage || (i + 1) % every == 0 {
             stage = envelope.stage();
-            let octaves = engine.modulator().octaves();
+            let octaves = octaves_left(&engine);
             println!(
                 "{:>10.2}  {:<8}  {:>9.5}  {octaves:>8.4}  {:>7.1} Hz",
                 1000.0 * (i + 1) as f64 / fs,
@@ -143,7 +203,7 @@ fn play_note(settings: Settings, factor: Factor, fs: f64, note: u8, velocity: f6
     for _ in 0..((e.attack + e.hold + 2.5 * e.decay) * fs) as usize {
         engine.process(0.0, 0.0);
     }
-    let cutoff = modulated_cutoff(settings.cutoff, engine.modulator().octaves());
+    let cutoff = modulated_cutoff(settings.cutoff, octaves_left(&engine));
     let curve = Curve {
         cutoff,
         ..curve_of(&settings, factor, fs)
@@ -247,6 +307,8 @@ fn main() {
             "--env-amount" => settings.envelope.amount = number(),
             "--env-velocity" => settings.envelope.velocity = number() / 100.0,
             "--keytrack" => settings.envelope.keytrack = number() / 100.0,
+            "--vintage" => settings.vintage = number() / 100.0,
+            "--seed" => settings.seed = value.parse().unwrap_or_else(|_| usage()),
             "--level" => level_db = number(),
             "--fs" => fs = number(),
             _ => usage(),
@@ -271,10 +333,14 @@ fn main() {
         && (1.0..=3.0).contains(&settings.character)
         && (0.0..=1.0).contains(&settings.mix)
         && (0.0..=1.0).contains(&settings.noise)
+        && (0.0..=1.0).contains(&settings.vintage)
         && level_db <= 6.0
         && fs >= 8000.0)
     {
         usage();
+    }
+    if settings.vintage > 0.0 {
+        show_unit(&settings, fs);
     }
     if let Some(note) = note {
         play_note(settings, factor, fs, note, velocity / 127.0, gate);

@@ -10,7 +10,11 @@ also plays the same signal through both plugins, each with the fixture loaded, a
 the new one sounds bit for bit as the old one did; except where the fixture's
 `.expected-params.json` changes a value on purpose (`"sounds": "different"` in it, with why).
 
-usage: python3 tests/state_compat.py target/bundled/Semla.clap [--compare OLD.clap [--only PREFIX]]
+With `--notes` too, the signal is played through both with notes on the way (for an OLD that takes
+notes, 0.5.0 or later).
+
+usage: python3 tests/state_compat.py target/bundled/Semla.clap [--compare OLD.clap [--only PREFIX]
+                                                                [--notes]]
 (on macOS: .../Semla.clap/Contents/MacOS/Semla)
 """
 import ctypes as C
@@ -263,6 +267,10 @@ def main():
     fixtures = Path(__file__).parent / "fixtures"
     failures = 0
     blocks = test_signal() if old_path else None
+    # Over each other, in the middle of blocks, and one let go of.
+    events = [(700, note_on(60, 0.5)), (9000, note_on(72, 0.9)), (15001, note_off(72)),
+              (30000, note_on(48, 0.3)), (45000, note_off(60)), (50000, note_off(48))]
+    events = events if "--notes" in args else ()
     for fixture in sorted(fixtures.glob("state-*.json")):
         if ".expected" in fixture.name:
             continue
@@ -271,8 +279,8 @@ def main():
         sounds = changed.pop("sounds", "the same")
         before = json.loads(fixture.read_bytes())
         if old_path and fixture.name.startswith(only):
-            after, new_sound = load_and_save(plugin_path, fixture.read_bytes(), blocks)
-            _, old_sound = load_and_save(old_path, fixture.read_bytes(), blocks)
+            after, new_sound = load_and_save(plugin_path, fixture.read_bytes(), blocks, events)
+            _, old_sound = load_and_save(old_path, fixture.read_bytes(), blocks, events)
         else:
             after, new_sound, old_sound = load_and_save(plugin_path, fixture.read_bytes()), None, None
         problems = []
@@ -296,7 +304,7 @@ def main():
             same = old_sound == new_sound
             peak = max(abs(x) for x in struct.unpack(f"<{len(new_sound) // 4}f", new_sound))
             if sounds == "the same":
-                note = f"  (sound: bit-identical to the old build, {len(new_sound) // 8} frames, " \
+                note = f"  (sound: bit-identical to the old build{', with notes' if events else ''}, {len(new_sound) // 8} frames, " \
                        f"peak {peak:.3f})" if same else ""
                 if not same:
                     a = struct.unpack(f"<{len(old_sound) // 4}f", old_sound)

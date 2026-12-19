@@ -20,6 +20,9 @@
 //!   hits in the sound, and Keytrack. Past the cutoff's glide, so a fast attack stays fast; and
 //!   delayed as much as the sound is on its way into the filter (half the oversampling's latency),
 //!   so a note opens the filter on the very sample it came with. At 0 octaves nothing is changed.
+//! - **Vintage** ([`crate::vintage`]): each channel's slow drift and fixed tolerances: octaves on the
+//!   cutoff, with the envelope's and before the clamp, and factors on the damping R and Character.
+//!   At 0 nothing is changed.
 //! - **The protection** ([`protect`]): a soft limit that leaves everything up to +6 dBFS alone and
 //!   rounds off what is above, so that nothing over [`CEILING`] (+9 dBFS) can come out, whatever
 //!   the resonance does.
@@ -38,6 +41,7 @@ use crate::filter::{mode_weights, Cutoff, FilterType, Svf, FADE_SECONDS};
 use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
 use crate::oversampling::{Factor, Oversampler};
+use crate::vintage::{self, Offsets, Vintage};
 
 /// The ranges of Drive and Output, in dB.
 pub const MAX_DRIVE_DB: f64 = 24.0;
@@ -91,6 +95,9 @@ pub struct Settings {
     pub noise_mode: NoiseMode,
     /// The filter envelope, its amount and Keytrack.
     pub envelope: envelope::Settings,
+    /// The Vintage knob, 0–1, and which unit it is (see [`crate::vintage`]).
+    pub vintage: f64,
+    pub seed: u32,
 }
 
 impl Default for Settings {
@@ -108,6 +115,8 @@ impl Default for Settings {
             noise: 0.0,
             noise_mode: NoiseMode::Follow,
             envelope: envelope::Settings::default(),
+            vintage: 0.0,
+            seed: vintage::DEFAULT_SEED,
         }
     }
 }
@@ -221,7 +230,7 @@ struct Channel {
 }
 
 impl Channel {
-    fn new(rate: f64, settings: &Settings) -> Channel {
+    fn new(rate: f64, settings: &Settings, offsets: &Offsets) -> Channel {
         let mut channel = Channel {
             clean: Svf::new(rate),
             ota: OtaSvf::new(rate),
@@ -230,7 +239,7 @@ impl Channel {
             fade_step: 1.0 / (FADE_SECONDS * rate),
         };
         channel.set_cutoff(settings.cutoff);
-        channel.set(settings);
+        channel.set(settings, offsets);
         // The type from the start, no fade.
         channel.clean.reset();
         channel.ota.reset();
@@ -242,11 +251,17 @@ impl Channel {
         self.ota.set_cutoff(hz);
     }
 
-    fn set(&mut self, settings: &Settings) {
+    /// The settings, with this channel's `offsets` on the damping and Character (the cutoff's octaves
+    /// are added per sample, in [`Engine::process`]). The damping's factor comes after the model's
+    /// least damping, so the channels differ as much at full resonance as below it.
+    fn set(&mut self, settings: &Settings, offsets: &Offsets) {
         self.clean
             .set_resonance(settings.resonance.clamp(0.0, 1.0 - CLEAN_MIN_DAMPING));
+        self.clean.scale_damping(offsets.damping);
         self.ota.set_resonance(settings.resonance.clamp(0.0, 1.0));
-        self.ota.set_headroom(settings.character);
+        self.ota.scale_damping(offsets.damping);
+        self.ota
+            .set_headroom(settings.character * offsets.character);
         if settings.model != self.model {
             // The new model goes on from where the old one is (the same two integrators).
             match settings.model {
@@ -357,6 +372,14 @@ impl Ramp {
 
     pub(crate) fn target(&self) -> f64 {
         self.target
+    }
+
+    pub(crate) fn value(&self) -> f64 {
+        self.value
+    }
+
+    pub(crate) fn is_moving(&self) -> bool {
+        self.left > 0
     }
 
     pub(crate) fn jump(&mut self, value: f64) {
@@ -491,9 +514,11 @@ pub struct Engine {
     oversamplers: [Oversampler; 2],
     /// The cutoff's glide, on the filter's clock (the oversampled rate).
     cutoff: Cutoff,
-    /// What moves it besides (the envelope, Keytrack), and the octaves the filters have now.
+    /// What moves it besides (the envelope and Keytrack; Vintage, for each channel by itself), and
+    /// the octaves the filters have now.
     modulator: Modulator,
-    octaves: f64,
+    vintage: Vintage,
+    octaves: [f64; 2],
     /// Mode and BP, on the filter's clock.
     mixer: Mixer,
     drive: Level,
@@ -510,16 +535,18 @@ impl Engine {
     pub fn new(sample_rate: f64, chosen: Factor, settings: Settings) -> Engine {
         let factor = effective_factor(chosen, settings.model);
         let rate = sample_rate * factor.times() as f64;
+        let vintage = Vintage::new(sample_rate, settings.vintage, settings.seed);
         Engine {
             sample_rate,
             chosen,
             factor,
             settings,
-            channels: [Channel::new(rate, &settings), Channel::new(rate, &settings)],
+            channels: (*vintage.offsets()).map(|o| Channel::new(rate, &settings, &o)),
             oversamplers: [Oversampler::default(), Oversampler::default()],
             cutoff: Cutoff::new(rate, settings.cutoff),
             modulator: Modulator::new(sample_rate, &settings.envelope),
-            octaves: 0.0,
+            vintage,
+            octaves: [0.0; 2],
             mixer: Mixer::new(rate, &settings),
             drive: Level::new(sample_rate, settings.drive_db),
             output: Level::new(sample_rate, settings.output_db),
@@ -565,10 +592,10 @@ impl Engine {
             cutoff: self.cutoff.value(),
             ..self.settings
         };
-        self.channels = [Channel::new(rate, &settings), Channel::new(rate, &settings)];
+        self.channels = (*self.vintage.offsets()).map(|o| Channel::new(rate, &settings, &o));
         self.cutoff = Cutoff::new(rate, settings.cutoff);
         self.cutoff.set_target(self.settings.cutoff);
-        self.octaves = 0.0;
+        self.octaves = [0.0; 2];
         self.mixer = Mixer::new(rate, &self.settings);
         for oversampler in &mut self.oversamplers {
             oversampler.reset();
@@ -580,14 +607,16 @@ impl Engine {
         let settings = self.settings;
         self.cutoff.jump(settings.cutoff);
         self.modulator.reset();
-        self.octaves = 0.0;
+        self.vintage.reset();
+        self.octaves = [0.0; 2];
         self.mixer.jump();
         self.drive.jump(settings.drive_db);
         self.output.jump(settings.output_db);
         self.noise.reset();
         self.dry = [Dry::new(), Dry::new()];
         self.mix.jump(self.mix.target());
-        for channel in &mut self.channels {
+        for (channel, offsets) in self.channels.iter_mut().zip(self.vintage.offsets()) {
+            channel.set(&settings, offsets);
             channel.reset();
             channel.set_cutoff(settings.cutoff);
         }
@@ -610,8 +639,14 @@ impl Engine {
             .set(settings.output_db.clamp(MIN_OUTPUT_DB, MAX_OUTPUT_DB));
         self.noise.set(settings.noise, settings.noise_mode);
         self.mix.set(settings.mix.clamp(0.0, 1.0));
-        for channel in &mut self.channels {
-            channel.set(&settings);
+        self.vintage.set(settings.vintage, settings.seed);
+        self.set_channels();
+    }
+
+    /// The channels' settings, each with its own tolerances.
+    fn set_channels(&mut self) {
+        for (channel, offsets) in self.channels.iter_mut().zip(self.vintage.offsets()) {
+            channel.set(&self.settings, offsets);
         }
     }
 
@@ -633,6 +668,16 @@ impl Engine {
         &self.modulator
     }
 
+    /// Vintage's drift and tolerances, after the latest frame.
+    pub fn vintage(&self) -> &Vintage {
+        &self.vintage
+    }
+
+    /// All the octaves on the cutoff after the latest frame, the mean of the channels.
+    pub fn octaves(&self) -> f64 {
+        self.modulator.octaves() + self.vintage.octaves()
+    }
+
     /// One stereo frame at the host's rate.
     #[inline]
     pub fn process(&mut self, left: f64, right: f64) -> (f64, f64) {
@@ -641,6 +686,10 @@ impl Engine {
         let mix = self.mix.advance();
         let noise = self.noise.next([left, right]);
         self.modulator.advance([left, right]);
+        if self.vintage.advance() {
+            self.set_channels();
+        }
+        let [left_offset, right_offset] = self.vintage.offsets().map(|o| o.octaves);
         let latency = self.latency() as usize;
         let times = self.factor.times();
         // The way into the filter: half the latency, in samples at the filter's rate.
@@ -658,12 +707,14 @@ impl Engine {
         // (Sample by sample across both channels: the cutoff's glide is shared.)
         #[allow(clippy::needless_range_loop)]
         for i in 0..times {
+            // (The envelope's are the sound's, so they wait for it; the drift is too slow to matter.)
             let octaves = self.modulator.octaves_before(way_in - i.min(way_in), times);
+            let octaves = [octaves + left_offset, octaves + right_offset];
             if self.cutoff.is_moving() || octaves != self.octaves {
                 self.octaves = octaves;
-                let hz = modulated_cutoff(self.cutoff.advance(), octaves);
-                for channel in &mut self.channels {
-                    channel.set_cutoff(hz);
+                let hz = self.cutoff.advance();
+                for (channel, octaves) in self.channels.iter_mut().zip(octaves) {
+                    channel.set_cutoff(modulated_cutoff(hz, octaves));
                 }
             }
             let outputs = self.mixer.advance();
