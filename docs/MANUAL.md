@@ -4,6 +4,11 @@
 2. [The window](#2-the-window)
 3. [Getting started: listen to this](#3-getting-started-listen-to-this)
 4. [Parameters](#4-parameters)
+   - [Noise](#noise)
+   - [Vintage](#vintage)
+   - [Bitwig presets and Vintage](#bitwig-presets-and-vintage)
+   - [The filter envelope](#the-filter-envelope)
+   - [Semla's envelope and Bitwig's modulators – what to use for what](#semlas-envelope-and-bitwigs-modulators--what-to-use-for-what)
 5. [The filter: two models](#5-the-filter-two-models)
 6. [Levels: Drive, Output and the protection](#6-levels-drive-output-and-the-protection)
 7. [Oversampling and latency](#7-oversampling-and-latency)
@@ -87,7 +92,7 @@ sawtooth pad, a drum loop) and start playback.
 1. **Turn Mode slowly from left to right:** low-pass, then notch in the middle, then high-pass.
    The volume stays even the whole way (no dip in the middle, unlike the original).
 2. **Put an LFO from Bitwig on Mode,** slow at first, then faster. It sweeps without crackle:
-   the classic SEM sweep.
+   the classic SEM sweep. ([Step by step](#semlas-envelope-and-bitwigs-modulators--what-to-use-for-what).)
 3. **Switch BP on, then off:** the band-pass comes in and goes out without a click.
 4. **Watch the RESPONSE panel** above the scope while you turn Cutoff, Resonance and Mode: it
    shows how the curve changes shape.
@@ -127,7 +132,8 @@ lower saturates sooner, higher is cleaner and rings more.
 ## 4 Parameters
 
 The parameters are ordinary host parameters: automate and modulate them as any other (except
-Oversampling, see below).
+Oversampling, see below). Which modulator for what: see
+[Semla's envelope and Bitwig's modulators](#semlas-envelope-and-bitwigs-modulators--what-to-use-for-what).
 
 | Parameter | Range | What it does |
 |-----------|-------|--------------|
@@ -224,6 +230,19 @@ off the shelf. It is not a parameter, so it can't be automated, and **it can't b
 project first if you like the one you have. Every new Semla you add is a unit of its own; a copy of a
 track or device is the same unit as the original until you press New unit in one of them.
 
+### Bitwig presets and Vintage
+
+**Save preset to library** in Bitwig saves all of Semla: every knob and button, Vintage among them, and
+which unit it is (the seed). Bitwig's own modulators on the device, and what they are mapped to, are
+saved with it.
+
+Where the drift has got to isn't saved, only which drift it is: it starts from the beginning when the
+preset is loaded.
+
+The same preset on two tracks is therefore the same unit twice. For two different "synths", press **New
+unit** in one of them, and then save the project: Bitwig doesn't notice that the unit changed (see
+[Tips & troubleshooting](#11-tips--troubleshooting)).
+
 ### The filter envelope
 
 An AHDSR envelope that moves the cutoff, started by notes or by the sound itself.
@@ -267,6 +286,34 @@ has fallen 6 dB under it, 20 ms after the start at the earliest. The sound must 
 a new hit counts, so a level that hovers around the threshold doesn't start it over and over. Two
 hits that run together count as one: turn Threshold up. It listens to the input as it comes in, before
 Drive.
+
+### Semla's envelope and Bitwig's modulators – what to use for what
+
+Semla's own AHDSR moves one thing, the **Cutoff**, by Env Amount. For everything else there are Bitwig's
+modulators, as on any device. The two don't get in each other's way: use both at once. Even on
+Cutoff they add up: Bitwig moves the knob's value, and Semla's envelope goes on from there.
+
+| To control | Use |
+|------------|-----|
+| Cutoff, with an envelope for each note | Semla's AHDSR (Env Amount) |
+| Cutoff, by pitch or velocity | Semla's Keytrack and Velocity |
+| Mode, a slow sweep | Bitwig's LFO on Mode |
+| Mode, for each note (low-pass gliding toward notch, say) | Bitwig's ADSR on Mode |
+| Drive, by velocity ("Drive Bloom") | Bitwig's Expressions (velocity) on Drive |
+| Anything in time with the song | Bitwig's Steps modulator |
+
+For the cutoff Semla's own envelope is the better one when it has to be fast: the Cutoff knob, and with it
+whatever Bitwig does to it, glides over 20 ms, which Semla's envelope goes past. Velocity scales the
+envelope, so it needs an Env Amount other than 0.
+
+**An LFO on Mode, step by step:**
+
+1. Add an **LFO** to the Semla device in Bitwig.
+2. Click the LFO's mapping button.
+3. Drag on **Mode** among the device's parameters in Bitwig, to set how far the LFO moves it. Click the
+   mapping button again when you are done.
+4. Set Mode itself to the middle, **0.5** (Notch), so that the LFO swings both ways: toward low-pass and
+   toward high-pass. With BP on, Mode does nothing.
 
 ---
 
