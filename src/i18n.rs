@@ -124,6 +124,9 @@ pub struct Text {
     pub trigger: &'static str,
     pub triggers: [&'static str; 3],
     pub legato: &'static str,
+    /// Which of the notes held Keytrack follows, with its caption.
+    pub note_priority: &'static str,
+    pub priorities: [&'static str; 3],
     /// The button that makes it another analog unit (a new seed for Vintage).
     pub new_unit: &'static str,
     /// The sequencer's switch, and the buttons of each row.
@@ -166,10 +169,12 @@ pub struct Text {
     pub amount_tip: &'static str,
     pub velocity_tip: &'static str,
     pub keytrack_tip: &'static str,
+    pub glide_tip: &'static str,
+    pub priority_tip: &'static str,
     pub trigger_tip: &'static str,
     pub threshold_tip: &'static str,
     pub legato_tip: &'static str,
-    /// Velocity, Keytrack and Legato without the trigger Note, and Threshold without Audio.
+    /// What only notes have (Velocity, Keytrack, Glide …) without the trigger Note, and Threshold without Audio.
     pub only_note_tip: &'static str,
     pub only_audio_tip: &'static str,
     pub envelope_tip: &'static str,
@@ -219,6 +224,8 @@ pub static EN: Text = Text {
     trigger: "Trigger",
     triggers: ["Note", "Audio", "Seq"],
     legato: "Legato",
+    note_priority: "Note Priority",
+    priorities: ["Last", "Low", "High"],
     new_unit: "New unit",
     seq_on: "Seq",
     clear_row: "Clear",
@@ -290,7 +297,12 @@ pub static EN: Text = Text {
     velocity_tip: "How much a softly played note gets less of Env Amount: 0 % every note gets all \
                    of it, 100 % in proportion to the velocity. Double-click: 0 %.",
     keytrack_tip: "The cutoff follows the note, from C3: at 100 % an octave higher note has twice \
-                   the cutoff. Double-click: 0 %.",
+                   the cutoff. It follows one note at a time: see Note Priority. Double-click: 0 %.",
+    glide_tip: "How long Keytrack takes to glide to a new note, 0 to 1000 ms, whatever the \
+                interval is. 0: at once. The envelope isn't affected. Double-click: 0.",
+    priority_tip: "Which note Keytrack follows when several are held: the last one played, the \
+                   lowest or the highest. Low keeps the cutoff still when you play a chord over a \
+                   held bass note. What starts the envelope is the same for all.",
     trigger_tip: "What starts the envelope. Note: notes to the plugin (put it after the \
                   instrument on an instrument track). Audio: hits in the sound, over Threshold. \
                   Seq: the sequencer's Gate row.",
@@ -369,6 +381,8 @@ pub static SV: Text = Text {
     trigger: "Trigger",
     triggers: ["Not", "Ljud", "Seq"],
     legato: "Legato",
+    note_priority: "Notprioritet",
+    priorities: ["Sist", "Låg", "Hög"],
     new_unit: "Nytt exemplar",
     seq_on: "Seq",
     clear_row: "Rensa",
@@ -443,7 +457,13 @@ pub static SV: Text = Text {
     velocity_tip: "Hur mycket mindre av Env Amount en svagt spelad not får: 0 % alla noter får \
                    allt, 100 % i proportion till anslaget. Dubbelklick: 0 %.",
     keytrack_tip: "Brytfrekvensen följer noten, räknat från C3: på 100 % får en oktav högre not \
-                   dubbla brytfrekvensen. Dubbelklick: 0 %.",
+                   dubbla brytfrekvensen. Den följer en not i taget: se Notprioritet. \
+                   Dubbelklick: 0 %.",
+    glide_tip: "Hur lång tid Keytrack tar på sig att glida till en ny not, 0 till 1000 ms, hur \
+                stort intervallet än är. 0: genast. Envelopet påverkas inte. Dubbelklick: 0.",
+    priority_tip: "Vilken not Keytrack följer när flera hålls: den senast spelade, den lägsta \
+                   eller den högsta. Låg håller brytfrekvensen stilla när du spelar ett ackord \
+                   över en hållen baston. Vad som startar envelopet är detsamma för alla.",
     trigger_tip: "Vad som startar envelopet. Not: noter till pluginet (lägg det efter \
                   instrumentet på ett instrumentspår). Ljud: slag i ljudet, över Threshold. Seq: \
                   sequencerns Gate-rad.",

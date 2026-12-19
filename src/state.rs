@@ -57,7 +57,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 ///   an older project gets an empty one. The sequencer's eight parameters are new; in an older
 ///   project Seq is off, so it sounds as it did, and the rest as in new instances
 ///   ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 8;
+/// - 9 (Semla 0.8.0): the same fields. The parameters Note Priority and Glide are new; in an older
+///   project they are what it did: Last, 0 ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 9;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -94,6 +96,9 @@ fn saved_version(field: &str) -> u32 {
 ///
 /// - Version 7 → 8: the sequencer's parameters: Seq off, with which the engine gives exactly 0.6's
 ///   samples (`engine` tests), the others at their defaults.
+///
+/// - Version 8 → 9: Note Priority Last and Glide 0, with which the engine gives exactly 0.7's samples
+///   (`engine` tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -195,6 +200,14 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             ("seq_cutoff_depth", ParamValue::F32(1.0)),
             ("seq_mode_depth", ParamValue::F32(1.0)),
             ("seq_smooth", ParamValue::F32(0.0)),
+        ] {
+            state.params.entry(id.into()).or_insert(value);
+        }
+    }
+    if version < 9 {
+        for (id, value) in [
+            ("note_priority", ParamValue::String("last".into())),
+            ("glide", ParamValue::F32(0.0)),
         ] {
             state.params.entry(id.into()).or_insert(value);
         }
@@ -418,7 +431,7 @@ fn read_steps<T>(
 /// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
 /// fields, and the seed (version 7) and the pattern (version 8) are read with their defaults when they
 /// are missing: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 9 { … }`.
+/// here as `if version < 10 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -449,7 +462,7 @@ mod tests {
         let steps = |step: &str| format!("[{}]", [step; STEPS].join(","));
         let (gate, cutoff, mode) = (steps("false"), steps("0.0"), steps("null"));
         let pattern = format!(r#"{{"gate":{gate},"cutoff":{cutoff},"mode":{mode}}}"#);
-        let want = format!(r#"{{"version":8,"seed":1,"pattern":{pattern}}}"#);
+        let want = format!(r#"{{"version":9,"seed":1,"pattern":{pattern}}}"#);
         assert_eq!(json, want);
         assert_eq!(load(&json), State::default());
     }
@@ -552,6 +565,11 @@ mod tests {
         7
     );
 
+    // Semla 0.7.0 (version 8): everything kept, the pattern too; the latest note, no glide.
+    fixture_test!(version_8_ota_gets_the_glide, "version8-ota-keytrack", 8);
+    fixture_test!(version_8_clean_gets_the_glide, "version8-clean-legato", 8);
+    fixture_test!(version_8_seq_at_4x_gets_the_glide, "version8-seq-4x", 8);
+
     /// A pattern is saved and comes back step by step, as it was; steps that can't be read are empty,
     /// the others as saved, and values out of range are held to it.
     #[test]
@@ -643,8 +661,8 @@ mod tests {
         // (OTA at 1× too: saved by this version it stays, and runs at 2×.)
         let json = r#"{"version":"0.5.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
-            "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true}},
-            "fields":{"state":"{\"version\":8,\"seed\":99}"}}"#;
+            "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true},
+            "note_priority":{"string":"low"}},"fields":{"state":"{\"version\":9,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -660,6 +678,8 @@ mod tests {
         assert_eq!(params["vintage"]["f32"], 0.5);
         assert_eq!(params["seq_on"]["bool"], true);
         assert!(params.get("seq_length").is_none());
+        assert_eq!(params["note_priority"]["string"], "low");
+        assert!(params.get("glide").is_none());
         assert_eq!(load(&saved.fields["state"]).seed, 99);
     }
 

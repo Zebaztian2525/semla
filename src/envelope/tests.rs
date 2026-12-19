@@ -422,3 +422,450 @@ fn the_audio_trigger_runs_the_envelope() {
     });
     assert_eq!(m.envelope().stage(), Stage::Release);
 }
+
+/// The [`Modulator`] as Semla 0.7 had it (commit 85a4e31), word for word: no priority, no glide.
+#[derive(Debug, Clone)]
+struct ModulatorOf07 {
+    settings: Settings,
+    envelope: Ahdsr,
+    notes: NoteStack,
+    detector: Detector,
+    /// The velocity the envelope was started with, and the note Keytrack follows (the last one,
+    /// also after it is let go).
+    velocity: f64,
+    key: u8,
+    amount: Ramp,
+    /// The velocity's part of the amount, and the keytrack in octaves.
+    depth: Ramp,
+    track: Ramp,
+    history: History<1>,
+}
+
+impl ModulatorOf07 {
+    fn new(sample_rate: f64, settings: &Settings) -> ModulatorOf07 {
+        let steps = |seconds: f64| (seconds * sample_rate).round() as u32;
+        ModulatorOf07 {
+            settings: *settings,
+            envelope: Ahdsr::new(sample_rate, settings),
+            notes: NoteStack::new(),
+            detector: Detector::new(sample_rate, settings.threshold_db),
+            velocity: 1.0,
+            key: KEYTRACK_CENTRE,
+            amount: Ramp::new(steps(AMOUNT_SECONDS), settings.amount),
+            depth: Ramp::new(steps(NOTE_SECONDS), 1.0),
+            track: Ramp::new(steps(NOTE_SECONDS), 0.0),
+            history: History::new(),
+        }
+    }
+
+    fn depth_wanted(&self) -> f64 {
+        1.0 - self.settings.velocity.clamp(0.0, 1.0) * (1.0 - self.velocity)
+    }
+
+    fn track_wanted(&self) -> f64 {
+        match self.settings.trigger {
+            Trigger::Note => {
+                self.settings.keytrack * (self.key as f64 - KEYTRACK_CENTRE as f64) / 12.0
+            }
+            Trigger::Audio | Trigger::Seq => 0.0,
+        }
+    }
+
+    fn set(&mut self, settings: &Settings) {
+        if *settings == self.settings {
+            return;
+        }
+        if settings.trigger != self.settings.trigger {
+            // Whatever held the envelope open doesn't any more: the next note or hit starts it.
+            self.envelope.release();
+            self.detector.reset();
+        }
+        self.settings = *settings;
+        self.envelope.set(settings);
+        self.detector.set(settings.threshold_db);
+        self.amount.set(settings.amount);
+        self.depth.set(self.depth_wanted());
+        self.track.set(self.track_wanted());
+    }
+
+    /// At rest: no notes, the envelope at 0, every glide at its end.
+    fn reset(&mut self) {
+        self.envelope.reset();
+        self.notes.clear();
+        self.detector.reset();
+        self.velocity = 1.0;
+        self.key = KEYTRACK_CENTRE;
+        self.amount.jump(self.settings.amount);
+        self.depth.jump(self.depth_wanted());
+        self.track.jump(self.track_wanted());
+        self.history = History::new();
+    }
+
+    fn start(&mut self, velocity: f64) {
+        self.velocity = velocity.clamp(0.0, 1.0);
+        let depth = self.depth_wanted();
+        // From rest the depth is right from the first sample (the attack isn't blurred); while the
+        // envelope is up it goes there in 1 ms, without a jump.
+        if self.envelope.level() == 0.0 {
+            self.depth.jump(depth);
+        } else {
+            self.depth.set(depth);
+        }
+        self.envelope.trigger();
+    }
+
+    /// A note, `velocity` 0–1 (0: the note is let go). It starts the envelope, unless Legato is on
+    /// and another note is held.
+    fn note_on(&mut self, key: Key, velocity: f64) {
+        // (Also a NaN.)
+        if velocity.is_nan() || velocity <= 0.0 {
+            self.note_off(key);
+            return;
+        }
+        let overlaps = self.notes.top().is_some();
+        self.notes.press(key);
+        self.key = key.1;
+        self.track.set(self.track_wanted());
+        if self.settings.trigger == Trigger::Note && !(self.settings.legato && overlaps) {
+            self.start(velocity);
+        }
+    }
+
+    /// A note let go: back to the latest of those still held (no new start), or, with none left,
+    /// the envelope's release.
+    fn note_off(&mut self, key: Key) {
+        let held = self.notes.top().is_some();
+        self.notes.lift(key);
+        match self.notes.top() {
+            Some((_, note)) => {
+                self.key = note;
+                self.track.set(self.track_wanted());
+            }
+            None if held => self.let_go(),
+            None => {}
+        }
+    }
+
+    /// Every note let go.
+    fn all_notes_off(&mut self) {
+        self.notes.clear();
+        self.let_go();
+    }
+
+    /// The sequencer's gate opens or closes: with the trigger Seq it starts the envelope (at full
+    /// velocity) or lets it go.
+    fn gate(&mut self, open: bool) {
+        if self.settings.trigger != Trigger::Seq {
+            return;
+        }
+        if open {
+            self.start(1.0);
+        } else {
+            self.envelope.release();
+        }
+    }
+
+    fn let_go(&mut self) {
+        if self.settings.trigger == Trigger::Note {
+            self.envelope.release();
+        }
+    }
+
+    /// The next frame at the host's rate (`input`: the sound, before Drive).
+    #[inline]
+    fn advance(&mut self, input: [f64; 2]) {
+        if self.settings.trigger == Trigger::Audio {
+            match self.detector.next(input) {
+                Some(true) => self.start(1.0),
+                Some(false) => self.envelope.release(),
+                None => {}
+            }
+        }
+        let level = self.envelope.advance();
+        let octaves = self.amount.advance() * self.depth.advance() * level + self.track.advance();
+        self.history.push([octaves]);
+    }
+}
+
+/// With Note Priority Last and Glide 0 the octaves are 0.7's, bit for bit, whatever the notes, the
+/// hits, the gates and the other settings do.
+#[test]
+fn last_without_glide_is_0_7_exactly() {
+    let mut state = 77_u64;
+    let mut next = move || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as f64 / (1u64 << 31) as f64
+    };
+    let mut settings = Settings::default();
+    let mut new = Modulator::new(FS, &settings);
+    let mut old = ModulatorOf07::new(FS, &settings);
+    let mut moved = 0;
+    for block in 0..20_000 {
+        if block % 20 == 0 {
+            settings = Settings {
+                attack: 0.0005 + 0.01 * next(),
+                decay: 0.001 + 0.05 * next(),
+                sustain: next(),
+                release: 0.001 + 0.05 * next(),
+                amount: 16.0 * next() - 8.0,
+                velocity: next(),
+                keytrack: (1.5 * next() - 0.25).clamp(0.0, 1.0),
+                trigger: match (6.0 * next()) as u32 {
+                    0 => Trigger::Audio,
+                    1 => Trigger::Seq,
+                    _ => Trigger::Note,
+                },
+                legato: next() < 0.5,
+                ..Settings::default()
+            };
+            new.set(&settings);
+            old.set(&settings);
+        }
+        if next() < 0.001 {
+            new.reset();
+            old.reset();
+        }
+        let (what, key, velocity) = (next(), (0, 36 + (48.0 * next()) as u8), next());
+        if what < 0.3 {
+            new.note_on(key, velocity);
+            old.note_on(key, velocity);
+        } else if what < 0.6 {
+            // (One of those held, mostly.)
+            let key = old.notes.keys[..old.notes.held]
+                .get((what * 1000.0) as usize % old.notes.held.max(1))
+                .copied()
+                .unwrap_or(key);
+            new.note_off(key);
+            old.note_off(key);
+        } else if what < 0.62 {
+            new.all_notes_off();
+            old.all_notes_off();
+        } else if what < 0.7 {
+            new.gate(what < 0.66);
+            old.gate(what < 0.66);
+        }
+        for _ in 0..(1.0 + 200.0 * next()) as usize {
+            let x = next() - 0.5;
+            new.advance([x, -x]);
+            old.advance([x, -x]);
+            let octaves = old.history.before(0, 1)[0];
+            assert_eq!(new.octaves().to_bits(), octaves.to_bits(), "block {block}");
+            moved += (octaves != 0.0) as usize;
+        }
+    }
+    assert!(moved > 500_000, "{moved}");
+}
+
+/// Keytrack alone, all of it, with this priority and glide.
+fn keytracked(priority: Priority, glide: f64) -> Modulator {
+    modulator(Settings {
+        keytrack: 1.0,
+        priority,
+        glide,
+        sustain: 0.5,
+        ..Settings::default()
+    })
+}
+
+/// D3 held, A3 added: Low stays on the D, High and Last go to the A. And back, whichever is let go
+/// first; and chords let go of in every order. The notes start the envelope all the same.
+#[test]
+fn the_priority_picks_the_note() {
+    const D: u8 = 62;
+    const A: u8 = 69;
+    let octaves = |note: u8| (note as f64 - 60.0) / 12.0;
+    let on = |m: &mut Modulator, note| {
+        m.note_on((0, note), 1.0);
+        advance(m, 100);
+        assert_eq!(m.envelope().stage(), Stage::Decay, "it started");
+    };
+    let off = |m: &mut Modulator, note| {
+        m.note_off((0, note));
+        advance(m, 100);
+    };
+    for (priority, both) in [(Priority::Low, D), (Priority::High, A), (Priority::Last, A)] {
+        for first_off in [D, A] {
+            let mut m = keytracked(priority, 0.0);
+            on(&mut m, D);
+            assert_eq!(m.octaves(), octaves(D));
+            on(&mut m, A);
+            assert_eq!(m.octaves(), octaves(both), "{priority:?}: D, then A");
+            off(&mut m, first_off);
+            let left = D + A - first_off;
+            assert_eq!(m.octaves(), octaves(left), "{priority:?}: {left} is left");
+            off(&mut m, left);
+            assert_eq!(m.octaves(), octaves(left), "it stays at the last one");
+            assert_eq!(m.envelope().stage(), Stage::Release);
+        }
+    }
+    // Four notes pressed in one order, let go in every order.
+    let pressed = [64, 60, 71, 67];
+    for order in 0..24 {
+        let mut rest = pressed.to_vec();
+        let mut left = order;
+        let released: Vec<u8> = (1..=4)
+            .rev()
+            .map(|n| {
+                let note = rest.remove(left % n);
+                left /= n;
+                note
+            })
+            .collect();
+        for priority in [Priority::Last, Priority::Low, Priority::High] {
+            let mut m = keytracked(priority, 0.0);
+            let mut held = Vec::new();
+            let pick = |held: &[u8]| match priority {
+                Priority::Last => *held.last().unwrap(),
+                Priority::Low => *held.iter().min().unwrap(),
+                Priority::High => *held.iter().max().unwrap(),
+            };
+            for note in pressed {
+                on(&mut m, note);
+                held.push(note);
+                assert_eq!(m.octaves(), octaves(pick(&held)), "{priority:?} {held:?}");
+            }
+            for note in &released[..3] {
+                off(&mut m, *note);
+                held.retain(|n| n != note);
+                assert_eq!(m.octaves(), octaves(pick(&held)), "{priority:?} {held:?}");
+            }
+        }
+    }
+    // Another priority while they are held moves it there.
+    let mut m = keytracked(Priority::Last, 0.0);
+    on(&mut m, D);
+    on(&mut m, A);
+    m.set(&Settings {
+        priority: Priority::Low,
+        ..m.settings
+    });
+    advance(&mut m, 100);
+    assert_eq!(m.octaves(), octaves(D));
+}
+
+/// What starts the envelope is the same with every priority, Legato or not.
+#[test]
+fn the_priority_leaves_the_envelope_alone() {
+    for legato in [false, true] {
+        let levels = [Priority::Last, Priority::Low, Priority::High].map(|priority| {
+            let mut m = modulator(Settings {
+                legato,
+                priority,
+                velocity: 0.7,
+                glide: 0.2,
+                ..Settings::default()
+            });
+            let mut levels = vec![];
+            for (note, velocity) in [(60, 0.5), (72, 1.0), (48, 0.2), (72, 0.0), (60, 0.0)] {
+                m.note_on((0, note), velocity);
+                for _ in 0..3000 {
+                    m.advance([0.0; 2]);
+                    levels.push((m.envelope().level(), m.depth.value()));
+                }
+            }
+            levels
+        });
+        assert!(levels[0] == levels[1] && levels[0] == levels[2]);
+    }
+}
+
+/// Glide: 63.2 % of the way after T/4.605 and 99 % after T, within 2 %, for small and large
+/// intervals up and down, at three sample rates; it ends exactly on the note, and the keytrack scales
+/// all of it.
+#[test]
+fn the_glide_takes_its_time() {
+    let mut worst = 0.0_f64;
+    for fs in [44_100.0, 48_000.0, 96_000.0] {
+        for glide in [0.005, 0.02, 0.1, 0.5, 1.0] {
+            for (from, to) in [(60, 61), (60, 72), (48, 84), (84, 36), (67, 64)] {
+                for keytrack in [1.0, 0.4] {
+                    let settings = Settings {
+                        keytrack,
+                        glide,
+                        ..Settings::default()
+                    };
+                    let mut m = Modulator::new(fs, &settings);
+                    // (The first note there is has none to glide from.)
+                    m.note_on((0, from), 1.0);
+                    advance(&mut m, (0.0011 * fs) as usize);
+                    let octaves = |note: i32| keytrack * (note as f64 - 60.0) / 12.0;
+                    let (start, end) = (octaves(from as i32), octaves(to as i32));
+                    assert_eq!(m.octaves(), start);
+                    m.note_on((0, to), 1.0);
+                    let way: Vec<f64> = (0..(4.0 * glide * fs) as usize)
+                        .map(|_| {
+                            m.advance([0.0; 2]);
+                            (m.octaves() - start) / (end - start)
+                        })
+                        .collect();
+                    assert!(way.windows(2).all(|w| w[1] >= w[0] - 1e-12), "one way");
+                    let time = |part: f64| first(&way, |w| w >= part * (1.0 - 1e-9)) as f64 / fs;
+                    for (part, want) in
+                        [(1.0 - (-1.0_f64).exp(), glide / 100f64.ln()), (0.99, glide)]
+                    {
+                        // (To the sample it is: at 1 ms a sample is 2 %.)
+                        let off = ((time(part) - want).abs() - 1.0 / fs).max(0.0) / want;
+                        worst = worst.max(off);
+                        assert!(off < 0.02, "{fs} {glide} {from}→{to}: {part} off {off}");
+                    }
+                    assert_eq!(m.octaves(), end, "{fs} {glide} {from}→{to}");
+                }
+            }
+        }
+    }
+    eprintln!(
+        "the glide's times: at most {:.3} % off (and a sample)",
+        100.0 * worst
+    );
+}
+
+/// No jump anywhere, however short the glide is, with notes before the glide is done, the knobs and
+/// the trigger moving: never faster than the whole range in 1 ms. And a new note in the middle of a
+/// glide goes on from where it is, in the same time.
+#[test]
+fn the_glide_never_jumps() {
+    for glide in [0.0, 0.0001, 0.001, 0.003, 0.05, 1.0] {
+        let mut settings = Settings {
+            keytrack: 1.0,
+            glide,
+            ..Settings::default()
+        };
+        let mut m = modulator(settings);
+        let mut last = 0.0;
+        let mut biggest = 0.0_f64;
+        for i in 0..4000 {
+            // (From C1 to C5: 4 octaves.)
+            m.note_on((0, 36 + (i * 31 % 49) as u8), 1.0);
+            if i % 3 == 0 {
+                settings.keytrack = [1.0, 0.3, 0.0, 0.8][i / 3 % 4];
+                settings.glide = if i % 7 == 0 { 0.0 } else { glide };
+                settings.trigger = if i % 33 == 0 {
+                    Trigger::Seq
+                } else {
+                    Trigger::Note
+                };
+                m.set(&settings);
+            }
+            for _ in 0..(i * 17 % 90) {
+                m.advance([0.0; 2]);
+                biggest = biggest.max((m.octaves() - last).abs());
+                last = m.octaves();
+                assert!(last.abs() <= 2.0 + 1e-9, "{last}");
+            }
+        }
+        // (The pitch and the knob may both move.)
+        assert!(biggest <= 1.01 * 2.0 * 4.0 / 48.0, "{glide}: {biggest}");
+    }
+    let mut m = keytracked(Priority::Last, 0.1);
+    m.note_on((0, 48), 1.0);
+    advance(&mut m, 100);
+    m.note_on((0, 72), 1.0);
+    advance(&mut m, 1042);
+    let halfway = m.octaves();
+    assert!((halfway - 0.264).abs() < 0.01, "{halfway}");
+    m.note_on((0, 60), 1.0);
+    advance(&mut m, 4800);
+    assert!((m.octaves() / halfway - 0.01).abs() < 1e-4);
+}

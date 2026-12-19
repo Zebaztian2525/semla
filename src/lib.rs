@@ -49,7 +49,7 @@ pub mod vintage;
 mod widgets;
 
 use engine::{Engine, Model, Settings};
-use envelope::Trigger;
+use envelope::{Priority, Trigger};
 use kind::KIND;
 use live::Live;
 use noise::NoiseMode;
@@ -176,6 +176,33 @@ impl TriggerParam {
     }
 }
 
+/// Which of the notes held Keytrack follows, as a parameter.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriorityParam {
+    #[id = "last"]
+    #[name = "Last"]
+    Last,
+    #[id = "low"]
+    #[name = "Low"]
+    Low,
+    #[id = "high"]
+    #[name = "High"]
+    High,
+}
+
+impl PriorityParam {
+    pub const ALL: [PriorityParam; 3] =
+        [PriorityParam::Last, PriorityParam::Low, PriorityParam::High];
+
+    pub fn priority(self) -> Priority {
+        match self {
+            PriorityParam::Last => Priority::Last,
+            PriorityParam::Low => Priority::Low,
+            PriorityParam::High => Priority::High,
+        }
+    }
+}
+
 /// How long the sequencer's steps are, as a parameter.
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateParam {
@@ -283,6 +310,12 @@ pub struct SemlaParams {
     pub env_velocity: FloatParam,
     #[id = "keytrack"]
     pub keytrack: FloatParam,
+    /// Which of the notes held Keytrack follows, and the time it takes to a new one (in seconds,
+    /// [`glide_param`]).
+    #[id = "note_priority"]
+    pub note_priority: EnumParam<PriorityParam>,
+    #[id = "glide"]
+    pub glide: FloatParam,
     #[id = "env_trigger"]
     pub env_trigger: EnumParam<TriggerParam>,
     /// The level that counts as a hit, with the trigger Audio.
@@ -354,6 +387,8 @@ impl Default for SemlaParams {
             env_amount: amount_param(0.0),
             env_velocity: percent_param("Velocity", 0.0),
             keytrack: percent_param("Keytrack", 0.0),
+            note_priority: EnumParam::new("Note Priority", PriorityParam::Last),
+            glide: glide_param(0.0),
             env_trigger: EnumParam::new("Trigger", TriggerParam::Note),
             env_threshold: decibel_param("Threshold", DEFAULT_THRESHOLD, -60.0, 0.0),
             env_legato: BoolParam::new("Legato", false),
@@ -516,6 +551,28 @@ fn hold_param(seconds: f32) -> FloatParam {
     .with_string_to_value(Arc::new(parse_time))
 }
 
+/// Glide, 0–1 s, starting at `seconds`: on Hold's scale (the middle is 62.5 ms).
+fn glide_param(seconds: f32) -> FloatParam {
+    FloatParam::new(
+        "Glide",
+        seconds,
+        FloatRange::Skewed {
+            min: 0.0,
+            max: 1.0,
+            factor: FloatRange::skew_factor(-2.0),
+        },
+    )
+    .with_value_to_string(Arc::new(|seconds| {
+        // (The end of the range is 1000 ms, not 1.00 s.)
+        if seconds < 0.9995 {
+            time_text(seconds)
+        } else {
+            "1000 ms".to_owned()
+        }
+    }))
+    .with_string_to_value(Arc::new(parse_time))
+}
+
 /// Env Amount, −8 to +8 octaves.
 fn amount_param(octaves: f32) -> FloatParam {
     FloatParam::new(
@@ -629,6 +686,8 @@ impl SemlaParams {
             amount: self.env_amount.value() as f64,
             velocity: self.env_velocity.value() as f64,
             keytrack: self.keytrack.value() as f64,
+            priority: self.note_priority.value().priority(),
+            glide: self.glide.value() as f64,
             trigger: self.env_trigger.value().trigger(),
             threshold_db: self.env_threshold.value() as f64,
             legato: self.env_legato.value(),
@@ -998,6 +1057,27 @@ mod tests {
             TriggerParam::ALL.map(|t| t.trigger()),
             [Trigger::Note, Trigger::Audio, Trigger::Seq]
         );
+    }
+
+    /// Note Priority and Glide: the latest note and no glide in new instances; Glide reaches 0 and
+    /// 1000 ms, and its texts read back.
+    #[test]
+    fn the_keytracks_parameters() {
+        let params = SemlaParams::default();
+        let envelope = params.settings().envelope;
+        assert_eq!((envelope.priority, envelope.glide), (Priority::Last, 0.0));
+        assert_eq!(
+            PriorityParam::ALL.map(|p| p.priority()),
+            [Priority::Last, Priority::Low, Priority::High]
+        );
+        let shown = [0.0, 0.5, 1.0].map(|x| params.glide.normalized_value_to_string(x, true));
+        assert_eq!(shown, ["0 ms", "62 ms", "1000 ms"]);
+        for i in 0..=10 {
+            let x = i as f32 / 10.0;
+            let text = params.glide.normalized_value_to_string(x, true);
+            let back = params.glide.string_to_normalized_value(&text).unwrap();
+            assert!((back - x).abs() < 0.03, "{x}: {text} {back}");
+        }
     }
 
     #[test]

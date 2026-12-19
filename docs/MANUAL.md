@@ -8,6 +8,7 @@
    - [Vintage](#vintage)
    - [Bitwig presets and Vintage](#bitwig-presets-and-vintage)
    - [The filter envelope](#the-filter-envelope)
+   - [Keytrack, Note Priority and Glide](#keytrack-note-priority-and-glide)
    - [The step sequencer](#the-step-sequencer)
    - [Semla's envelope and Bitwig's modulators – what to use for what](#semlas-envelope-and-bitwigs-modulators--what-to-use-for-what)
 5. [The filter: two models](#5-the-filter-two-models)
@@ -76,10 +77,11 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)).
   ![Semla with the sequencer unfolded](images/sequencer.png)
 - **ENVELOPE**: at the left the envelope's shape, with a dot where it is now (blue while it runs).
   Each stage is as wide as its knob is turned up, not to a common time scale. Then the knobs
-  **Attack**, **Hold**, **Decay**, **Sustain** and **Release**; **Env Amount**, **Velocity** and
-  **Keytrack**; the **Trigger**, **Note**, **Audio** or **Seq**, over **Legato**; and **Threshold**. What
-  the trigger chosen doesn't use is dimmed (Threshold with Note; Velocity, Keytrack and Legato with
-  Audio and Seq).
+  **Attack**, **Hold**, **Decay**, **Sustain** and **Release**; **Env Amount** and
+  **Velocity**; **Keytrack** and its **Glide**; the **Trigger**, **Note**, **Audio** or **Seq**, with
+  **Legato**; the **Note Priority**, **Last**, **Low** or **High**; and **Threshold**. What the trigger
+  chosen doesn't use is dimmed (Threshold with Note; Velocity, Keytrack, Glide, Legato and Note Priority
+  with Audio and Seq).
 - While the envelope, Keytrack, Vintage or the sequencer moves the cutoff, a **blue ring** around the
   Cutoff knob goes from the knob's value to where the cutoff is. (Vintage's part is small: a few degrees
   at most.) The sequencer's Mode row does the same on the Mode knob.
@@ -188,7 +190,9 @@ Oversampling, see below). Which modulator for what: see
 | **Release** | 1 ms–10 s (default 300 ms) | The time to fall to 0 after the note. |
 | **Env Amount** | −8 to +8 octaves (default 0) | How far the envelope moves the cutoff at its top. At 0 it does nothing. Glides over 20 ms. |
 | **Velocity** | 0–100 % (default 0 %) | How much the velocity scales Env Amount. Only with the trigger Note. |
-| **Keytrack** | 0–100 % (default 0 %) | How much the cutoff follows the note's pitch, from C3. Only with the trigger Note. |
+| **Keytrack** | 0–100 % (default 0 %) | How much the cutoff follows the note's pitch, from C3. Only with the trigger Note. See [Keytrack, Note Priority and Glide](#keytrack-note-priority-and-glide). |
+| **Note Priority** | Last, Low, High (default Last) | Which note Keytrack follows when several are held: the latest, the lowest or the highest. Only with the trigger Note. |
+| **Glide** | 0–1000 ms (default 0) | How long Keytrack takes to a new note, whatever the interval is. Only with the trigger Note. |
 | **Trigger** | Note, Audio, Seq (default Note) | What starts the envelope: notes, hits in the sound, or the sequencer's Gate row. |
 | **Threshold** | −60 to 0 dBFS (default −24) | The level that counts as a hit. Only with the trigger Audio. |
 | **Legato** | off / on (default off) | On: overlapping notes don't start the envelope again. Only with the trigger Note. |
@@ -221,6 +225,7 @@ Older projects open as they sounded, bit for bit:
 - Every project from before 0.6 gets Vintage 0 %, which is exactly what it did, and all of them the
   same unit: press New unit if you turn Vintage up and want one of its own.
 - Every project from before 0.7 gets the sequencer off and an empty pattern, which is exactly what it did.
+- Every project from before 0.8 gets Note Priority Last and Glide 0, which is exactly what it did.
 
 ### Noise
 
@@ -312,14 +317,14 @@ synth**. On an audio track there are no notes, and the envelope never starts.
 
 - It is monophonic, as the filter is one for the whole sound. A new note starts the envelope again,
   from the level it has (no click).
-- Notes over each other: the latest sounds. Let it go, and Keytrack goes back to the latest of those
-  still held, without a new start. The release comes when the last one is let go.
+- Notes over each other: each starts the envelope again. Let one go, and nothing starts; the release
+  comes when the last one is let go. Which of them Keytrack follows is up to [Note
+  Priority](#keytrack-note-priority-and-glide).
 - **Legato** on: a note played while another is held doesn't start the envelope again.
 - **Velocity** 0 %: every note gets all of Env Amount. 100 %: in proportion to the velocity (half the
   velocity, half the octaves).
-- **Keytrack** 100 %: the cutoff moves as the pitch does, an octave for an octave; C4 gives twice the
-  cutoff of C3 (C3 is MIDI note 60, Bitwig's name for it). It stays at the last note when that is
-  let go.
+- **Keytrack** 100 %: the cutoff moves as the pitch does, an octave for an octave: see
+  [below](#keytrack-note-priority-and-glide).
 - Stopping the transport lets every note go, and so does All Notes Off.
 
 **The trigger Audio.** The envelope starts when the sound reaches **Threshold**, and is let go when it
@@ -327,6 +332,40 @@ has fallen 6 dB under it, 20 ms after the start at the earliest. The sound must 
 a new hit counts, so a level that hovers around the threshold doesn't start it over and over. Two
 hits that run together count as one: turn Threshold up. It listens to the input as it comes in, before
 Drive.
+
+### Keytrack, Note Priority and Glide
+
+**Keytrack** lets the cutoff follow the pitch you play, so that high notes are as bright, for their pitch,
+as low ones. At 100 % it moves as the pitch does, an octave for an octave: C4 gives twice the cutoff of C3 (C3 is
+MIDI note 60, Bitwig's name for it), C2 half. At 50 % it moves half as far. At C3 the cutoff is the knob's.
+
+**One filter for all the voices.** A polyphonic synth with filters of its own has one for each note.
+Semla comes after the synth and gets all its notes mixed into one sound: one filter, one cutoff (a
+*paraphonic* filter, as in the old string machines). So the cutoff can only follow one note at a time, and
+**Note Priority** says which of those you hold:
+
+- **Last:** the one you played last (as Semla always did). Right for a bass or a lead, one note at a
+  time.
+- **Low:** the lowest. Right for **chords** from a polyphonic synth: the bass note decides how open the
+  filter is, and what you play above it doesn't move the cutoff.
+- **High:** the highest. For a melody over held chords: the filter follows the melody.
+
+*An example, with Keytrack at 100 %:* hold **D3**, and add the **A3** above it. With **Low** the cutoff
+stays where the D put it, also for the part of the sound that is the D still ringing. With **Last** or
+**High** it jumps up by the fifth, 1.5 times the frequency, and the held D gets brighter with it. Let go of
+the A: Last and High go back to the D. Let go of the D instead, and Low goes up to the A, the only one left.
+
+When you let go of the last note, the cutoff stays where it is while the sound rings out. And the priority
+only says what *Keytrack* follows: every new note starts the envelope just the same (if Legato doesn't
+stop it), also one that doesn't move the cutoff. At Keytrack 0 % it does nothing, nor does Glide.
+
+**Glide** lets the cutoff slide to the new note instead of going there at once: 0–1000 ms until it is there (a
+hundredth of the way left). It is fast at first and then slower, and takes **as long for a half tone as for
+three octaves**. A new note in the middle of a glide goes on from where it is. Only Keytrack's part glides: the
+envelope starts as fast as ever. It also glides from the last note you let go of; only the first note after
+the plugin has started or been reset has nothing to glide from. Use the synth's own glide time here for a lead
+whose filter slides with the pitch, or 50–200 ms with Last to take the edge off chords that make the cutoff
+jump.
 
 ### The step sequencer
 
@@ -381,7 +420,7 @@ Cutoff they add up: Bitwig moves the knob's value, and Semla's envelope goes on 
 | To control | Use |
 |------------|-----|
 | Cutoff, with an envelope for each note | Semla's AHDSR (Env Amount) |
-| Cutoff, by pitch or velocity | Semla's Keytrack and Velocity |
+| Cutoff, by pitch or velocity | Semla's Keytrack (with chords: Note Priority Low) and Velocity |
 | Mode, a slow sweep | Bitwig's LFO on Mode |
 | Mode, for each note (low-pass gliding toward notch, say) | Bitwig's ADSR on Mode |
 | Drive, by velocity ("Drive Bloom") | Bitwig's Expressions (velocity) on Drive |
@@ -651,7 +690,7 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--noise-mode` | `follow`, `free` | `follow` |
 | `--oversample` | `1`, `2`, `4` (OTA: `1` runs at 2×) | `2` |
 | `--level` | dBFS of the test sines | −12 |
-| `--note` | `C3` (= 60), `F#2`, `Bb4` or a number: play a note, below | |
+| `--note` | `C3` (= 60), `F#2`, `Bb4` or a number: play a note, below; several with commas between | |
 | `--velocity` | the note's, 1–127 | 100 |
 | `--gate` | how long it is held, ms | 500 |
 | `--attack`, `--decay`, `--release` | ms | 1, 300, 300 |
@@ -659,6 +698,8 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--sustain` | 0–100 % | 20 |
 | `--env-amount` | −8–8 octaves | 0 |
 | `--env-velocity`, `--keytrack` | 0–100 % | 0 |
+| `--priority` | `last`, `low`, `high` | `last` |
+| `--glide` | 0–1000 ms | 0 |
 | `--vintage` | 0–100 % | 0 |
 | `--pattern` | the sequencer's steps, below | |
 | `--bpm`, `--start` | the tempo, 1–999; where the song starts, in quarter notes | 120, 0 |
@@ -683,6 +724,13 @@ note held at Sustain, next to the theory at that cutoff:
 
 ```
 cargo run --release --bin measure -- --note C4 --velocity 100 --fc 200 --env-amount 4 --sustain 10
+```
+
+With several notes each is played a `--gate` after the one before, and then they are let go in the same
+order, a `--gate` apart; the table shows the note Keytrack follows. D3 held, A3 added:
+
+```
+cargo run --release --bin measure -- --note D3,A3 --gate 200 --fc 500 --keytrack 100 --priority low --glide 50
 ```
 
 With `--pattern` it prints the sequencer: one turn of the pattern with the host playing, and then the host
@@ -740,6 +788,9 @@ is on or Mode Depth is 0.
 **The filter opens only partly.** The cutoff stops at 20 kHz: with a high Cutoff there isn't room for
 many octaves up. And with Velocity up, soft notes open it less.
 
+**The cutoff jumps when I play chords.** That is Keytrack, which follows the latest note: choose Note
+Priority Low, or give it some Glide.
+
 **Left and right sound different.** That is Vintage; at 0 % they are the same. If they are too far
 apart for you, press New unit until they aren't, or turn it down.
 
@@ -761,7 +812,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
 | New unit | Click | Another unit for Vintage (other differences and drift; can't be undone) |
 | BP | Click | Band-pass on / off |
 | Follow / Free | Click | The noise follows the input, or is constant |
@@ -774,6 +825,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 | Clear / Random | Click | Empty the row, or fill it at random (can't be undone) |
 | Note / Audio / Seq | Click | What starts the envelope |
 | Legato | Click | Overlapping notes don't start the envelope again |
+| Last / Low / High | Click | Which of the held notes Keytrack follows |
 | Clean / OTA | Click | The model |
 | 1× / 2× / 4× | Click | The oversampling (and the delay); 1× only in Clean |
 | **?** | Click | Help tips on / off |
@@ -974,7 +1026,8 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | Drive, Output | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear in dB | host rate |
 | Mix | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | host rate |
 | Env Amount | 20 ms | linear in octaves | host rate |
-| Velocity's part, Keytrack (a new note) | 1 ms | linear | host rate |
+| Velocity's part; Keytrack: the knob, and a new note at Glide 0 | 1 ms | linear | host rate |
+| Keytrack, a new note with Glide T | T (to 1 %), time constant T/4.605 | exponential, at most the whole way in 1 ms | host rate |
 | Vintage; a new seed (from the old unit's values to the new one's) | 20 ms (`vintage::SMOOTHING_SECONDS`) | linear | host rate |
 | The sequencer's Cutoff and Mode rows, to a new step | Smooth · the step, at least 1 ms (`sequencer::STEP_SECONDS`) | linear | host rate |
 | The same, at a stop, an edit or a change of Depth | 20 ms (`sequencer::SETTLE_SECONDS`) | linear | host rate |
@@ -1005,7 +1058,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (165 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (175 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -1082,7 +1135,13 @@ current build.
 | `the_rows_put_the_cutoff_and_mode_where_they_say` | Response on steps of +1, +2, −1 octaves, Depth 50 %, and Mode 0.25, 0.5, 1, vs the theory there | ±0.1 dB | 0.0004 dB |
 | `the_rows_dont_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) while a row jumps by up to 5 octaves, or Mode 0 ↔ 1, at Smooth 0 and 60 %, vs the same without the 1 ms | 12 dB under; < −50 dBFS | Cutoff ≤ −81, ≤ −113 dBFS (−40 to −45 without); Mode ≤ −58, ≤ −88 (−23 to −30 without) |
 | `a_wild_sequencer_stays_finite` | All rows, every Rate, ±8 octaves of envelope, Vintage 100 %, full resonance and Drive, jumps and loops | finite, ≤ C, no subnormals; then exactly 0 | passes |
-| state tests (`state.rs`) | Migration to v8 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5 and 0.6 plugins (`tests/fixtures/`): Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `last_without_glide_is_0_7_exactly` | Note Priority Last, Glide 0 vs 0.7's `Modulator`: 20 000 random notes, releases, gates and changes of settings | bit-identical | bit-identical |
+| `the_priority_picks_the_note` | D, then A, let go of in both orders; four notes let go of in all 24 orders; the priority changed while they are held | the latest, lowest, highest of those held | exact |
+| `the_priority_leaves_the_envelope_alone` | The envelope and the velocity's part with each priority, Legato on and off | identical | identical |
+| `the_glide_takes_its_time` | 63.2 % and 99 % of the way, Glide 5 ms–1 s, 1–48 semitones, Keytrack 40 and 100 %, 44.1, 48 and 96 kHz; the end | T/4.605 and T, ±2 %; exactly the note | to the sample; exact |
+| `the_glide_never_jumps` | 4000 notes close together, Glide 0–1 s, the knob, Glide and the trigger changing | never faster than the range in 1 ms | passes |
+| `the_glide_doesnt_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) while notes go two octaves up and down, Glide 0, 1, 5, 50, 1000 ms, vs the same with jumps | 12 dB under; < −50 dBFS | ≤ −95 dBFS (−58 to −61 with jumps) |
+| state tests (`state.rs`) | Migration to v9 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6 and 0.7 plugins (`tests/fixtures/`): Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
 | `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, also with the sequencer unfolded, 1× locked, the noise at 100 % and the envelope's longest texts | fits | passes |
 
 Outside `cargo test`, `tests/state_compat.py` loads the built plugin through CLAP, restores each
@@ -1099,12 +1158,14 @@ fixtures sound the same, bit for bit, without notes and with them (`--notes`), a
 (both models, 1×/2×/4×, LP, notch, HP and BP, the envelope off, on notes and on the sound, Mix and
 Noise, with and without notes), also with other seeds at Vintage 0 %. Against the 0.6 build (state
 version 7) all 19 fixtures sound the same, bit for bit: without notes and with them, with the host
-saying nothing of its transport and playing (`--play`).
+saying nothing of its transport and playing (`--play`). Against the 0.7 build (state version 8) the same is
+true of all 22.
 
 `tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
 note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
 the same samples; and note off, velocity 0, All Notes Off, All Sound Off and a stopped transport all
-end a note.
+end a note. With Keytrack alone, Low gives the same samples whether an A comes over a held D or not, and Last and
+High differ from the A's very sample.
 
 `tests/vintage.py` does the same for the seed: it is saved as it was loaded; the same seed, and a
 saved project opened again, give the same samples, another seed others; at 0 % left and right are the
@@ -1151,11 +1212,12 @@ p (the parameter's value is log₁₀ T). Hold has to reach 0: T = 2 s · p⁴.
 that started the envelope, K = Keytrack:
 
 ```
-o  = A · (1 − V·(1 − v)) · L  +  K · (note − 60) / 12     (and the sequencer's row, A.11)
+o  = A · (1 − V·(1 − v)) · L  +  K · (p + b)              (and the sequencer's row, A.11)
 fc = clamp( fc_knob · 2^o, 20 Hz, 20 kHz )           o = 0: fc = fc_knob, untouched
 ```
 
-fc_knob is the Cutoff knob with its 20 ms glide; o is not smoothed by it. The velocity's factor jumps
+p = (note − 60) / 12 for the note Keytrack follows, and b is how far the glide is behind it (0 at Glide 0);
+both below. fc_knob is the Cutoff knob with its 20 ms glide; o is not smoothed by it. The velocity's factor jumps
 when the envelope starts from 0, and else goes to its new value in 1 ms, as the keytrack term always
 does: a step in either would click. With A = K = 0, o is exactly 0, the filter's coefficient is never
 touched, and the samples are 0.4's.
@@ -1167,14 +1229,34 @@ is then computed anew for each of the filter's samples where o changed.
 
 **The note stack** (`NoteStack`): 32 (channel, key) pairs, fixed; with more, the oldest is forgotten.
 
-- Note on: the key on top (moved there if it is held already); Keytrack to it. It starts the envelope,
+- Note on: the key on top (moved there if it is held already). It starts the envelope,
   unless Legato is on and another key was held. The velocity counts only for a note that starts it.
-- Note off: the key taken out wherever it is. Keys left: Keytrack to the top one, no start. None left:
-  Release, with Keytrack where it was.
+- Note off: the key taken out wherever it is. Keys left: no start. None left: Release, with Keytrack where
+  it was.
+- After each, and when Note Priority changes, Keytrack goes to the key picked of those held: the top one
+  (Last), the least (Low) or the greatest (High) key number, whatever the channel. If that is the one it
+  has, nothing happens, also in the middle of a glide.
 - Velocity 0 is a note off. CLAP's note off for every key, controllers 120 and 123, and a transport that
   goes from playing to stopped empty the stack and release. A reset also sets the envelope to 0.
 - `process` takes each event before the frame it is for. While the envelope isn't idle it returns
   `KeepAlive`, so a release ends also in silence.
+
+**The glide** (`Glide`). At a new note b gets the whole way, so that p + b stays where it was, and then
+falls as a capacitor discharges, T = Glide:
+
+```
+b  ← p_old + b − p_new
+b  ← b − clamp( b · (1 − 100^(−1/(T·fs))), ±|b₀| / (0.001·fs) )      per frame;  |b| < 10⁻⁶: 0
+```
+
+- So the way done is 1 − 100^(−t/T): **99 % at T, 63.2 % at T/ln 100 = 0.217·T**, whatever the interval is, and
+  the time is the same from the middle of another glide.
+- The clamp, the whole way in 1 ms, only acts for T under 4.6 ms, where the curve would otherwise start with
+  something near a step. As T goes to 0 it becomes the 1 ms line.
+- At T = 0, and for the first note after a reset, b stays 0 and K·p goes to its new value in 1 ms in a straight
+  line: 0.7's samples. The knob K has those 1 ms whatever the glide is.
+- It is in octaves, so the cutoff moves evenly in pitch, and it is in o: it gets the same delay to meet the sound,
+  and passes the Cutoff knob's 20 ms.
 
 **The audio trigger** (`Detector`), per frame on x before Drive:
 
@@ -1257,7 +1339,7 @@ Character  = knob · (1 + V · 0.03 · h)
 - A new seed: for 20 ms each of d, c, r and h goes in a straight line from what it was to the new
   unit's.
 
-**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 8, "seed": n, "pattern": …}` (the pattern: A.11), n a
+**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 9, "seed": n, "pattern": …}` (the pattern: A.11), n a
 whole number from 0 to 2³² − 1. It is no parameter. In the plugin it is an atomic, read by the audio
 thread once per block. A new instance and New unit take theirs from the system's random numbers (through
 the standard library's hash keys); a state without a seed (version 6 and before), or with one that can't
@@ -1327,7 +1409,7 @@ those of 0.6. While it plays, or isn't idle yet, `process` returns `KeepAlive`.
 Length is:
 
 ```
-{"version": 8, "seed": n,
+{"version": 9, "seed": n,
  "pattern": {"gate": [true, false, …], "cutoff": [0.0, 1.5, …], "mode": [null, 0.5, …]}}
 ```
 

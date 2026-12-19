@@ -1,6 +1,6 @@
 """Notes through the built plugin, as a host sends them (CLAP note events, and MIDI): that they
-start the envelope on their very sample, that the block size makes no difference, and that every way
-of ending a note does.
+start the envelope on their very sample, that the block size makes no difference, that every way of
+ending a note does, and that Note Priority and Glide reach the keytrack.
 
 usage: python3 tests/note_input.py target/bundled/Semla.clap
 """
@@ -94,6 +94,28 @@ def main():
           play(plugin, 512, notes(), **still) == play(plugin, 512, [], **still))
     check("at Env Amount 0 it sounds as with no note at 4 octaves",
           play(plugin, 512, [], **still) == silent)
+
+    # Keytrack alone: D held, A added above it and let go of again.
+    def tracked(events, priority="last", glide=0.0):
+        return play(plugin, 512, events, env_amount={"f32": 0.0}, keytrack={"f32": 1.0},
+                    note_priority={"string": priority}, glide={"f32": glide})
+
+    d = (700, note_on(62, 0.8))
+    both = [d, (5000, note_on(69, 0.8)), (9000, note_off(69))]
+    only_d = tracked([d])
+    check("Low stays on the D", tracked(both, "low") == only_d)
+    for priority in ("last", "high"):
+        check(f"{priority.capitalize()} goes to the A at its sample",
+              first_difference(tracked(both, priority), only_d) == 5000)
+    low_first = [(700, note_on(69, 0.8)), (5000, note_on(62, 0.8))]
+    check("High stays on the A when a D comes under it",
+          tracked(low_first, "high") == tracked(low_first[:1]))
+    at_once, gliding = tracked(both), tracked(both, glide=0.05)
+    check("Glide changes nothing before the second note, and the sound from it",
+          first_difference(at_once, gliding) == 5000)
+    check("Glide gives the same samples in blocks of 37",
+          play(plugin, 37, both, env_amount={"f32": 0.0}, keytrack={"f32": 1.0},
+               glide={"f32": 0.05}) == gliding)
     sys.exit(1 if failures else 0)
 
 

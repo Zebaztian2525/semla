@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0 – Unreleased
+
+- Note Priority: which of the notes held Keytrack follows, the last (as before), the lowest or the
+  highest. Low keeps the cutoff still while chords are played over a held bass note. What starts the
+  envelope is the same for all.
+- Glide, 0–1000 ms: Keytrack slides to a new note, in octaves and in the same time whatever the interval
+  is. The envelope isn't affected.
+- Both are in the ENVELOPE panel; Legato has moved up beside the trigger's caption.
+- Projects saved with 0.7 and before open with Last and Glide 0, and sound the same, bit for bit.
+- `measure`: `--priority`, `--glide`, and several notes for `--note`.
+
 ## 0.7.0 – Unreleased
 
 - A step sequencer in time with the host: 16 steps, Length 1–16, Rate 1/4 to 1/32 and the triplets 1/8T and

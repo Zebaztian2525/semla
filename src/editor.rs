@@ -24,7 +24,9 @@ use crate::scope::Scope;
 use crate::theme::{
     BACKGROUND, BLUE, BORDER, BUTTON_HOVER, DIM_TEXT, FIELD, ORANGE, ORANGE_DIM, PANEL, TEXT,
 };
-use crate::{ModelParam, NoiseModeParam, OversamplingParam, SemlaParams, TriggerParam};
+use crate::{
+    ModelParam, NoiseModeParam, OversamplingParam, PriorityParam, SemlaParams, TriggerParam,
+};
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2,
@@ -77,13 +79,17 @@ const RESPONSE_LOW_HZ: f64 = 20.0;
 const RESPONSE_HIGH_HZ: f64 = 20_000.0;
 const RESPONSE_GRID_HZ: [(f64, &str); 3] = [(100.0, "100"), (1000.0, "1k"), (10_000.0, "10k")];
 const RESPONSE_POINTS: usize = 240;
-/// The ENVELOPE panel: its height, the graph's width and the gaps beside it, each knob's width, and
-/// the trigger column's (between the knobs and Threshold).
+/// The ENVELOPE panel: its height, the graph's width and the gaps beside it, each knob's width (one
+/// with a long name is wider), and the trigger column's (between the knobs and Threshold).
 const ENVELOPE_PANEL_HEIGHT: f32 = 132.0;
-const ENVELOPE_GRAPH_WIDTH: f32 = 96.0;
+const ENVELOPE_GRAPH_WIDTH: f32 = 90.0;
 const ENVELOPE_GAP: f32 = 4.0;
-const ENVELOPE_KNOB_WIDTH: f32 = 65.0;
+const ENVELOPE_KNOB_WIDTH: f32 = 57.0;
+const ENVELOPE_WIDE_KNOB: f32 = 66.0;
 const TRIGGER_WIDTH: f32 = 122.0;
+/// The Legato switch, at the right of the trigger's caption; and the gap to Note Priority under it.
+const LEGATO_WIDTH: f32 = 56.0;
+const TRIGGER_TO_PRIORITY: f32 = 6.0;
 /// The graph: the least part of its width a stage has, and the points a curve is drawn with.
 const STAGE_MIN_WIDTH: f32 = 0.03;
 const STAGE_POINTS: usize = 24;
@@ -457,7 +463,7 @@ impl<P: Param> KnobParam for P {
 }
 
 /// The ENVELOPE panel: the graph, the five stages' knobs, how much it does and to which notes, what
-/// starts it (Note / Audio / Seq, Legato under them), and Threshold. What the trigger chosen doesn't use
+/// starts it (Note / Audio / Seq, with Legato), which note Keytrack follows, and Threshold. What the trigger chosen doesn't use
 /// is dimmed, and its tip says so.
 fn envelope_controls(
     ui: &mut egui::Ui,
@@ -481,20 +487,22 @@ fn envelope_controls(
     draw_envelope(ui, graph, s, params, live);
 
     let mut x = graph.right() + ENVELOPE_GAP * s;
-    let knob_at = |ui: &mut egui::Ui, x: f32, name, param: &dyn KnobParam, tip, enabled| {
-        let rect = Rect::from_min_size(
-            Pos2::new(x, top),
-            Vec2::new(ENVELOPE_KNOB_WIDTH * s, knob::HEIGHT * s),
-        );
+    let knob_at = |ui: &mut egui::Ui, x: f32, name: &str, param: &dyn KnobParam, tip, enabled| {
+        let width = match name {
+            "Env Amount" | "Threshold" => ENVELOPE_WIDE_KNOB,
+            _ => ENVELOPE_KNOB_WIDTH,
+        } * s;
+        let rect = Rect::from_min_size(Pos2::new(x, top), Vec2::new(width, knob::HEIGHT * s));
         let look = Look {
             enabled,
             ..Look::default()
         };
         param.draw(ui, rect, s, name, setter, look);
         crate::help::tip_at(ui, rect, name, tip);
+        x + width
     };
     let only_note = |tip| if note { tip } else { t().only_note_tip };
-    let knobs: [(&str, &dyn KnobParam, &str, bool); 8] = [
+    let knobs: [(&str, &dyn KnobParam, &str, bool); 9] = [
         ("Attack", &params.env_attack, t().attack_tip, true),
         ("Hold", &params.env_hold, t().hold_tip, true),
         ("Decay", &params.env_decay, t().decay_tip, true),
@@ -513,30 +521,39 @@ fn envelope_controls(
             only_note(t().keytrack_tip),
             note,
         ),
+        ("Glide", &params.glide, only_note(t().glide_tip), note),
     ];
     for (name, param, tip, enabled) in knobs {
-        knob_at(ui, x, name, param, tip, enabled);
-        x += ENVELOPE_KNOB_WIDTH * s;
+        x = knob_at(ui, x, name, param, tip, enabled);
     }
 
-    // What starts it, under its caption, and Legato.
+    // What starts it, under its caption, with Legato; and which note Keytrack follows.
     let column = Rect::from_min_size(
         Pos2::new(x + ENVELOPE_GAP * s, top),
         Vec2::new(TRIGGER_WIDTH * s, knob::HEIGHT * s),
     );
-    let caption_room = column.with_max_y(column.top() + CAPTION_HEIGHT * s);
-    let drawn = ui.painter().text(
-        caption_room.left_center(),
-        Align2::LEFT_CENTER,
-        t().trigger,
-        FontId::proportional(BUTTON_FONT_SIZE * s),
-        DIM_TEXT,
-    );
-    crate::widgets::log_text(t().trigger, caption_room, drawn, false);
-    let buttons = Rect::from_min_size(
-        Pos2::new(column.left(), caption_room.bottom()),
-        Vec2::new(column.width(), BUTTON_HEIGHT * s),
-    );
+    let row_at = |top: f32, height: f32| {
+        Rect::from_min_size(
+            Pos2::new(column.left(), top),
+            Vec2::new(column.width(), height * s),
+        )
+    };
+    let caption = |room: Rect, text: &str| {
+        let drawn = ui.painter().text(
+            room.left_center(),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::proportional(BUTTON_FONT_SIZE * s),
+            DIM_TEXT,
+        );
+        crate::widgets::log_text(text, room, drawn, false);
+    };
+    let caption_room = row_at(column.top(), CAPTION_HEIGHT);
+    let legato = caption_room
+        .with_min_x(column.right() - LEGATO_WIDTH * s)
+        .with_max_y(caption_room.bottom() - 2.0 * s);
+    caption(caption_room.with_max_x(legato.left()), t().trigger);
+    let buttons = row_at(caption_room.bottom(), BUTTON_HEIGHT);
     choices(
         ui,
         s,
@@ -549,7 +566,6 @@ fn envelope_controls(
         t().trigger_tip,
         None,
     );
-    let legato = buttons.translate(Vec2::new(0.0, (BUTTON_HEIGHT + BP_TO_KNOBS) * s));
     let on = params.env_legato.value();
     if crate::widgets::text_button(ui, s, "legato", legato, t().legato, on && note, note) {
         setter.begin_set_parameter(&params.env_legato);
@@ -557,6 +573,21 @@ fn envelope_controls(
         setter.end_set_parameter(&params.env_legato);
     }
     crate::help::tip_at(ui, legato, "legato", only_note(t().legato_tip));
+    let caption_room = row_at(buttons.bottom() + TRIGGER_TO_PRIORITY * s, CAPTION_HEIGHT);
+    caption(caption_room, t().note_priority);
+    enabled_choices(
+        ui,
+        s,
+        row_at(caption_room.bottom(), BUTTON_HEIGHT),
+        "note priority",
+        &PriorityParam::ALL,
+        &t().priorities,
+        &params.note_priority,
+        setter,
+        only_note(t().priority_tip),
+        None,
+        note,
+    );
 
     let threshold_tip = if audio {
         t().threshold_tip
@@ -803,6 +834,26 @@ fn choices<T: Enum + PartialEq + Copy + 'static>(
     tip: &str,
     lock: Option<Lock<T>>,
 ) {
+    enabled_choices(
+        ui, s, row, id, values, labels, param, setter, tip, lock, true,
+    );
+}
+
+/// [`choices`], all of them dimmed (and none lit) where not `enabled`.
+#[allow(clippy::too_many_arguments)]
+fn enabled_choices<T: Enum + PartialEq + Copy + 'static>(
+    ui: &egui::Ui,
+    s: f32,
+    row: Rect,
+    id: &str,
+    values: &[T],
+    labels: &[&str],
+    param: &EnumParam<T>,
+    setter: &ParamSetter,
+    tip: &str,
+    lock: Option<Lock<T>>,
+    enabled: bool,
+) {
     let gap = BUTTON_GAP_IN_ROW * s;
     let width = (row.width() - gap * (values.len() - 1) as f32) / values.len() as f32;
     let current = param.value();
@@ -818,9 +869,8 @@ fn choices<T: Enum + PartialEq + Copy + 'static>(
         );
         let key = (id, i);
         let locked = lock.filter(|lock| lock.locked == value);
-        if crate::widgets::text_button(ui, s, key, rect, label, value == shown, locked.is_none())
-            && value != current
-        {
+        let (lit, free) = (enabled && value == shown, enabled && locked.is_none());
+        if crate::widgets::text_button(ui, s, key, rect, label, lit, free) && value != current {
             setter.begin_set_parameter(param);
             setter.set_parameter(param, value);
             setter.end_set_parameter(param);
@@ -1387,7 +1437,7 @@ mod tests {
             ..SemlaParams::default()
         };
         // The envelope's knobs at their longest texts, with the trigger Audio (Threshold on, and
-        // Velocity, Keytrack and Legato dimmed).
+        // Velocity, Keytrack, Glide, Legato and Note Priority dimmed).
         let wide = SemlaParams {
             env_attack: crate::time_param("Attack", 10.0, 0.0005),
             env_hold: crate::hold_param(0.999),
@@ -1397,6 +1447,7 @@ mod tests {
             env_amount: crate::amount_param(-7.88),
             env_velocity: crate::percent_param("Velocity", 1.0),
             keytrack: crate::percent_param("Keytrack", 1.0),
+            glide: crate::glide_param(1.0),
             env_trigger: EnumParam::new("Trigger", TriggerParam::Audio),
             env_threshold: crate::decibel_param("Threshold", -48.8, -60.0, 0.0),
             vintage: crate::percent_param("Vintage", 1.0),
@@ -1651,7 +1702,7 @@ mod tests {
     }
 
     /// The envelope's controls set their parameters; with the trigger Note Threshold is off (its tip
-    /// says why), with Audio it is on and Velocity, Keytrack and Legato are off.
+    /// says why), with Audio it is on and Velocity, Keytrack, Glide, Legato and Note Priority are off.
     #[test]
     fn the_envelopes_controls_follow_the_trigger() {
         let ctx = egui::Context::default();
@@ -1682,18 +1733,18 @@ mod tests {
         for (trigger, on, off) in [
             (
                 TriggerParam::Note,
-                &["Attack", "Env Amount", "Velocity", "Keytrack"][..],
+                &["Attack", "Env Amount", "Velocity", "Keytrack", "Glide"][..],
                 &["Threshold"][..],
             ),
             (
                 TriggerParam::Audio,
                 &["Hold", "Decay", "Sustain", "Release", "Threshold"],
-                &["Velocity", "Keytrack"],
+                &["Velocity", "Keytrack", "Glide"],
             ),
             (
                 TriggerParam::Seq,
                 &["Attack", "Hold", "Decay", "Sustain", "Release"],
-                &["Velocity", "Keytrack", "Threshold"],
+                &["Velocity", "Keytrack", "Glide", "Threshold"],
             ),
         ] {
             let params = with(trigger);
@@ -1710,6 +1761,13 @@ mod tests {
             match trigger {
                 TriggerParam::Note => assert_eq!(legato, [("Legato".to_owned(), 1.0)]),
                 _ => assert_eq!(legato, []),
+            }
+            click(&ctx, &params, &scope, Id::new(("note priority", 1)));
+            click(&ctx, &params, &scope, Id::new(("note priority", 2)));
+            let name = || "Note Priority".to_owned();
+            match trigger {
+                TriggerParam::Note => assert_eq!(taken(), [(name(), 0.5), (name(), 1.0)]),
+                _ => assert_eq!(taken(), []),
             }
         }
         let params = with(TriggerParam::Note);

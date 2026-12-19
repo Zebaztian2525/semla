@@ -2,15 +2,17 @@
 //! allocation.
 //!
 //! - [`Ahdsr`]: the envelope, 0 to 1, with the curves of a capacitor charged through a resistor.
-//! - [`NoteStack`]: the notes held, latest on top (mono).
+//! - [`NoteStack`]: the notes held, latest on top (mono), and which of them Keytrack follows
+//!   ([`Priority`]).
 //! - [`Detector`]: hits in the sound, for triggering without notes.
 //! - [`Modulator`]: all of it put together, as octaves on the cutoff per sample:
 //!
 //! ```text
-//!   octaves = Env Amount · (1 − Velocity·(1 − v)) · envelope + Keytrack · (note − C3) / 12
+//!   octaves = Env Amount · (1 − Velocity·(1 − v)) · envelope + Keytrack · pitch
 //! ```
 //!
-//! with v the velocity (0–1) of the note that started the envelope. The envelope goes straight to
+//! with v the velocity (0–1) of the note that started the envelope, and the pitch (note − C3) / 12
+//! octaves, on its way from the note before for the time of Glide. The envelope goes straight to
 //! the cutoff, past the Cutoff knob's 20 ms glide. With Env Amount and Keytrack at 0 the octaves
 //! are exactly 0, and the engine does what it did without all this.
 
@@ -28,6 +30,8 @@ const ARRIVED: f64 = 1e-6;
 /// How long Env Amount takes to a new value, and Velocity and Keytrack (a new note), in seconds.
 const AMOUNT_SECONDS: f64 = 0.02;
 const NOTE_SECONDS: f64 = 0.001;
+/// What is left of a glide's way after its time: 1/100.
+pub const GLIDE_REST: f64 = 0.01;
 
 /// What starts the envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +40,17 @@ pub enum Trigger {
     Audio,
     /// The sequencer's Gate row ([`Modulator::gate`]).
     Seq,
+}
+
+/// Which of the notes held Keytrack follows. (What starts the envelope is the same for all.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    /// The latest played.
+    Last,
+    /// The lowest.
+    Low,
+    /// The highest.
+    High,
 }
 
 /// The envelope's settings. Times in seconds.
@@ -53,6 +68,10 @@ pub struct Settings {
     pub velocity: f64,
     /// How much the cutoff follows the note, 0–1 (octaves per octave).
     pub keytrack: f64,
+    /// Which note that is, when more than one is held.
+    pub priority: Priority,
+    /// The time the keytrack takes to a new note (until a hundredth of the way is left): 0–1 s.
+    pub glide: f64,
     pub trigger: Trigger,
     pub threshold_db: f64,
     /// Overlapping notes don't start the envelope again.
@@ -70,6 +89,8 @@ impl Default for Settings {
             amount: 0.0,
             velocity: 0.0,
             keytrack: 0.0,
+            priority: Priority::Last,
+            glide: 0.0,
             trigger: Trigger::Note,
             threshold_db: -24.0,
             legato: false,
@@ -306,9 +327,19 @@ impl NoteStack {
         self.held = 0;
     }
 
-    /// The key that sounds: the latest pressed of those held.
+    /// The latest pressed of those held.
     pub fn top(&self) -> Option<Key> {
         self.keys[..self.held].last().copied()
+    }
+
+    /// The one of those held that `priority` picks.
+    pub fn pick(&self, priority: Priority) -> Option<Key> {
+        let held = self.keys[..self.held].iter().copied();
+        match priority {
+            Priority::Last => self.top(),
+            Priority::Low => held.min_by_key(|key| key.1),
+            Priority::High => held.max_by_key(|key| key.1),
+        }
     }
 }
 
@@ -388,6 +419,59 @@ impl Detector {
     }
 }
 
+/// How far the pitch Keytrack follows still is from its note, in octaves: after a new note it falls
+/// to 0 as a capacitor discharges, `behind·100^(−t/T)`, so it takes the same time whatever the
+/// interval is, and from wherever it was. Never faster than the whole way in 1 ms, so the shortest
+/// times (under 5 ms) don't click either.
+#[derive(Debug, Clone)]
+struct Glide {
+    behind: f64,
+    left: f64,
+    /// The most it moves in a sample, and the samples in 1 ms.
+    most: f64,
+    quick: f64,
+    sample_rate: f64,
+}
+
+impl Glide {
+    fn new(sample_rate: f64, seconds: f64) -> Glide {
+        let mut glide = Glide {
+            behind: 0.0,
+            left: 0.0,
+            most: 0.0,
+            quick: (NOTE_SECONDS * sample_rate).round().max(1.0),
+            sample_rate,
+        };
+        glide.set(seconds);
+        glide
+    }
+
+    fn set(&mut self, seconds: f64) {
+        self.left = if seconds > 0.0 {
+            GLIDE_REST.powf(1.0 / (seconds * self.sample_rate))
+        } else {
+            0.0
+        };
+    }
+
+    fn start(&mut self, behind: f64) {
+        self.behind = behind;
+        self.most = behind.abs() / self.quick;
+    }
+
+    #[inline]
+    fn advance(&mut self) -> f64 {
+        if self.behind != 0.0 {
+            let step = self.behind * (1.0 - self.left);
+            self.behind -= step.clamp(-self.most, self.most);
+            if self.behind.abs() < ARRIVED {
+                self.behind = 0.0;
+            }
+        }
+        self.behind
+    }
+}
+
 /// The notes, the hits and the envelope: the octaves to move the cutoff by.
 #[derive(Debug, Clone)]
 pub struct Modulator {
@@ -399,10 +483,15 @@ pub struct Modulator {
     /// also after it is let go).
     velocity: f64,
     key: u8,
+    /// A note has been played since the last reset: there is one to glide from.
+    played: bool,
     amount: Ramp,
-    /// The velocity's part of the amount, and the keytrack in octaves.
+    /// The velocity's part of the amount; the keytrack in octaves, where it is going; the knob (0
+    /// without the trigger Note), and how far the glide is behind, which it scales.
     depth: Ramp,
     track: Ramp,
+    keytrack: Ramp,
+    glide: Glide,
     history: History<1>,
 }
 
@@ -416,9 +505,12 @@ impl Modulator {
             detector: Detector::new(sample_rate, settings.threshold_db),
             velocity: 1.0,
             key: KEYTRACK_CENTRE,
+            played: false,
             amount: Ramp::new(steps(AMOUNT_SECONDS), settings.amount),
             depth: Ramp::new(steps(NOTE_SECONDS), 1.0),
             track: Ramp::new(steps(NOTE_SECONDS), 0.0),
+            keytrack: Ramp::new(steps(NOTE_SECONDS), keytrack_of(settings)),
+            glide: Glide::new(sample_rate, settings.glide),
             history: History::new(),
         }
     }
@@ -436,6 +528,31 @@ impl Modulator {
         }
     }
 
+    /// Keytrack follows the note the priority picks of those held: over Glide, or (at 0, and for the
+    /// first note there is) in 1 ms. With none held it stays where it is.
+    fn follow(&mut self) {
+        let Some((_, key)) = self.notes.pick(self.settings.priority) else {
+            return;
+        };
+        let first = !std::mem::replace(&mut self.played, true);
+        if key == self.key {
+            return;
+        }
+        let pitch = |key: u8| (key as f64 - KEYTRACK_CENTRE as f64) / 12.0;
+        let (old, new) = (pitch(self.key), pitch(key));
+        self.key = key;
+        if first || self.settings.glide <= 0.0 {
+            self.track.set(self.track_wanted());
+            return;
+        }
+        // The glide has the whole way between the notes, so that nothing moves now. (Where the track
+        // was still on its way, after the knob or a note without a glide, it goes on in 1 ms.)
+        let knob = self.keytrack.value();
+        self.track.jump(self.track.value() + knob * (new - old));
+        self.track.set(self.track_wanted());
+        self.glide.start(old + self.glide.behind - new);
+    }
+
     pub fn set(&mut self, settings: &Settings) {
         if *settings == self.settings {
             return;
@@ -451,6 +568,10 @@ impl Modulator {
         self.amount.set(settings.amount);
         self.depth.set(self.depth_wanted());
         self.track.set(self.track_wanted());
+        self.keytrack.set(keytrack_of(settings));
+        self.glide.set(settings.glide);
+        // (With another priority.)
+        self.follow();
     }
 
     /// At rest: no notes, the envelope at 0, every glide at its end.
@@ -460,9 +581,12 @@ impl Modulator {
         self.detector.reset();
         self.velocity = 1.0;
         self.key = KEYTRACK_CENTRE;
+        self.played = false;
         self.amount.jump(self.settings.amount);
         self.depth.jump(self.depth_wanted());
         self.track.jump(self.track_wanted());
+        self.keytrack.jump(keytrack_of(&self.settings));
+        self.glide.start(0.0);
         self.history = History::new();
     }
 
@@ -489,23 +613,19 @@ impl Modulator {
         }
         let overlaps = self.notes.top().is_some();
         self.notes.press(key);
-        self.key = key.1;
-        self.track.set(self.track_wanted());
+        self.follow();
         if self.settings.trigger == Trigger::Note && !(self.settings.legato && overlaps) {
             self.start(velocity);
         }
     }
 
-    /// A note let go: back to the latest of those still held (no new start), or, with none left,
-    /// the envelope's release.
+    /// A note let go: back to the one the priority picks of those still held (no new start), or, with
+    /// none left, the envelope's release.
     pub fn note_off(&mut self, key: Key) {
         let held = self.notes.top().is_some();
         self.notes.lift(key);
         match self.notes.top() {
-            Some((_, note)) => {
-                self.key = note;
-                self.track.set(self.track_wanted());
-            }
+            Some(_) => self.follow(),
             None if held => self.let_go(),
             None => {}
         }
@@ -547,7 +667,12 @@ impl Modulator {
             }
         }
         let level = self.envelope.advance();
-        let octaves = self.amount.advance() * self.depth.advance() * level + self.track.advance();
+        let mut octaves =
+            self.amount.advance() * self.depth.advance() * level + self.track.advance();
+        let keytrack = self.keytrack.advance();
+        if self.glide.behind != 0.0 {
+            octaves += keytrack * self.glide.advance();
+        }
         self.history.push([octaves]);
     }
 
@@ -568,14 +693,28 @@ impl Modulator {
     pub(crate) fn jump(&mut self) {
         self.depth.jump(self.depth_wanted());
         self.track.jump(self.track_wanted());
+        self.glide.start(0.0);
         self.envelope.level = match self.envelope.stage {
             Stage::Release => 0.0,
             _ => 1.0,
         };
     }
 
+    /// The note Keytrack follows (the last one it did, when none is held; C3 before the first).
+    pub fn followed(&self) -> u8 {
+        self.key
+    }
+
     pub fn envelope(&self) -> &Ahdsr {
         &self.envelope
+    }
+}
+
+/// The Keytrack knob, where it does anything.
+fn keytrack_of(settings: &Settings) -> f64 {
+    match settings.trigger {
+        Trigger::Note => settings.keytrack,
+        Trigger::Audio | Trigger::Seq => 0.0,
     }
 }
 

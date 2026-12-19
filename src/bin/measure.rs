@@ -4,9 +4,9 @@
 //!       [--fc HZ] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
 //!       [--character 1–3] [--mix 0–100] [--noise 0–100] [--noise-mode follow|free]
 //!       [--oversample 1|2|4] [--level DBFS] [--fs HZ]
-//!       [--note C3 [--velocity 1–127] [--gate MS]] [--attack MS] [--hold MS] [--decay MS]
+//!       [--note C3[,E3 …] [--velocity 1–127] [--gate MS]] [--attack MS] [--hold MS] [--decay MS]
 //!       [--sustain 0–100] [--release MS] [--env-amount OCT] [--env-velocity 0–100]
-//!       [--keytrack 0–100] [--vintage 0–100] [--seed 0–4294967295]
+//!       [--keytrack 0–100] [--priority last|low|high] [--glide MS] [--vintage 0–100] [--seed 0–4294967295]
 //!       [--pattern STEPS [--bpm BPM] [--start BEATS] [--rate 1/4|1/8|1/8T|1/16|1/16T|1/32]
 //!       [--swing 50–75] [--gate-length 10–100] [--cutoff-depth 0–100] [--mode-depth 0–100]
 //!       [--smooth 0–100]]
@@ -28,6 +28,9 @@
 //! - With `--note` (a name, C3 = 60, or a number): instead of the tables above, the envelope over
 //!   time through the engine: a note at 0 ms, held for `--gate` (500 ms), and the cutoff it gives;
 //!   and the filter's response while it is held at Sustain, against the theory at that cutoff.
+//!   Several notes, with commas between: each is played a `--gate` after the one before, while those
+//!   are held, and then they are let go in the same order, a `--gate` apart (to see `--priority` and
+//!   `--glide`).
 //!
 //! - With `--pattern`: instead of the tables, the sequencer over time through the engine, with the
 //!   host playing at `--bpm` (120) from `--start` (0, in quarter notes from the song's start) for one
@@ -48,7 +51,7 @@ use semla::analysis::{
     db, harmonics, measured_curve_db, rms, sine_through_engine, sines_through_db, thd,
 };
 use semla::engine::{effective_factor, modulated_cutoff, Engine, Model, Settings};
-use semla::envelope::{Stage, Trigger};
+use semla::envelope::{Priority, Stage, Trigger};
 use semla::filter::FilterType;
 use semla::noise::{self, NoiseMode};
 use semla::oversampling::Factor;
@@ -67,9 +70,9 @@ fn usage() -> ! {
          \x20              [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
          \x20              [--character 1-3] [--mix 0-100] [--noise 0-100]\n\
          \x20              [--noise-mode follow|free] [--oversample 1|2|4] [--level DBFS] [--fs HZ]\n\
-         \x20              [--note C3 [--velocity 1-127] [--gate MS]] [--attack MS] [--hold MS]\n\
+         \x20              [--note C3[,E3...] [--velocity 1-127] [--gate MS]] [--attack MS] [--hold MS]\n\
          \x20              [--decay MS] [--sustain 0-100] [--release MS] [--env-amount OCT]\n\
-         \x20              [--env-velocity 0-100] [--keytrack 0-100]\n\
+         \x20              [--env-velocity 0-100] [--keytrack 0-100] [--priority last|low|high] [--glide MS]\n\
          \x20              [--vintage 0-100] [--seed 0-4294967295]\n\
          \x20              [--pattern \"x+1 - x-0.5m1 -m0.25\" [--bpm BPM] [--start BEATS]\n\
          \x20              [--rate 1/4|1/8|1/8T|1/16|1/16T|1/32] [--swing 50-75]\n\
@@ -258,14 +261,20 @@ fn octaves_left(engine: &Engine) -> f64 {
         + engine.vintage().offsets()[0].octaves
 }
 
-/// The envelope over time, from a note through the engine, and the response at Sustain.
-fn play_note(settings: Settings, factor: Factor, fs: f64, note: u8, velocity: f64, gate: f64) {
+/// The envelope over time, from notes through the engine (each a `gate` after the one before, and let
+/// go in the same order), and the response with all of them at Sustain.
+fn play_notes(settings: Settings, factor: Factor, fs: f64, notes: &[u8], velocity: f64, gate: f64) {
     let e = settings.envelope;
     println!(
-        "Note {note}, velocity {:.0}, held {:.0} ms: A {} ms, H {} ms, D {} ms, S {} %, R {} ms, \
-         Env Amount {} oct, Velocity {} %, Keytrack {} %, fc {} Hz",
+        "Note {}, velocity {:.0}, held {:.0} ms: A {} ms, H {} ms, D {} ms, S {} %, R {} ms, \
+         Env Amount {} oct, Velocity {} %, Keytrack {} % ({:?}, Glide {} ms), fc {} Hz",
+        notes
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
         127.0 * velocity,
-        1000.0 * gate,
+        1000.0 * gate * notes.len() as f64,
         1000.0 * e.attack,
         1000.0 * e.hold,
         1000.0 * e.decay,
@@ -274,24 +283,28 @@ fn play_note(settings: Settings, factor: Factor, fs: f64, note: u8, velocity: f6
         e.amount,
         100.0 * e.velocity,
         100.0 * e.keytrack,
+        e.priority,
+        1000.0 * e.glide,
         settings.cutoff,
     );
     println!(
-        "{:>10}  {:<8}  {:>9}  {:>8}  {:>10}",
-        "ms", "stage", "envelope", "octaves", "cutoff"
+        "{:>10}  {:<8}  {:>9}  {:>7}  {:>8}  {:>10}",
+        "ms", "stage", "envelope", "follows", "octaves", "cutoff"
     );
     let mut engine = Engine::new(fs, factor, settings);
-    engine.note_on(0, note, velocity);
-    let (off, end) = (
-        (gate * fs).round() as usize,
-        ((gate + 1.1 * e.release) * fs) as usize,
-    );
+    let at = |n: usize| (n as f64 * gate * fs).round() as usize;
+    let end = ((gate * (2 * notes.len() - 1) as f64 + 1.1 * e.release) * fs) as usize;
     // A line at every change of stage, and at 30 even steps.
     let every = (end / 30).max(1);
     let mut stage = Stage::Idle;
     for i in 0..=end {
-        if i == off {
-            engine.note_off(0, note);
+        for (n, &note) in notes.iter().enumerate() {
+            if i == at(n) {
+                engine.note_on(0, note, velocity);
+            }
+            if i == at(notes.len() + n) {
+                engine.note_off(0, note);
+            }
         }
         engine.process(0.0, 0.0);
         let envelope = engine.modulator().envelope();
@@ -299,10 +312,11 @@ fn play_note(settings: Settings, factor: Factor, fs: f64, note: u8, velocity: f6
             stage = envelope.stage();
             let octaves = octaves_left(&engine);
             println!(
-                "{:>10.2}  {:<8}  {:>9.5}  {octaves:>8.4}  {:>7.1} Hz",
+                "{:>10.2}  {:<8}  {:>9.5}  {:>7}  {octaves:>8.4}  {:>7.1} Hz",
                 1000.0 * (i + 1) as f64 / fs,
                 format!("{stage:?}"),
                 envelope.level(),
+                engine.modulator().followed(),
                 modulated_cutoff(settings.cutoff, octaves),
             );
         }
@@ -310,8 +324,10 @@ fn play_note(settings: Settings, factor: Factor, fs: f64, note: u8, velocity: f6
 
     // Held until it is at Sustain: the response there.
     let mut engine = Engine::new(fs, factor, settings);
-    engine.note_on(0, note, velocity);
-    for _ in 0..((e.attack + e.hold + 2.5 * e.decay) * fs) as usize {
+    for &note in notes {
+        engine.note_on(0, note, velocity);
+    }
+    for _ in 0..((e.attack + e.hold + 2.5 * e.decay + 3.0 * e.glide) * fs) as usize {
         engine.process(0.0, 0.0);
     }
     let cutoff = modulated_cutoff(settings.cutoff, octaves_left(&engine));
@@ -355,7 +371,7 @@ fn curve_of(settings: &Settings, factor: Factor, fs: f64) -> Curve {
 fn main() {
     let mut settings = Settings::default();
     let (mut factor, mut level_db, mut fs) = (Factor::X2, -12.0, 48000.0);
-    let (mut note, mut velocity, mut gate) = (None, 100.0, 0.5);
+    let (mut notes, mut velocity, mut gate) = (Vec::new(), 100.0, 0.5);
     let (mut pattern, mut bpm, mut start) = (false, 120.0, 0.0);
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -408,7 +424,10 @@ fn main() {
                     _ => usage(),
                 }
             }
-            "--note" => note = Some(note_number(&value).unwrap_or_else(|| usage())),
+            "--note" => {
+                let numbers: Option<_> = value.split(',').map(note_number).collect();
+                notes = numbers.unwrap_or_else(|| usage());
+            }
             "--velocity" => velocity = number(),
             "--gate" => gate = number() / 1000.0,
             "--attack" => settings.envelope.attack = number() / 1000.0,
@@ -419,6 +438,15 @@ fn main() {
             "--env-amount" => settings.envelope.amount = number(),
             "--env-velocity" => settings.envelope.velocity = number() / 100.0,
             "--keytrack" => settings.envelope.keytrack = number() / 100.0,
+            "--priority" => {
+                settings.envelope.priority = match value.as_str() {
+                    "last" => Priority::Last,
+                    "low" => Priority::Low,
+                    "high" => Priority::High,
+                    _ => usage(),
+                }
+            }
+            "--glide" => settings.envelope.glide = number() / 1000.0,
             "--vintage" => settings.vintage = number() / 100.0,
             "--seed" => settings.seed = value.parse().unwrap_or_else(|_| usage()),
             "--pattern" => {
@@ -465,6 +493,7 @@ fn main() {
         && (-8.0..=8.0).contains(&envelope.amount)
         && (0.0..=1.0).contains(&envelope.velocity)
         && (0.0..=1.0).contains(&envelope.keytrack)
+        && (0.0..=1.0).contains(&envelope.glide)
         && (1.0..=127.0).contains(&velocity)
         && (0.0..=60.0).contains(&gate)
         && (0.0..=1.0).contains(&settings.resonance)
@@ -494,8 +523,8 @@ fn main() {
         play_pattern(settings, factor, fs, bpm, start);
         return;
     }
-    if let Some(note) = note {
-        play_note(settings, factor, fs, note, velocity / 127.0, gate);
+    if !notes.is_empty() {
+        play_notes(settings, factor, fs, &notes, velocity / 127.0, gate);
         return;
     }
     let curve = curve_of(&settings, factor, fs);

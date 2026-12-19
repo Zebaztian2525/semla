@@ -1544,6 +1544,7 @@ fn wild_envelopes_stay_finite() {
                         trigger,
                         threshold_db: -20.0,
                         legato: false,
+                        ..Default::default()
                     };
                     settings.cutoff = 20.0 * 1000.0_f64.powf(rng.next());
                 }
@@ -2604,5 +2605,64 @@ fn a_wild_sequencer_stays_finite() {
         }
         assert_eq!(engine.process(0.0, 0.0), (0.0, 0.0), "{model:?} {factor:?}");
         assert!(engine.sequencer().is_idle());
+    }
+}
+
+/// No clicks from Keytrack, at any Glide: what notes two octaves apart add above 8 kHz to a 110 Hz
+/// sine is far under what the same steps of the cutoff give.
+#[test]
+fn the_glide_doesnt_click() {
+    for (model, factor) in models_and_factors() {
+        let highs = |glide: f64, steps: bool| {
+            let settings = Settings {
+                cutoff: 400.0,
+                resonance: 0.3,
+                model,
+                envelope: crate::envelope::Settings {
+                    keytrack: 1.0,
+                    glide,
+                    ..Default::default()
+                },
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            let mut filters = [(); 2].map(|_| {
+                let mut filter = crate::filter::Svf::new(FS);
+                filter.set_cutoff(8000.0);
+                filter.set_type(FilterType::Highpass);
+                filter.reset();
+                filter
+            });
+            let mut largest = 0.0_f64;
+            for i in 0..72_000 {
+                if i >= 12_000 && i % 2477 == 0 {
+                    engine.note_on(0, [48, 72][i / 2477 % 2], 1.0);
+                    if steps {
+                        engine.modulator.jump();
+                    }
+                }
+                let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                let mut y = engine.process(x, x).0;
+                for filter in &mut filters {
+                    y = filter.process(y);
+                }
+                if i > 6000 {
+                    largest = largest.max(y.abs());
+                }
+            }
+            db(largest)
+        };
+        let steps = highs(0.0, true);
+        let glides = [0.0, 0.001, 0.005, 0.05, 1.0].map(|glide| highs(glide, false));
+        eprintln!(
+            "{model:?} {factor:?}: over 8 kHz {glides:.1?} dBFS at Glide 0, 1, 5, 50, 1000 ms; \
+             {steps:.1} with steps"
+        );
+        for glide in glides {
+            assert!(
+                glide < steps - 12.0 && glide < -50.0,
+                "{model:?}: {glide} {steps}"
+            );
+        }
     }
 }

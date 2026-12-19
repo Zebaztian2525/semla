@@ -58,5 +58,11 @@ Legato), and the trigger Audio with Mix, Free noise and Vintage 100 % at 4x (aud
 with a seed of its own. They keep it, get Seq off and an empty pattern, and must sound as they did,
 also with notes and with the host playing (`--notes`, `--play`, with `OLD` a build of 658d17b).
 
+`state-version8-*.json` were saved by Semla 0.7.0 itself (state version 8, built from commit 85a4e31):
+ota-keytrack (Keytrack 75 % on notes, a pattern at 1/16T with Swing and Smooth), clean-legato (at 1x,
+Keytrack 100 %, Legato), and seq-4x (the trigger Seq, Length 11, Mix). They keep it all, the pattern too, get
+Note Priority Last and Glide 0, and must sound as they did, also with `--notes` and `--play` (with `OLD` a
+build of 85a4e31).
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.
