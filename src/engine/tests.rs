@@ -2608,12 +2608,13 @@ fn a_wild_sequencer_stays_finite() {
     }
 }
 
-/// No clicks from Keytrack, at any Glide: what notes two octaves apart add above 8 kHz to a 110 Hz
+/// No clicks from Keytrack, at any Glide, and no more from Glide Mode Legato's notes after a pause than
+/// at Glide 0: what notes two octaves apart add above 8 kHz to a 110 Hz
 /// sine is far under what the same steps of the cutoff give.
 #[test]
 fn the_glide_doesnt_click() {
     for (model, factor) in models_and_factors() {
-        let highs = |glide: f64, steps: bool| {
+        let highs = |glide: f64, steps: bool, pauses: bool| {
             let settings = Settings {
                 cutoff: 400.0,
                 resonance: 0.3,
@@ -2621,6 +2622,10 @@ fn the_glide_doesnt_click() {
                 envelope: crate::envelope::Settings {
                     keytrack: 1.0,
                     glide,
+                    glide_mode: match pauses {
+                        true => crate::envelope::GlideMode::Legato,
+                        false => crate::envelope::GlideMode::Always,
+                    },
                     ..Default::default()
                 },
                 ..Settings::default()
@@ -2635,6 +2640,9 @@ fn the_glide_doesnt_click() {
             });
             let mut largest = 0.0_f64;
             for i in 0..72_000 {
+                if pauses && i % 2477 == 2400 {
+                    engine.all_notes_off();
+                }
                 if i >= 12_000 && i % 2477 == 0 {
                     engine.note_on(0, [48, 72][i / 2477 % 2], 1.0);
                     if steps {
@@ -2652,12 +2660,14 @@ fn the_glide_doesnt_click() {
             }
             db(largest)
         };
-        let steps = highs(0.0, true);
-        let glides = [0.0, 0.001, 0.005, 0.05, 1.0].map(|glide| highs(glide, false));
+        let steps = highs(0.0, true, false);
+        let glides = [0.0, 0.001, 0.005, 0.05, 1.0].map(|glide| highs(glide, false, false));
+        let (at_0, legato) = (highs(0.0, false, true), highs(0.1, false, true));
         eprintln!(
             "{model:?} {factor:?}: over 8 kHz {glides:.1?} dBFS at Glide 0, 1, 5, 50, 1000 ms; \
-             {steps:.1} with steps"
+             {steps:.1} with steps; after a pause {at_0:.2} at Glide 0, {legato:.2} with Legato, 100 ms"
         );
+        assert!((legato - at_0).abs() < 0.1, "{model:?}: {legato} {at_0}");
         for glide in glides {
             assert!(
                 glide < steps - 12.0 && glide < -50.0,

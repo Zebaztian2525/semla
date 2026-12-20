@@ -59,7 +59,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 ///   ([`migrate_plugin_state`]).
 /// - 9 (Semla 0.8.0): the same fields. The parameters Note Priority and Glide are new; in an older
 ///   project they are what it did: Last, 0 ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 9;
+/// - 10 (Semla 0.9.0): the same fields. The parameter Glide Mode is new; in an older project it is
+///   what it did: Always ([`migrate_plugin_state`]). (Legato is called Env Legato, with the same id.)
+///   And the field `sequencer_panel`, whether the window's sequencer panel is unfolded (true or
+///   false); an older project's is folded.
+pub const STATE_VERSION: u32 = 10;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -99,6 +103,9 @@ fn saved_version(field: &str) -> u32 {
 ///
 /// - Version 8 → 9: Note Priority Last and Glide 0, with which the engine gives exactly 0.7's samples
 ///   (`engine` tests).
+///
+/// - Version 9 → 10: Glide Mode Always, with which the engine gives exactly 0.8's samples (`envelope`
+///   tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -212,6 +219,12 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             state.params.entry(id.into()).or_insert(value);
         }
     }
+    if version < 10 {
+        state
+            .params
+            .entry("glide_mode".into())
+            .or_insert(ParamValue::String("always".into()));
+    }
 }
 
 /// A window size saved before the ENVELOPE panel (then 860 × 420 at scale 1, or 800 × 420), at the
@@ -233,6 +246,8 @@ pub struct State {
     pub seed: u32,
     /// The sequencer's steps.
     pub pattern: Pattern,
+    /// The window's sequencer panel is unfolded.
+    pub sequencer_panel: bool,
 }
 
 /// What a project from before the seed and the sequencer has.
@@ -241,6 +256,7 @@ impl Default for State {
         State {
             seed: DEFAULT_SEED,
             pattern: Pattern::default(),
+            sequencer_panel: false,
         }
     }
 }
@@ -250,6 +266,7 @@ impl Default for State {
 pub struct Saved {
     seed: AtomicU32,
     pattern: SharedPattern,
+    sequencer_panel: AtomicBool,
 }
 
 /// A [`Pattern`] the window changes step by step while the audio thread reads it.
@@ -308,12 +325,22 @@ impl Saved {
         Saved {
             seed: AtomicU32::new(random_seed()),
             pattern: SharedPattern::new(&Pattern::default()),
+            sequencer_panel: AtomicBool::new(false),
         }
     }
 
     /// The sequencer's steps.
     pub fn pattern(&self) -> &SharedPattern {
         &self.pattern
+    }
+
+    /// Whether the window's sequencer panel is unfolded (saved, but no parameter).
+    pub fn sequencer_panel(&self) -> bool {
+        self.sequencer_panel.load(Ordering::Relaxed)
+    }
+
+    pub fn set_sequencer_panel(&self, unfolded: bool) {
+        self.sequencer_panel.store(unfolded, Ordering::Relaxed);
     }
 
     pub fn seed(&self) -> u32 {
@@ -332,12 +359,14 @@ impl<'a> PersistentField<'a, State> for Saved {
     fn set(&self, new: State) {
         self.seed.store(new.seed, Ordering::Relaxed);
         self.pattern.set(&new.pattern);
+        self.set_sequencer_panel(new.sequencer_panel);
     }
 
     fn map<F: Fn(&State) -> R, R>(&self, f: F) -> R {
         f(&State {
             seed: self.seed(),
             pattern: self.pattern.get(),
+            sequencer_panel: self.sequencer_panel(),
         })
     }
 }
@@ -361,6 +390,7 @@ impl Serialize for State {
             version: u32,
             seed: u32,
             pattern: Steps<'a>,
+            sequencer_panel: bool,
         }
         Saved {
             version: STATE_VERSION,
@@ -370,6 +400,7 @@ impl Serialize for State {
                 cutoff: &self.pattern.cutoff,
                 mode: &self.pattern.mode,
             },
+            sequencer_panel: self.sequencer_panel,
         }
         .serialize(serializer)
     }
@@ -398,6 +429,12 @@ impl State {
         read(&map, "seed", &mut state.seed, |v| {
             v.as_u64().and_then(|seed| u32::try_from(seed).ok())
         });
+        read(
+            &map,
+            "sequencer_panel",
+            &mut state.sequencer_panel,
+            Value::as_bool,
+        );
         if let Some(Value::Object(pattern)) = map.get("pattern") {
             read_steps(pattern, "gate", &mut state.pattern.gates, Value::as_bool);
             read_steps(pattern, "cutoff", &mut state.pattern.cutoff, |v| {
@@ -431,7 +468,7 @@ fn read_steps<T>(
 /// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
 /// fields, and the seed (version 7) and the pattern (version 8) are read with their defaults when they
 /// are missing: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 10 { … }`.
+/// here as `if version < 11 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -456,13 +493,36 @@ mod tests {
         serde_json::from_str(json).expect("a state always loads")
     }
 
+    /// The sequencer panel: saved, loaded into a plugin in use, and folded in where it isn't said.
+    #[test]
+    fn the_sequencer_panel_is_saved_and_loaded() {
+        let saved = Saved::new_unit();
+        assert!(!saved.sequencer_panel());
+        for unfolded in [true, false] {
+            saved.set_sequencer_panel(unfolded);
+            let json = saved.map(|state| serde_json::to_string(state).unwrap());
+            let other = Saved::new_unit();
+            other.set_sequencer_panel(!unfolded);
+            other.set(load(&json));
+            assert_eq!(other.sequencer_panel(), unfolded);
+        }
+        for lost in [
+            r#"{"version":9,"seed":5}"#,
+            r#"{"version":10,"seed":5,"sequencer_panel":"x"}"#,
+        ] {
+            let state = load(lost);
+            assert!(!state.sequencer_panel && state.seed == 5);
+        }
+    }
+
     #[test]
     fn a_state_round_trips_with_its_version() {
         let json = serde_json::to_string(&State::default()).unwrap();
         let steps = |step: &str| format!("[{}]", [step; STEPS].join(","));
         let (gate, cutoff, mode) = (steps("false"), steps("0.0"), steps("null"));
         let pattern = format!(r#"{{"gate":{gate},"cutoff":{cutoff},"mode":{mode}}}"#);
-        let want = format!(r#"{{"version":9,"seed":1,"pattern":{pattern}}}"#);
+        let want =
+            format!(r#"{{"version":10,"seed":1,"pattern":{pattern},"sequencer_panel":false}}"#);
         assert_eq!(json, want);
         assert_eq!(load(&json), State::default());
     }
@@ -570,6 +630,15 @@ mod tests {
     fixture_test!(version_8_clean_gets_the_glide, "version8-clean-legato", 8);
     fixture_test!(version_8_seq_at_4x_gets_the_glide, "version8-seq-4x", 8);
 
+    // Semla 0.8.0 (version 9): everything kept, and every note glides.
+    fixture_test!(version_9_ota_glides_always, "version9-ota-low-glide", 9);
+    fixture_test!(
+        version_9_clean_glides_always,
+        "version9-clean-legato-glide",
+        9
+    );
+    fixture_test!(version_9_seq_at_4x_glides_always, "version9-seq-high-4x", 9);
+
     /// A pattern is saved and comes back step by step, as it was; steps that can't be read are empty,
     /// the others as saved, and values out of range are held to it.
     #[test]
@@ -662,7 +731,7 @@ mod tests {
         let json = r#"{"version":"0.5.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
             "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true},
-            "note_priority":{"string":"low"}},"fields":{"state":"{\"version\":9,\"seed\":99}"}}"#;
+            "glide_mode":{"string":"legato"}},"fields":{"state":"{\"version\":10,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -678,7 +747,7 @@ mod tests {
         assert_eq!(params["vintage"]["f32"], 0.5);
         assert_eq!(params["seq_on"]["bool"], true);
         assert!(params.get("seq_length").is_none());
-        assert_eq!(params["note_priority"]["string"], "low");
+        assert_eq!(params["glide_mode"]["string"], "legato");
         assert!(params.get("glide").is_none());
         assert_eq!(load(&saved.fields["state"]).seed, 99);
     }

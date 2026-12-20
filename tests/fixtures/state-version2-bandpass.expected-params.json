@@ -84,5 +84,8 @@
   "glide": {
     "f32": 0.0
   },
+  "glide_mode": {
+    "string": "always"
+  },
   "sounds": "different: Character 0.5 is held to 1"
 }

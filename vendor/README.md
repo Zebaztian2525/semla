@@ -20,8 +20,14 @@ Changes:
   rest are passed on as before), and `nih_plug` from git instead of from nih-plug's workspace.
 - `src/widgets/param_slider.rs`: `1.0_f32` in one `Stroke::new`, which newer Rust versions
   warn about (and will refuse).
+- `src/editor.rs`: the host is asked for the new size. The original clears the requested size before
+  it asks, so `size()`, which says what to ask for, still gives the old one: the host is always one
+  size behind. That hardly shows while the corner is dragged, but a window that changes its size in one
+  step (Semla's sequencer panel) was cut off. And the size given to egui-baseview until the window's own
+  event comes is in physical pixels, as it expects.
+- `src/lib.rs`: `EguiState::set_requested_size` is public, so that a plugin can change its window's size.
 
-Check: `cargo tree -i epaint_default_fonts` finds nothing.
+Check: `python3 tests/window.py` (the sizes a host is asked for); `cargo tree -i epaint_default_fonts` finds nothing.
 
 ## egui-baseview
 

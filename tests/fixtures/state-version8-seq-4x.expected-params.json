@@ -4,5 +4,8 @@
   },
   "glide": {
     "f32": 0.0
+  },
+  "glide_mode": {
+    "string": "always"
   }
 }

@@ -6,11 +6,11 @@
 //! over the input, and under it the input's pitch and the levels. Along the bottom the ENVELOPE
 //! panel: the envelope's shape with a dot where it is now, its knobs, and what starts it.
 //!
-//! The SEQUENCER panel ([`steps`]) unfolds in place of RESPONSE and SCOPE, with the two tabs in the
-//! title strip, so the filter and the envelope keep their room.
+//! The SEQUENCER panel ([`steps`]) unfolds to the right of all that, with the SEQ button in the title
+//! strip: the window gets wider ([`size_with`]), and the rest stays where it is.
 //!
 //! The window can be resized from its bottom-right corner. Everything is laid out for
-//! [`WIDTH`] × [`HEIGHT`] and scaled with the window: sizes, gaps and text follow the smaller of
+//! [`WIDTH`] × [`HEIGHT`] (and [`UNFOLDED_WIDTH`] more with the sequencer) and scaled with the window: sizes, gaps and text follow the smaller of
 //! the width and height ratios, `s`. A new panel: [`panel`] gives the room inside it.
 
 use crate::engine::{effective_factor, modulated_cutoff};
@@ -25,8 +25,10 @@ use crate::theme::{
     BACKGROUND, BLUE, BORDER, BUTTON_HOVER, DIM_TEXT, FIELD, ORANGE, ORANGE_DIM, PANEL, TEXT,
 };
 use crate::{
-    ModelParam, NoiseModeParam, OversamplingParam, PriorityParam, SemlaParams, TriggerParam,
+    GlideModeParam, ModelParam, NoiseModeParam, OversamplingParam, PriorityParam, SemlaParams,
+    TriggerParam,
 };
+use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2,
@@ -43,6 +45,14 @@ pub const HEIGHT: u32 = 560;
 /// The smallest the window can be made (scale 0.75).
 const MIN_WIDTH: f32 = 645.0;
 const MIN_HEIGHT: f32 = 420.0;
+
+/// The SEQUENCER panel's width, and how much wider the window is with it.
+const SEQUENCER_PANEL_WIDTH: f32 = 428.0;
+const UNFOLDED_WIDTH: f32 = PANEL_GAP + SEQUENCER_PANEL_WIDTH;
+/// How many frames the window has to get its size before it is asked for again, and before the size it
+/// has is taken as the one it gets.
+const SIZE_FRAMES: u32 = 8;
+const GIVE_UP_FRAMES: u32 = 40;
 
 const CORNER_RADIUS: u8 = 3;
 /// Space around the panels, and between them.
@@ -87,9 +97,12 @@ const ENVELOPE_GAP: f32 = 4.0;
 const ENVELOPE_KNOB_WIDTH: f32 = 57.0;
 const ENVELOPE_WIDE_KNOB: f32 = 66.0;
 const TRIGGER_WIDTH: f32 = 122.0;
-/// The Legato switch, at the right of the trigger's caption; and the gap to Note Priority under it.
-const LEGATO_WIDTH: f32 = 56.0;
-const TRIGGER_TO_PRIORITY: f32 = 6.0;
+/// The Env Legato switch, at the right of the trigger's caption; the gaps to Note Priority under it,
+/// and to the glide's mode, which has its caption beside it.
+const LEGATO_WIDTH: f32 = 70.0;
+const TRIGGER_TO_PRIORITY: f32 = 1.0;
+const PRIORITY_TO_GLIDE: f32 = 5.0;
+const GLIDE_CAPTION_WIDTH: f32 = 32.0;
 /// The graph: the least part of its width a stage has, and the points a curve is drawn with.
 const STAGE_MIN_WIDTH: f32 = 0.03;
 const STAGE_POINTS: usize = 24;
@@ -110,9 +123,10 @@ const BUTTON_GAP: f32 = 4.0;
 const HELP_BUTTON_GAP: f32 = 8.0;
 /// The tabs left of them, Scope and Sequencer: the gap to "?", the widths, and the dot that shows
 /// that Seq is on.
-const TAB_GAP: f32 = 24.0;
-const TAB_WIDTHS: [f32; 2] = [56.0, 80.0];
-const TAB_DOT: f32 = 2.5;
+const SEQUENCER_BUTTON_WIDTH: f32 = 62.0;
+const SEQUENCER_BUTTON_HEIGHT: f32 = 18.0;
+const SEQUENCER_BUTTON_GAP: f32 = 12.0;
+const SEQUENCER_DOT: f32 = 2.5;
 /// The font family of the panel titles: Open Sans Bold.
 const BOLD: &str = "bold";
 /// Body text (none yet in Semla; the glyph test checks it).
@@ -147,8 +161,15 @@ pub struct EditorUi {
     pitch: Option<f32>,
     rms_in: f32,
     rms_out: f32,
-    /// The sequencer is unfolded, and the pointer in its grid.
+    /// The sequencer is drawn unfolded, and the pointer in its grid.
     sequencer: bool,
+    /// The size asked for with the sequencer's button; and whether the host said no when it was
+    /// unfolded, so that everything is smaller instead.
+    asked: Option<(u32, u32)>,
+    squeezed: bool,
+    /// The size the window should have, and the frames it hasn't had it ([`follow_size`]).
+    size: (u32, u32),
+    waited: u32,
     grid: steps::Pointer,
 }
 
@@ -162,6 +183,10 @@ impl Default for EditorUi {
             rms_in: f32::NEG_INFINITY,
             rms_out: f32::NEG_INFINITY,
             sequencer: false,
+            asked: None,
+            squeezed: false,
+            size: (0, 0),
+            waited: 0,
             grid: steps::Pointer::default(),
         }
     }
@@ -184,8 +209,9 @@ pub fn create(
             ctx.set_fonts(fonts());
         },
         move |ctx, setter, editor_ui| {
+            follow_size(&params, editor_ui, ctx.screen_rect().size());
             ResizableWindow::new("semla-window")
-                .min_size(Vec2::new(MIN_WIDTH, MIN_HEIGHT))
+                .min_size(min_size(editor_ui.sequencer))
                 .show(ctx, &egui_state, |ui| {
                     draw_editor(
                         ui,
@@ -203,6 +229,12 @@ pub fn create(
     )
 }
 
+/// The smallest the window can be made.
+fn min_size(sequencer: bool) -> Vec2 {
+    let wider = if sequencer { UNFOLDED_WIDTH } else { 0.0 };
+    Vec2::new(MIN_WIDTH + wider * MIN_WIDTH / WIDTH as f32, MIN_HEIGHT)
+}
+
 /// The whole editor in the window's `ui`. (`kind` is [`KIND`]; the tests draw every kind.)
 pub(crate) fn draw_editor(
     ui: &mut egui::Ui,
@@ -214,14 +246,20 @@ pub(crate) fn draw_editor(
     editor_ui: &mut EditorUi,
 ) {
     let window = ui.max_rect();
-    let s = (window.width() / WIDTH as f32).min(window.height() / HEIGHT as f32);
+    let s = scale_of(window.size(), editor_ui.sequencer);
     ui.painter().rect_filled(window, 0.0, BACKGROUND);
-    let area = window.shrink(MARGIN * s);
+    let mut area = window.shrink(MARGIN * s);
+    if editor_ui.sequencer {
+        let sequencer_panel = area.with_min_x(area.right() - SEQUENCER_PANEL_WIDTH * s);
+        let inside = panel(ui, sequencer_panel, s, t().sequencer_panel);
+        steps::sequencer_controls(ui, inside, s, params, live, setter, editor_ui);
+        area.max.x -= UNFOLDED_WIDTH * s;
+    }
 
-    // The title strip: the kind on the left, the name in the middle, ? EN SV on the right.
+    // The title strip: the kind on the left, the name in the middle, ? EN SV and SEQ on the right.
     let title = area.with_max_y(area.top() + PANEL_HEADER * s);
     title_strip(ui, title, s, kind);
-    tabs(ui, title, s, params, editor_ui);
+    sequencer_button(ui, title, s, params, editor_ui);
 
     let envelope_panel = area.with_min_y(area.bottom() - ENVELOPE_PANEL_HEIGHT * s);
     let below = Rect::from_min_max(
@@ -237,11 +275,6 @@ pub(crate) fn draw_editor(
     let envelope = panel(ui, envelope_panel, s, t().envelope_panel);
     envelope_controls(ui, envelope, s, params, live, setter);
 
-    if editor_ui.sequencer {
-        let inside = panel(ui, right, s, t().sequencer_panel);
-        steps::sequencer_controls(ui, inside, s, params, live, setter, editor_ui);
-        return;
-    }
     let response_panel = right.with_max_y(right.top() + RESPONSE_PANEL_HEIGHT * s);
     let scope_panel = right.with_min_y(response_panel.bottom() + PANEL_GAP * s);
 
@@ -463,7 +496,8 @@ impl<P: Param> KnobParam for P {
 }
 
 /// The ENVELOPE panel: the graph, the five stages' knobs, how much it does and to which notes, what
-/// starts it (Note / Audio / Seq, with Legato), which note Keytrack follows, and Threshold. What the trigger chosen doesn't use
+/// starts it (Note / Audio / Seq, with Legato), which note Keytrack follows and when it
+/// glides, and Threshold. What the trigger chosen doesn't use
 /// is dimmed, and its tip says so.
 fn envelope_controls(
     ui: &mut egui::Ui,
@@ -527,7 +561,8 @@ fn envelope_controls(
         x = knob_at(ui, x, name, param, tip, enabled);
     }
 
-    // What starts it, under its caption, with Legato; and which note Keytrack follows.
+    // What starts it, under its caption, with Env Legato; which note Keytrack follows, and when it
+    // glides there.
     let column = Rect::from_min_size(
         Pos2::new(x + ENVELOPE_GAP * s, top),
         Vec2::new(TRIGGER_WIDTH * s, knob::HEIGHT * s),
@@ -575,16 +610,33 @@ fn envelope_controls(
     crate::help::tip_at(ui, legato, "legato", only_note(t().legato_tip));
     let caption_room = row_at(buttons.bottom() + TRIGGER_TO_PRIORITY * s, CAPTION_HEIGHT);
     caption(caption_room, t().note_priority);
+    let priorities = row_at(caption_room.bottom(), BUTTON_HEIGHT);
     enabled_choices(
         ui,
         s,
-        row_at(caption_room.bottom(), BUTTON_HEIGHT),
+        priorities,
         "note priority",
         &PriorityParam::ALL,
         &t().priorities,
         &params.note_priority,
         setter,
         only_note(t().priority_tip),
+        None,
+        note,
+    );
+    let glide = row_at(priorities.bottom() + PRIORITY_TO_GLIDE * s, BUTTON_HEIGHT);
+    let edge = glide.left() + GLIDE_CAPTION_WIDTH * s;
+    caption(glide.with_max_x(edge), t().glide_mode);
+    enabled_choices(
+        ui,
+        s,
+        glide.with_min_x(edge),
+        "glide mode",
+        &GlideModeParam::ALL,
+        &t().glide_modes,
+        &params.glide_mode,
+        setter,
+        only_note(t().glide_mode_tip),
         None,
         note,
     );
@@ -1092,7 +1144,8 @@ fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) {
         font,
         DIM_TEXT,
     );
-    language_buttons(ui, strip, s);
+    let right = strip.right() - (SEQUENCER_BUTTON_WIDTH + SEQUENCER_BUTTON_GAP) * s;
+    language_buttons(ui, strip.with_max_x(right), s);
     let name = <crate::Semla as nih_plug::prelude::Plugin>::NAME.to_uppercase();
     let name_drawn = ui.painter().text(
         strip.center(),
@@ -1111,45 +1164,117 @@ fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) {
     crate::help::tip_at(ui, drawn, "kind", t().kind_tip);
 }
 
-/// What is beside the filter: the response and the scope, or the sequencer. The sequencer's tab has a
-/// dot while Seq is on.
-fn tabs(ui: &egui::Ui, strip: Rect, s: f32, params: &SemlaParams, editor_ui: &mut EditorUi) {
-    let height = LANGUAGE_BUTTON_HEIGHT * s;
-    // From "?" leftwards.
-    let help = PANEL_PADDING
-        + 2.0 * LANGUAGE_BUTTON_WIDTH
-        + BUTTON_GAP
-        + HELP_BUTTON_GAP
-        + LANGUAGE_BUTTON_HEIGHT;
-    let mut x = strip.right() - (help + TAB_GAP + TAB_WIDTHS.iter().sum::<f32>() + BUTTON_GAP) * s;
-    let texts = [
-        (t().scope_tab, t().scope_tab_tip),
-        (t().sequencer_tab, t().sequencer_tab_tip),
-    ];
-    for (i, ((text, tip), width)) in texts.into_iter().zip(TAB_WIDTHS).enumerate() {
-        let rect = Rect::from_min_size(
-            Pos2::new(x, strip.center().y - height / 2.0),
-            Vec2::new(width * s, height),
-        );
-        let (id, sequencer) = (("tab", i), i == 1);
-        let active = editor_ui.sequencer == sequencer;
-        if crate::widgets::text_button(ui, s, id, rect, text, active, true) {
-            editor_ui.sequencer = sequencer;
-        }
-        if sequencer && params.seq_on.value() {
-            let dot = Pos2::new(rect.right() - 7.0 * s, rect.center().y);
-            let colour = if active { BACKGROUND } else { BLUE };
-            ui.painter().circle_filled(dot, TAB_DOT * s, colour);
-        }
-        crate::help::tip_at(ui, rect, id, tip);
-        x = rect.right() + BUTTON_GAP * s;
+/// The button at the right of `strip` that unfolds the SEQUENCER panel to the right, and folds it in: an
+/// arrow the way it goes, and a dot while Seq is on.
+fn sequencer_button(
+    ui: &egui::Ui,
+    strip: Rect,
+    s: f32,
+    params: &SemlaParams,
+    editor_ui: &mut EditorUi,
+) {
+    let size = Vec2::new(SEQUENCER_BUTTON_WIDTH, SEQUENCER_BUTTON_HEIGHT) * s;
+    let rect = Rect::from_min_size(
+        Pos2::new(strip.right() - size.x, strip.center().y - size.y / 2.0),
+        size,
+    );
+    let unfolded = params.state.sequencer_panel();
+    let id = "sequencer-panel";
+    if crate::widgets::text_button(ui, s, id, rect, t().sequencer_button, unfolded, true) {
+        fold_sequencer(params, editor_ui, !unfolded);
     }
+    // The arrow on the panel's side while it is in, on the other while it is out; the dot opposite.
+    let side = if unfolded { -1.0 } else { 1.0 };
+    let at = |x: f32, y: f32| rect.center() + Vec2::new(side * x, y) * s;
+    let colour = if unfolded { BACKGROUND } else { TEXT };
+    ui.painter().add(Shape::convex_polygon(
+        vec![at(19.0, -3.5), at(24.0, 0.0), at(19.0, 3.5)],
+        colour,
+        Stroke::NONE,
+    ));
+    if params.seq_on.value() {
+        let colour = if unfolded { BACKGROUND } else { BLUE };
+        ui.painter()
+            .circle_filled(at(-21.5, 0.0), SEQUENCER_DOT * s, colour);
+    }
+    crate::help::tip_at(ui, rect, id, t().sequencer_button_tip);
+}
+
+/// Unfold the SEQUENCER panel or fold it in, and ask for the window's new size. (It is drawn so when
+/// the window has it: [`follow_size`].)
+fn fold_sequencer(params: &SemlaParams, editor_ui: &mut EditorUi, unfolded: bool) {
+    params.state.set_sequencer_panel(unfolded);
+    // (Unfolded in a window the host didn't make wider: folded in, it is as wide as it should be.)
+    if std::mem::take(&mut editor_ui.squeezed) && !unfolded {
+        return;
+    }
+    let size = size_with(params.editor_state.size(), unfolded);
+    params.editor_state.set_requested_size(size);
+    editor_ui.asked = Some(size);
+}
+
+/// The scale of a window of this size, with the sequencer unfolded or not.
+fn scale_of(size: Vec2, sequencer: bool) -> f32 {
+    let width = WIDTH as f32 + if sequencer { UNFOLDED_WIDTH } else { 0.0 };
+    (size.x / width).min(size.y / HEIGHT as f32)
+}
+
+/// The window's size after the sequencer is unfolded (or folded in) in one of `size`: the same height
+/// and scale, so nothing else moves. Unfolded and folded in again it is exactly what it was.
+fn size_with((width, height): (u32, u32), unfolded: bool) -> (u32, u32) {
+    let panel = |width: u32, sequencer| {
+        let size = Vec2::new(width as f32, height as f32);
+        (UNFOLDED_WIDTH * scale_of(size, sequencer)).round() as u32
+    };
+    if unfolded {
+        return (width + panel(width, false), height);
+    }
+    // (The one that unfolds to this, where rounding would miss it by a pixel.)
+    let near = width.saturating_sub(panel(width, true));
+    let width = (near.saturating_sub(2)..=near + 2)
+        .find(|&folded| folded + panel(folded, false) == width)
+        .unwrap_or(near);
+    (width, height)
+}
+
+/// At the start of each frame, in a window that is `actual` large: the sequencer is drawn unfolded or
+/// not as it should be, once the window has the size for it. And a size that came another way than by
+/// the window itself, with a project or preset loaded while it is open, is asked for here (nih-plug
+/// asks the host, but the window inside the host's stays as it was).
+fn follow_size(params: &SemlaParams, editor_ui: &mut EditorUi, actual: Vec2) {
+    let state = &params.editor_state;
+    let size = state.size();
+    let close = |a: u32, b: f32| (a as f32 - b).abs() <= 1.0;
+    let there = close(size.0, actual.x) && close(size.1, actual.y);
+    if size != editor_ui.size {
+        editor_ui.size = size;
+        editor_ui.waited = 0;
+    }
+    if !there {
+        editor_ui.waited += 1;
+        match editor_ui.waited {
+            SIZE_FRAMES => state.set_requested_size(size),
+            // The host says no: it is the size it is.
+            GIVE_UP_FRAMES.. => {
+                let actual = EguiState::from_size(actual.x.round() as u32, actual.y.round() as u32);
+                if let Some(actual) = Arc::into_inner(actual) {
+                    PersistentField::set(state, actual);
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    if let Some(asked) = editor_ui.asked.take() {
+        editor_ui.squeezed = params.state.sequencer_panel() && asked != size;
+    }
+    editor_ui.sequencer = params.state.sequencer_panel();
 }
 
 /// "?" and EN / SV at the right of `strip`.
 fn language_buttons(ui: &egui::Ui, strip: Rect, s: f32) {
     let (width, height) = (LANGUAGE_BUTTON_WIDTH * s, LANGUAGE_BUTTON_HEIGHT * s);
-    let mut x = strip.right() - PANEL_PADDING * s - 2.0 * width - BUTTON_GAP * s;
+    let mut x = strip.right() - 2.0 * width - BUTTON_GAP * s;
     let y = strip.center().y - height / 2.0;
     let help = Rect::from_min_size(
         Pos2::new(x - HELP_BUTTON_GAP * s - height, y),
@@ -1350,6 +1475,14 @@ mod tests {
         Vec2::new(WIDTH as f32, HEIGHT as f32)
     }
 
+    /// The window's size at scale 1.
+    pub(super) fn size_for(sequencer: bool) -> (u32, u32) {
+        match sequencer {
+            true => size_with((WIDTH, HEIGHT), true),
+            false => (WIDTH, HEIGHT),
+        }
+    }
+
     /// A scope with a 110 Hz saw through the engine (OTA, Drive +6 dB, 2×), as the plugin would
     /// fill it.
     fn playing_scope(cutoff: f64, resonance: f64) -> Scope {
@@ -1401,7 +1534,8 @@ mod tests {
         i18n::set_lang(lang);
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts());
-        let size = Vec2::new(MIN_WIDTH, MIN_HEIGHT);
+        let size = min_size(sequencer);
+        params.state.set_sequencer_panel(sequencer);
         let mut editor_ui = EditorUi {
             sequencer,
             ..EditorUi::default()
@@ -1459,19 +1593,21 @@ mod tests {
             ..SemlaParams::default()
         };
         let params = [SemlaParams::default(), ota_at_1x(), noisy, wide];
-        // Each with the scope, and the default and the widest also with the sequencer unfolded.
-        for (scope, params, sequencer) in [
-            (Scope::default(), &params[0], false),
-            (playing_scope(2000.0, 0.9), &params[0], false),
-            (Scope::default(), &params[1], false),
-            (Scope::default(), &params[2], false),
-            (Scope::default(), &params[3], false),
-            (Scope::default(), &params[0], true),
-            (Scope::default(), &params[3], true),
-        ] {
+        // Each with the sequencer folded in, and unfolded.
+        let shown = [
+            (Scope::default(), &params[0]),
+            (playing_scope(2000.0, 0.9), &params[0]),
+            (Scope::default(), &params[1]),
+            (Scope::default(), &params[2]),
+            (Scope::default(), &params[3]),
+        ];
+        for (scope, params, sequencer) in shown
+            .iter()
+            .flat_map(|(scope, params)| [(scope, params, false), (scope, params, true)])
+        {
             for lang in Lang::ALL {
                 for kind in Kind::ALL {
-                    let texts = texts_at_smallest_size_with(lang, kind, &scope, params, sequencer);
+                    let texts = texts_at_smallest_size_with(lang, kind, scope, params, sequencer);
                     assert!(texts.len() >= 17, "{lang:?}: only {} texts", texts.len());
                     // Each text inside its room (a button, a label's space).
                     for text in &texts {
@@ -1501,7 +1637,10 @@ mod tests {
                     // Everything inside the window.
                     for (text, rect) in &boxes {
                         assert!(
-                            rect.max.x <= MIN_WIDTH + 0.5 && rect.max.y <= MIN_HEIGHT + 0.5,
+                            rect.min.x >= -0.5
+                                && rect.min.y >= -0.5
+                                && rect.max.x <= min_size(sequencer).x + 0.5
+                                && rect.max.y <= MIN_HEIGHT + 0.5,
                             "{lang:?}: {text:?} outside the window: {rect:?}",
                         );
                     }
@@ -1759,7 +1898,7 @@ mod tests {
             click(&ctx, &params, &scope, Id::new("legato"));
             let legato = taken();
             match trigger {
-                TriggerParam::Note => assert_eq!(legato, [("Legato".to_owned(), 1.0)]),
+                TriggerParam::Note => assert_eq!(legato, [("Env Legato".to_owned(), 1.0)]),
                 _ => assert_eq!(legato, []),
             }
             click(&ctx, &params, &scope, Id::new(("note priority", 1)));
@@ -1767,6 +1906,11 @@ mod tests {
             let name = || "Note Priority".to_owned();
             match trigger {
                 TriggerParam::Note => assert_eq!(taken(), [(name(), 0.5), (name(), 1.0)]),
+                _ => assert_eq!(taken(), []),
+            }
+            click(&ctx, &params, &scope, Id::new(("glide mode", 1)));
+            match trigger {
+                TriggerParam::Note => assert_eq!(taken(), [("Glide Mode".to_owned(), 1.0)]),
                 _ => assert_eq!(taken(), []),
             }
         }
@@ -1920,7 +2064,8 @@ mod tests {
     /// a 110 Hz saw through the low-pass at 800 Hz (400 Hz, the envelope an octave up), resonance 0.8,
     /// OTA, Drive +6 dB, 2×; and `target/manual/sequencer.ppm`, with the sequencer unfolded and
     /// playing step 7. Run `cargo test render_manual_images -- --ignored`, then make PNGs with
-    /// `python3 tools/ppm_to_png.py target/manual/NAME.ppm docs/images/NAME.png 0 0 860 560 1`.
+    /// `python3 tools/ppm_to_png.py target/manual/NAME.ppm docs/images/NAME.png 0 0 WIDTH 560 1`
+    /// (860 wide; 1296 with the sequencer).
     #[test]
     #[ignore]
     fn render_manual_images() {
@@ -1976,10 +2121,12 @@ mod tests {
             sequencer,
             ..EditorUi::default()
         };
+        params.state.set_sequencer_panel(sequencer);
+        let (width, height) = size_for(sequencer);
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/manual")
             .join(format!("{name}.ppm"));
-        crate::preview::render(WIDTH, HEIGHT, visuals(), fonts(), &path, |ui| {
+        crate::preview::render(width, height, visuals(), fonts(), &path, |ui| {
             draw_editor(ui, params, &scope, live, &setter, KIND, &mut editor_ui)
         });
     }

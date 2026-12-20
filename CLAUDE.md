@@ -48,6 +48,7 @@ python3 tests/state_compat.py target/bundled/Semla.clap
 python3 tests/note_input.py target/bundled/Semla.clap
 python3 tests/vintage.py target/bundled/Semla.clap
 python3 tests/sequencer.py target/bundled/Semla.clap
+python3 tests/window.py target/bundled/Semla.clap   # opens a window; its docs: how to keep it off the screen
 cp -r target/bundled/Semla.clap ~/.clap/
 ```
 
@@ -60,7 +61,7 @@ Pictures for the README and the manual:
 ```
 cargo test render_manual_images -- --ignored
 python3 tools/ppm_to_png.py target/manual/overview.ppm docs/images/overview.png 0 0 860 560 1
-python3 tools/ppm_to_png.py target/manual/sequencer.ppm docs/images/sequencer.png 0 0 860 560 1
+python3 tools/ppm_to_png.py target/manual/sequencer.ppm docs/images/sequencer.png 0 0 1296 560 1
 ```
 
 ## A version

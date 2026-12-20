@@ -96,9 +96,10 @@ def main():
           play(plugin, 512, [], **still) == silent)
 
     # Keytrack alone: D held, A added above it and let go of again.
-    def tracked(events, priority="last", glide=0.0):
+    def tracked(events, priority="last", glide=0.0, mode="always"):
         return play(plugin, 512, events, env_amount={"f32": 0.0}, keytrack={"f32": 1.0},
-                    note_priority={"string": priority}, glide={"f32": glide})
+                    note_priority={"string": priority}, glide={"f32": glide},
+                    glide_mode={"string": mode})
 
     d = (700, note_on(62, 0.8))
     both = [d, (5000, note_on(69, 0.8)), (9000, note_off(69))]
@@ -116,6 +117,11 @@ def main():
     check("Glide gives the same samples in blocks of 37",
           play(plugin, 37, both, env_amount={"f32": 0.0}, keytrack={"f32": 1.0},
                glide={"f32": 0.05}) == gliding)
+    check("Glide Mode Legato glides as Always between overlapping notes",
+          tracked(both, glide=0.05, mode="legato") == gliding)
+    apart = [d, (4000, note_off(62)), (5000, note_on(69, 0.8)), (9000, note_off(69))]
+    check("and goes at once, as Glide 0, after a pause",
+          tracked(apart, glide=0.05, mode="legato") == tracked(apart) != tracked(apart, glide=0.05))
     sys.exit(1 if failures else 0)
 
 

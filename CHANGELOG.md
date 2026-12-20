@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0 – Unreleased
+
+- Glide Mode: Always (as before: every new note glides) or Legato: Keytrack glides only while another note
+  is held, also back to it; a note after a pause is there at once, without a click.
+- The envelope's Legato is now called Env Legato, to tell the two apart. It is the same parameter: projects
+  and automation keep it.
+- The sequencer is a panel of its own that unfolds to the right with the button SEQ, in place of the tabs: the
+  window gets wider (1296 × 560 instead of 860 × 560), and the response and the scope are always there.
+  Whether it is unfolded is saved with the project and presets; older projects open with it folded in.
+- The window asks the host for the size it is getting, not the one it had (a fault in nih_plug_egui, see
+  `vendor/README.md`), and follows when a preset with another size is loaded while it is open.
+- Projects saved with 0.8 and before open with Always, and sound the same, bit for bit.
+- `measure`: `--glide-mode`, and `-` for a pause among the notes of `--note`.
+
 ## 0.8.0 – Unreleased
 
 - Note Priority: which of the notes held Keytrack follows, the last (as before), the lowest or the

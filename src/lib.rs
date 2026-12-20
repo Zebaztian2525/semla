@@ -49,7 +49,7 @@ pub mod vintage;
 mod widgets;
 
 use engine::{Engine, Model, Settings};
-use envelope::{Priority, Trigger};
+use envelope::{GlideMode, Priority, Trigger};
 use kind::KIND;
 use live::Live;
 use noise::NoiseMode;
@@ -203,6 +203,28 @@ impl PriorityParam {
     }
 }
 
+/// When Keytrack glides, as a parameter.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlideModeParam {
+    #[id = "always"]
+    #[name = "Always"]
+    Always,
+    #[id = "legato"]
+    #[name = "Legato"]
+    Legato,
+}
+
+impl GlideModeParam {
+    pub const ALL: [GlideModeParam; 2] = [GlideModeParam::Always, GlideModeParam::Legato];
+
+    pub fn mode(self) -> GlideMode {
+        match self {
+            GlideModeParam::Always => GlideMode::Always,
+            GlideModeParam::Legato => GlideMode::Legato,
+        }
+    }
+}
+
 /// How long the sequencer's steps are, as a parameter.
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateParam {
@@ -316,11 +338,15 @@ pub struct SemlaParams {
     pub note_priority: EnumParam<PriorityParam>,
     #[id = "glide"]
     pub glide: FloatParam,
+    /// Whether every new note glides, or only overlapping ones. (Not the envelope's `env_legato`.)
+    #[id = "glide_mode"]
+    pub glide_mode: EnumParam<GlideModeParam>,
     #[id = "env_trigger"]
     pub env_trigger: EnumParam<TriggerParam>,
     /// The level that counts as a hit, with the trigger Audio.
     #[id = "env_threshold"]
     pub env_threshold: FloatParam,
+    /// Overlapping notes don't start the envelope again. (Named "Legato" before Glide Mode came.)
     #[id = "env_legato"]
     pub env_legato: BoolParam,
 
@@ -389,9 +415,10 @@ impl Default for SemlaParams {
             keytrack: percent_param("Keytrack", 0.0),
             note_priority: EnumParam::new("Note Priority", PriorityParam::Last),
             glide: glide_param(0.0),
+            glide_mode: EnumParam::new("Glide Mode", GlideModeParam::Always),
             env_trigger: EnumParam::new("Trigger", TriggerParam::Note),
             env_threshold: decibel_param("Threshold", DEFAULT_THRESHOLD, -60.0, 0.0),
-            env_legato: BoolParam::new("Legato", false),
+            env_legato: BoolParam::new("Env Legato", false),
             vintage: percent_param("Vintage", 0.0),
             seq_on: BoolParam::new("Seq On", false),
             seq_rate: EnumParam::new("Seq Rate", RateParam::Sixteenth),
@@ -688,6 +715,7 @@ impl SemlaParams {
             keytrack: self.keytrack.value() as f64,
             priority: self.note_priority.value().priority(),
             glide: self.glide.value() as f64,
+            glide_mode: self.glide_mode.value().mode(),
             trigger: self.env_trigger.value().trigger(),
             threshold_db: self.env_threshold.value() as f64,
             legato: self.env_legato.value(),
@@ -1070,6 +1098,20 @@ mod tests {
             PriorityParam::ALL.map(|p| p.priority()),
             [Priority::Last, Priority::Low, Priority::High]
         );
+        assert_eq!(envelope.glide_mode, GlideMode::Always);
+        assert_eq!(
+            GlideModeParam::ALL.map(|m| m.mode()),
+            [GlideMode::Always, GlideMode::Legato]
+        );
+        // The two legatos tell themselves apart by name; the envelope's keeps its id.
+        let names: Vec<_> = params
+            .param_map()
+            .into_iter()
+            .filter(|(id, ..)| id == "env_legato" || id == "glide_mode")
+            .map(|(id, param, _)| (id, unsafe { param.name() }.to_owned()))
+            .collect();
+        assert!(names.contains(&("env_legato".into(), "Env Legato".into())));
+        assert!(names.contains(&("glide_mode".into(), "Glide Mode".into())));
         let shown = [0.0, 0.5, 1.0].map(|x| params.glide.normalized_value_to_string(x, true));
         assert_eq!(shown, ["0 ms", "62 ms", "1000 ms"]);
         for i in 0..=10 {

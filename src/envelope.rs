@@ -53,6 +53,16 @@ pub enum Priority {
     High,
 }
 
+/// When Keytrack glides to a new note. (Nothing to do with [`Settings::legato`], which is the
+/// envelope's.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlideMode {
+    /// From whatever note came before, also one let go of.
+    Always,
+    /// Only while another note is held; a note after a pause is there at once.
+    Legato,
+}
+
 /// The envelope's settings. Times in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
@@ -72,6 +82,7 @@ pub struct Settings {
     pub priority: Priority,
     /// The time the keytrack takes to a new note (until a hundredth of the way is left): 0–1 s.
     pub glide: f64,
+    pub glide_mode: GlideMode,
     pub trigger: Trigger,
     pub threshold_db: f64,
     /// Overlapping notes don't start the envelope again.
@@ -91,6 +102,7 @@ impl Default for Settings {
             keytrack: 0.0,
             priority: Priority::Last,
             glide: 0.0,
+            glide_mode: GlideMode::Always,
             trigger: Trigger::Note,
             threshold_db: -24.0,
             legato: false,
@@ -485,6 +497,9 @@ pub struct Modulator {
     key: u8,
     /// A note has been played since the last reset: there is one to glide from.
     played: bool,
+    /// At the next frame a phrase starts: its first note came with none held. (Those of a chord that
+    /// come on the same frame are first too.)
+    phrase_starts: bool,
     amount: Ramp,
     /// The velocity's part of the amount; the keytrack in octaves, where it is going; the knob (0
     /// without the trigger Note), and how far the glide is behind, which it scales.
@@ -506,6 +521,7 @@ impl Modulator {
             velocity: 1.0,
             key: KEYTRACK_CENTRE,
             played: false,
+            phrase_starts: false,
             amount: Ramp::new(steps(AMOUNT_SECONDS), settings.amount),
             depth: Ramp::new(steps(NOTE_SECONDS), 1.0),
             track: Ramp::new(steps(NOTE_SECONDS), 0.0),
@@ -529,12 +545,23 @@ impl Modulator {
     }
 
     /// Keytrack follows the note the priority picks of those held: over Glide, or (at 0, and for the
-    /// first note there is) in 1 ms. With none held it stays where it is.
+    /// first note there is, and with Glide Mode Legato for the first of a phrase) in 1 ms. With none
+    /// held it stays where it is.
     fn follow(&mut self) {
         let Some((_, key)) = self.notes.pick(self.settings.priority) else {
             return;
         };
-        let first = !std::mem::replace(&mut self.played, true);
+        let mut first = !std::mem::replace(&mut self.played, true);
+        if self.settings.glide_mode == GlideMode::Legato && self.phrase_starts {
+            first = true;
+            // What is left of an earlier glide goes in that 1 ms, too.
+            if self.glide.behind != 0.0 {
+                let here = self.track.value() + self.keytrack.value() * self.glide.behind;
+                self.track.jump(here);
+                self.track.set(self.track_wanted());
+                self.glide.start(0.0);
+            }
+        }
         if key == self.key {
             return;
         }
@@ -582,6 +609,7 @@ impl Modulator {
         self.velocity = 1.0;
         self.key = KEYTRACK_CENTRE;
         self.played = false;
+        self.phrase_starts = false;
         self.amount.jump(self.settings.amount);
         self.depth.jump(self.depth_wanted());
         self.track.jump(self.track_wanted());
@@ -613,6 +641,7 @@ impl Modulator {
         }
         let overlaps = self.notes.top().is_some();
         self.notes.press(key);
+        self.phrase_starts |= !overlaps;
         self.follow();
         if self.settings.trigger == Trigger::Note && !(self.settings.legato && overlaps) {
             self.start(velocity);
@@ -659,6 +688,7 @@ impl Modulator {
     /// The next frame at the host's rate (`input`: the sound, before Drive).
     #[inline]
     pub fn advance(&mut self, input: [f64; 2]) {
+        self.phrase_starts = false;
         if self.settings.trigger == Trigger::Audio {
             match self.detector.next(input) {
                 Some(true) => self.start(1.0),

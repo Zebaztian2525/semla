@@ -1,4 +1,4 @@
-//! The SEQUENCER panel, in place of RESPONSE and SCOPE while it is unfolded: Seq and the Rate, the
+//! The SEQUENCER panel, to the right of everything else while it is unfolded: Seq and the Rate, the
 //! knobs, and the grid of 16 steps with its three rows, Gate, Cutoff and Mode.
 //!
 //! The grid works as in the author's own sequencer Drumany (MIT, the same author): a press on a gate

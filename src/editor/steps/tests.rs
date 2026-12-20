@@ -1,4 +1,4 @@
-use super::super::tests::{at_rest, frame_with, full};
+use super::super::tests::{at_rest, frame_with, size_for};
 use super::super::*;
 use super::{clear, octaves_at, randomize, Row};
 use crate::i18n::t;
@@ -12,6 +12,7 @@ struct Window {
     scope: Scope,
     editor_ui: EditorUi,
     time: f64,
+    size: (u32, u32),
 }
 
 impl Window {
@@ -27,9 +28,11 @@ impl Window {
                 ..EditorUi::default()
             },
             time: 0.0,
+            size: size_for(true),
         };
+        window.params.state.set_sequencer_panel(true);
         window.frame(vec![]);
-        window.frame(vec![]);
+        window.resize(window.size);
         window
     }
 
@@ -40,11 +43,23 @@ impl Window {
             &self.params,
             &self.scope,
             KIND,
-            full(),
+            Vec2::new(self.size.0 as f32, self.size.1 as f32),
             (events, self.time),
             at_rest(),
             &mut self.editor_ui,
         );
+    }
+
+    /// The host has made the window this size.
+    fn resize(&mut self, size: (u32, u32)) {
+        self.size = size;
+        let state = Arc::into_inner(EguiState::from_size(size.0, size.1)).unwrap();
+        PersistentField::set(&self.params.editor_state, state);
+        let actual = Vec2::new(size.0 as f32, size.1 as f32);
+        follow_size(&self.params, &mut self.editor_ui, actual);
+        // (Two: egui remembers what was in the frame before.)
+        self.frame(vec![]);
+        self.frame(vec![]);
     }
 
     fn rect(&self, id: Id) -> Rect {
@@ -205,13 +220,10 @@ fn clear_and_random_change_their_own_row() {
     assert_eq!(pattern.get(), empty);
 }
 
-/// The tabs fold the sequencer out and in, with the filter and the envelope where they were; Seq and
-/// the Rate set their parameters, and every control has its tip.
+/// Seq and the Rate set their parameters, and every control has its tip.
 #[test]
-fn the_tabs_unfold_the_sequencer() {
+fn seq_and_the_rate_set_their_parameters() {
     let mut window = Window::new(SemlaParams::default());
-    let cutoff = window.rect(Id::new(("knob", "Cutoff")));
-    let attack = window.rect(Id::new(("knob", "Attack")));
     crate::preview::SET.with(|set| set.borrow_mut().clear());
     window.click(Id::new("seq-on"));
     window.click(Id::new(("seq-rate", 0)));
@@ -244,18 +256,99 @@ fn the_tabs_unfold_the_sequencer() {
             window.rect(Id::new(("help", (id, row))));
         }
     }
-    window.click(Id::new(("tab", 0)));
-    assert!(!window.editor_ui.sequencer);
-    window.frame(vec![]);
-    assert!(window
-        .ctx
-        .read_response(Id::new(("help", "scope")))
-        .is_some());
-    assert!(window.ctx.read_response(Id::new("seq-on")).is_none());
-    assert_eq!(window.rect(Id::new(("knob", "Cutoff"))), cutoff);
-    assert_eq!(window.rect(Id::new(("knob", "Attack"))), attack);
-    window.click(Id::new(("tab", 1)));
+}
+
+/// The button folds the sequencer in and out and asks for the window's size, with everything else
+/// where it was, the response and the scope too; it shows that Seq is on either way; and it sets no
+/// parameter.
+#[test]
+fn the_button_folds_the_sequencer() {
+    let params = SemlaParams {
+        seq_on: BoolParam::new("Seq On", true),
+        ..SemlaParams::default()
+    };
+    let mut window = Window::new(params);
+    crate::preview::SET.with(|set| set.borrow_mut().clear());
+    let others = [
+        Id::new(("knob", "Cutoff")),
+        Id::new(("knob", "Attack")),
+        Id::new(("help", "scope")),
+        Id::new(("help", "response")),
+        Id::new("sequencer-panel"),
+        Id::new(("language", "SV")),
+    ];
+    let places = |window: &Window| others.map(|id| window.rect(id));
+    let before = places(&window);
+    let right = before.iter().map(|rect| rect.right()).fold(0.0, f32::max);
+    assert!(right <= 860.0 - 12.0 && window.row("Gate").left() > 860.0);
+
+    window.click(Id::new("sequencer-panel"));
+    assert!(!window.params.state.sequencer_panel());
+    assert_eq!(window.editor_ui.asked, Some((860, 560)));
+    // (Drawn so when the window has the size.)
     assert!(window.editor_ui.sequencer);
+    window.resize((860, 560));
+    assert!(!window.editor_ui.sequencer && window.ctx.read_response(Id::new("seq-on")).is_none());
+    assert_eq!(places(&window), before);
+
+    window.click(Id::new("sequencer-panel"));
+    assert_eq!(window.editor_ui.asked, Some((1296, 560)));
+    window.resize((1296, 560));
+    assert!(window.editor_ui.sequencer);
+    assert_eq!(places(&window), before);
+    assert!(crate::preview::SET.with(|set| set.borrow().is_empty()));
+}
+
+/// Folded out and in, the window is the size it was, to the pixel, at any size and shape; and the rest
+/// keeps its scale.
+#[test]
+fn the_window_gets_its_size_back() {
+    for width in (645..2600).step_by(7) {
+        for height in (420..1700).step_by(13) {
+            let wide = size_with((width, height), true);
+            let size = |(w, h): (u32, u32)| Vec2::new(w as f32, h as f32);
+            let scales =
+                [((width, height), false), (wide, true)].map(|(w, on)| scale_of(size(w), on));
+            assert!((scales[0] - scales[1]).abs() < 0.001, "{width} × {height}");
+            assert_eq!(size_with(wide, false), (width, height));
+        }
+    }
+    assert_eq!(size_with((860, 560), true), (1296, 560));
+    assert_eq!(size_with((645, 420), true), (972, 420));
+}
+
+/// A host that says no: everything is drawn smaller, inside the window it is; folded in again, the
+/// window isn't asked to shrink. And a size a preset brings is asked for, once.
+#[test]
+fn a_host_that_says_no_gets_a_smaller_picture() {
+    let params = SemlaParams::default();
+    let mut ui = EditorUi::default();
+    let actual = Vec2::new(860.0, 560.0);
+    follow_size(&params, &mut ui, actual);
+    fold_sequencer(&params, &mut ui, true);
+    // (The size stays.)
+    follow_size(&params, &mut ui, actual);
+    assert!(ui.sequencer && ui.squeezed);
+    assert!((scale_of(actual, true) - 860.0 / 1296.0).abs() < 1e-6);
+    fold_sequencer(&params, &mut ui, false);
+    assert_eq!(ui.asked, None);
+    follow_size(&params, &mut ui, actual);
+    assert!(!ui.sequencer && !ui.squeezed);
+
+    // A preset with it unfolded, in a window that never gets its size.
+    let set = |size: (u32, u32)| {
+        let size = Arc::into_inner(EguiState::from_size(size.0, size.1)).unwrap();
+        PersistentField::set(&params.editor_state, size);
+    };
+    set((1296, 560));
+    params.state.set_sequencer_panel(true);
+    for _ in 0..GIVE_UP_FRAMES {
+        assert!(!ui.sequencer);
+        follow_size(&params, &mut ui, actual);
+    }
+    assert_eq!(params.editor_state.size(), (860, 560));
+    follow_size(&params, &mut ui, actual);
+    assert!(ui.sequencer);
 }
 
 /// The rows that do nothing now say so in their tips: the gates without the trigger Seq, Mode with

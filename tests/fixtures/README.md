@@ -64,5 +64,10 @@ Keytrack 100 %, Legato), and seq-4x (the trigger Seq, Length 11, Mix). They keep
 Note Priority Last and Glide 0, and must sound as they did, also with `--notes` and `--play` (with `OLD` a
 build of 85a4e31).
 
+`state-version9-*.json` were saved by Semla 0.8.0 itself (state version 9, built from commit b3e8d63):
+ota-low-glide (Note Priority Low, Glide 250 ms, a pattern playing), clean-legato-glide (at 1x, Last, Glide 62.5
+ms, the envelope's Legato), and seq-high-4x (the trigger Seq, High, Glide 500 ms). They keep it all and get Glide
+Mode Always, and must sound as they did, also with `--notes` and `--play` (with `OLD` a build of b3e8d63).
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.

@@ -108,8 +108,7 @@ pub struct Text {
     pub envelope_panel: &'static str,
     pub sequencer_panel: &'static str,
     /// What is beside the filter.
-    pub scope_tab: &'static str,
-    pub sequencer_tab: &'static str,
+    pub sequencer_button: &'static str,
     /// The kinds of plugin, at the top left.
     pub effect: &'static str,
     pub instrument: &'static str,
@@ -127,6 +126,9 @@ pub struct Text {
     /// Which of the notes held Keytrack follows, with its caption.
     pub note_priority: &'static str,
     pub priorities: [&'static str; 3],
+    /// When Keytrack glides, with its caption.
+    pub glide_mode: &'static str,
+    pub glide_modes: [&'static str; 2],
     /// The button that makes it another analog unit (a new seed for Vintage).
     pub new_unit: &'static str,
     /// The sequencer's switch, and the buttons of each row.
@@ -171,6 +173,7 @@ pub struct Text {
     pub keytrack_tip: &'static str,
     pub glide_tip: &'static str,
     pub priority_tip: &'static str,
+    pub glide_mode_tip: &'static str,
     pub trigger_tip: &'static str,
     pub threshold_tip: &'static str,
     pub legato_tip: &'static str,
@@ -178,8 +181,7 @@ pub struct Text {
     pub only_note_tip: &'static str,
     pub only_audio_tip: &'static str,
     pub envelope_tip: &'static str,
-    pub scope_tab_tip: &'static str,
-    pub sequencer_tab_tip: &'static str,
+    pub sequencer_button_tip: &'static str,
     pub seq_on_tip: &'static str,
     pub seq_rate_tip: &'static str,
     pub seq_length_tip: &'static str,
@@ -212,8 +214,7 @@ pub static EN: Text = Text {
     response_panel: "RESPONSE",
     envelope_panel: "ENVELOPE",
     sequencer_panel: "SEQUENCER",
-    scope_tab: "Scope",
-    sequencer_tab: "Sequencer",
+    sequencer_button: "SEQ",
     effect: "Audio effect",
     instrument: "Instrument",
     note_fx: "Note effect",
@@ -223,9 +224,11 @@ pub static EN: Text = Text {
     noise_modes: ["Follow", "Free"],
     trigger: "Trigger",
     triggers: ["Note", "Audio", "Seq"],
-    legato: "Legato",
+    legato: "Env Legato",
     note_priority: "Note Priority",
     priorities: ["Last", "Low", "High"],
+    glide_mode: "Glide",
+    glide_modes: ["Always", "Legato"],
     new_unit: "New unit",
     seq_on: "Seq",
     clear_row: "Clear",
@@ -300,6 +303,9 @@ pub static EN: Text = Text {
                    the cutoff. It follows one note at a time: see Note Priority. Double-click: 0 %.",
     glide_tip: "How long Keytrack takes to glide to a new note, 0 to 1000 ms, whatever the \
                 interval is. 0: at once. The envelope isn't affected. Double-click: 0.",
+    glide_mode_tip: "When Keytrack glides. Always: to every new note. Legato: only while another \
+                     note is held, also back to it when you let one go; a note after a pause is \
+                     there at once. What starts the envelope is Env Legato's, not this.",
     priority_tip: "Which note Keytrack follows when several are held: the last one played, the \
                    lowest or the highest. Low keeps the cutoff still when you play a chord over a \
                    held bass note. What starts the envelope is the same for all.",
@@ -308,16 +314,15 @@ pub static EN: Text = Text {
                   Seq: the sequencer's Gate row.",
     threshold_tip: "The level that starts the envelope, −60 to 0 dBFS. It is let go when the \
                     sound has fallen 6 dB under it. Double-click: −24 dB.",
-    legato_tip: "On: a note played while another is held doesn't start the envelope again. Off: \
-                 every note does.",
+    legato_tip: "The envelope's legato. On: a note played while another is held doesn't start the \
+                 envelope again. Off: every note does. (Keytrack's glide has its own: Glide, \
+                 Legato.)",
     only_note_tip: "Only with the trigger Note: hits in the sound and the sequencer's steps have no \
                     pitch or velocity, and don't overlap.",
     only_audio_tip: "Only with the trigger Audio.",
     envelope_tip: "The envelope's shape. The dot is where it is now. Each part is as wide as its \
                    knob is turned up, not to a common time scale.",
-    scope_tab_tip: "The filter's frequency response, and the scope.",
-    sequencer_tab_tip: "The step sequencer, in place of the response and the scope. The dot: \
-                        Seq is on, and it plays whichever is shown.",
+    sequencer_button_tip: "Unfold the step sequencer to the right of the window, or fold it in; the window gets wider or narrower. It plays just the same folded in. The dot: Seq is on.",
     seq_on_tip: "The sequencer on or off. It plays only while the host does, in time with the \
                  song: from anywhere in it, the step is the one that belongs there. Off, it \
                  does nothing to the sound.",
@@ -369,8 +374,7 @@ pub static SV: Text = Text {
     response_panel: "FREKVENSSVAR",
     envelope_panel: "ENVELOPE",
     sequencer_panel: "SEQUENCER",
-    scope_tab: "Skop",
-    sequencer_tab: "Sequencer",
+    sequencer_button: "SEQ",
     effect: "Ljudeffekt",
     instrument: "Instrument",
     note_fx: "Noteffekt",
@@ -380,9 +384,11 @@ pub static SV: Text = Text {
     noise_modes: ["Följ", "Fritt"],
     trigger: "Trigger",
     triggers: ["Not", "Ljud", "Seq"],
-    legato: "Legato",
+    legato: "Env Legato",
     note_priority: "Notprioritet",
     priorities: ["Sist", "Låg", "Hög"],
+    glide_mode: "Glide",
+    glide_modes: ["Alltid", "Legato"],
     new_unit: "Nytt exemplar",
     seq_on: "Seq",
     clear_row: "Rensa",
@@ -461,6 +467,9 @@ pub static SV: Text = Text {
                    Dubbelklick: 0 %.",
     glide_tip: "Hur lång tid Keytrack tar på sig att glida till en ny not, 0 till 1000 ms, hur \
                 stort intervallet än är. 0: genast. Envelopet påverkas inte. Dubbelklick: 0.",
+    glide_mode_tip: "När Keytrack glider. Alltid: till varje ny not. Legato: bara medan en annan \
+                     not hålls, också tillbaka till den när du släpper en; en not efter en paus \
+                     är där genast. Vad som startar envelopet styr Env Legato, inte det här.",
     priority_tip: "Vilken not Keytrack följer när flera hålls: den senast spelade, den lägsta \
                    eller den högsta. Låg håller brytfrekvensen stilla när du spelar ett ackord \
                    över en hållen baston. Vad som startar envelopet är detsamma för alla.",
@@ -470,16 +479,15 @@ pub static SV: Text = Text {
     threshold_tip:
         "Nivån som startar envelopet, −60 till 0 dBFS. Det släpps när ljudet har fallit \
                     6 dB under den. Dubbelklick: −24 dB.",
-    legato_tip: "På: en not som spelas medan en annan hålls startar inte om envelopet. Av: varje \
-                 not gör det.",
+    legato_tip: "Envelopets legato. På: en not som spelas medan en annan hålls startar inte om \
+                 envelopet. Av: varje not gör det. (Keytracks glidning har sin egen: Glide, \
+                 Legato.)",
     only_note_tip: "Bara med triggern Not: slag i ljudet och sequencerns steg har ingen \
                     tonhöjd eller anslagsstyrka, och överlappar inte.",
     only_audio_tip: "Bara med triggern Ljud.",
     envelope_tip: "Envelopets form. Pricken är var det är just nu. Varje del är så bred som dess \
                    ratt är uppvriden, inte i en gemensam tidsskala.",
-    scope_tab_tip: "Filtrets frekvenssvar, och skopet.",
-    sequencer_tab_tip: "Step-sequencern, i stället för frekvenssvaret och skopet. Pricken: Seq \
-                        är på, och den spelar vilket som än visas.",
+    sequencer_button_tip: "Fäll ut step-sequencern till höger i fönstret, eller fäll in den; fönstret blir bredare eller smalare. Den spelar likadant infälld. Pricken: Seq är på.",
     seq_on_tip: "Sequencern av eller på. Den går bara när värden spelar, i takt med låten: var \
                  man än startar är det steget som hör dit. Av gör den inget med ljudet.",
     seq_rate_tip: "Hur långt ett steg är, som notvärde (T: triol). Stegen räknas från låtens \
