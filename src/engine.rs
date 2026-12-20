@@ -28,8 +28,8 @@
 //!   as the envelope is. Off, or with the host stopped, nothing is changed.
 //! - **Low Cut** ([`crate::low_cut`]): a plain high-pass of 12 dB after the filter, at its rate. At 20 Hz
 //!   the signal goes past it untouched.
-//! - **Tone** ([`crate::tone`]): a low-pass of 12 or 24 dB after that. At 20 kHz the
-//!   signal goes past it untouched.
+//! - **Tone** ([`crate::tone`]): a low-pass after that, of 12 or 24 dB without resonance, or a resonant
+//!   ladder ([`crate::ladder`]). At 20 kHz the signal goes past it untouched.
 //! - **The protection** ([`protect`]): a soft limit that leaves everything up to +6 dBFS alone and
 //!   rounds off what is above, so that nothing over [`CEILING`] (+9 dBFS) can come out, whatever
 //!   the resonance does.
@@ -50,7 +50,7 @@ use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
 use crate::oversampling::{Factor, Oversampler};
 use crate::sequencer::{self, Rows, Sequencer, Transport};
-use crate::tone::{self, Slope, Tone};
+use crate::tone::{self, Slope, Tone, ToneModel};
 use crate::vintage::{self, Offsets, Vintage};
 
 /// The ranges of Drive and Output, in dB.
@@ -114,6 +114,10 @@ pub struct Settings {
     /// Tone in Hz, [`tone::MIN_TONE`] to [`tone::OPEN`] (there: no filter at all), and how steep.
     pub tone: f64,
     pub slope: Slope,
+    /// Which low-pass Tone is; and Ladder's Tone Res and Bass Comp, 0–1. (The slope is Clean's.)
+    pub tone_model: ToneModel,
+    pub tone_res: f64,
+    pub bass_comp: f64,
 }
 
 impl Default for Settings {
@@ -137,6 +141,9 @@ impl Default for Settings {
             low_cut: low_cut::OPEN,
             tone: tone::OPEN,
             slope: Slope::Db12,
+            tone_model: ToneModel::Clean,
+            tone_res: 0.0,
+            bass_comp: 0.0,
         }
     }
 }
@@ -651,6 +658,11 @@ impl Engine {
     /// The factor chosen (the filter may run faster: [`effective_factor`]).
     pub fn chosen_factor(&self) -> Factor {
         self.chosen
+    }
+
+    /// What it is set to.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     /// The delay the oversampling adds, in samples at the host's rate.

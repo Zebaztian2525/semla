@@ -10,7 +10,8 @@
 //! - times Low Cut's high-pass ([`crate::low_cut`]), unless it is open: s² / (s² + √2·s + 1) at its own
 //!   corner;
 //! - times Tone's low-pass ([`crate::tone`]), unless it is open: 1 / (s² + √2·s + 1) at its own corner, or
-//!   at 24 dB the square of it with the corner [`tone::TWO_STAGES`] times higher;
+//!   at 24 dB the square of it with the corner [`tone::TWO_STAGES`] times higher; or with its Ladder
+//!   ([`crate::ladder`]) (1 + c·k) / ((1 + s)⁴ + k), k the feedback of Tone Res and c Bass Comp;
 //! - R = 1 − resonance, held at each model's least damping (Clean 0.02, OTA 0.005).
 //!
 //! With Mix under 1 the dry signal is added, `(1 − Mix) + Mix·H`: it is delayed as the wet one, so
@@ -24,7 +25,7 @@ use crate::engine::{Model, CLEAN_MIN_DAMPING};
 use crate::filter::{mode_weights, MAX_CUTOFF_RATIO};
 use crate::low_cut;
 use crate::ota;
-use crate::tone::{self, Slope};
+use crate::tone::{self, Slope, ToneModel};
 use rustfft::num_complex::Complex;
 use std::f64::consts::PI;
 
@@ -44,6 +45,10 @@ pub struct Curve {
     /// Tone in Hz ([`tone::OPEN`]: none), and how steep.
     pub tone: f64,
     pub slope: Slope,
+    /// Tone's model, and its Ladder's Tone Res and Bass Comp, 0–1.
+    pub tone_model: ToneModel,
+    pub tone_res: f64,
+    pub bass_comp: f64,
     /// The rate the filter runs at: the sample rate times the oversampling.
     pub rate: f64,
 }
@@ -94,6 +99,11 @@ impl Curve {
             let s = Complex::new(0.0, w);
             (s * s + 2.0 * tone::DAMPING * s + 1.0).inv()
         };
+        if self.tone_model == ToneModel::Ladder {
+            let w = (PI * hz / self.rate).tan() / tone::corner(self.tone, self.rate, 1.0);
+            let k = tone::feedback(self.tone_res);
+            return (1.0 + self.bass_comp * k) / (Complex::new(1.0, w).powu(4) + k);
+        }
         match self.slope {
             Slope::Db12 => stage(1.0),
             Slope::Db24 => stage(tone::TWO_STAGES).powu(2),

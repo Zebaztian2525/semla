@@ -4,11 +4,13 @@
 2. [The window](#2-the-window)
 3. [Getting started: listen to this](#3-getting-started-listen-to-this)
    - [Warm notch pad](#warm-notch-pad)
+   - [Vintage Band](#vintage-band)
    - [Legato glide (test and sound)](#legato-glide-test-and-sound)
 4. [Parameters](#4-parameters)
    - [Upgrading old projects and presets](#upgrading-old-projects-and-presets)
    - [Low Cut](#low-cut)
    - [Tone and Slope](#tone-and-slope)
+   - [Tone's Ladder](#tones-ladder)
    - [Noise](#noise)
    - [Vintage](#vintage)
    - [Bitwig presets and Vintage](#bitwig-presets-and-vintage)
@@ -54,13 +56,14 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)). H
   language) and **SEQ ▸**, which unfolds the SEQUENCER panel (below). A dot on the button says that the sequencer is on
   (Seq), also while the panel is folded in.
 - **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
-  under Mode, **Low Cut**, and **Tone** with its slope (**12 dB / 24 dB**) under it; below them **Drive**,
+  under Mode, **Low Cut**, and **Tone** with **Tone Res** and **Bass Comp**, and under those Tone's model (**Clean /
+  Ladder**) and slope (**12 dB / 24 dB**): what the model doesn't use is dimmed; below them **Drive**,
   **Noise** with **Follow / Free** under it,
   **Character**, **Vintage** (with the button **New unit** under it), **Mix** and **Output**; the **Model**: **Clean**
   or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×** (1× only for Clean: in OTA it
   is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
-  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Low Cut, Tone, Slope, Mix, the model
+  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Low Cut, Tone with its model, Slope, Tone Res and Bass Comp, Mix, the model
   and the oversampling, and redrawn as they change (Noise is not in it). It follows the cutoff as
   the envelope, Keytrack, Vintage and the sequencer move it (the mean of left and right). It is the theory, which the tests check against the
   filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
@@ -179,7 +182,7 @@ pad, rich in overtones (sawtooths):
 
 - OTA, Cutoff about 800 Hz, Resonance about 0.5, BP off
 - **Mode about 0.3**: the hollow color, between low-pass and notch
-- **Tone 3–6 kHz**, Slope 12 dB
+- **Tone 3–6 kHz**, its model Clean, Slope 12 dB
 - **Low Cut 100–200 Hz**, when there is a bass in the song too
 - Vintage 30–50 %, if you like, and Bitwig's LFO slowly on Cutoff, or a little on Mode
 
@@ -207,6 +210,43 @@ position of Mode gives the dip without it. Tone, after the mix, takes care of th
 
 The RESPONSE panel shows it as you turn. Low Cut and Tone stand still when the envelope or the sequencer moves the cutoff; keep Tone
 well above the dip, or the two run together into an ordinary low-pass.
+
+### Vintage Band
+
+A narrow, living band with the weight of an old synthesizer: the SEM-style filter first, and a resonant ladder after it.
+Semla after a raw sound with many overtones (a sawtooth or two):
+
+- OTA, **Resonance about 0.4**, BP off
+- **Mode about 0.25**: between low-pass and notch
+- **Tone about 750 Hz**, its model **Ladder**
+- **Tone Res to taste**: start at 0.7
+- **Bass Comp 0 %**: the bass falls away by itself as Tone Res goes up, so Low Cut isn't needed (leave it at 20 Hz)
+- Cutoff about 1 kHz to begin with, and the envelope on it: Env Amount +1 to +2 oct
+
+**Turn Tone Res up slowly** and listen to two things. A second peak grows at 750 Hz, and the bass sinks under it. What is left
+is a band round the peak, although no filter here is a band-pass:
+
+| Mode 0.25, Cutoff 1 kHz, Resonance 0.4, Tone 750 Hz | 50 Hz | 100 Hz | 300 Hz | 500 Hz | 700 Hz | 1 kHz | 2 kHz | 4 kHz |
+|---|---|---|---|---|---|---|---|---|
+| Clean, 12 dB | 0 dB | 0 dB | −0.3 dB | −1.6 dB | −4.7 dB | −13.8 dB | −28.8 dB | −36.2 dB |
+| Ladder, Tone Res 0 | −0.1 dB | −0.3 dB | −2.8 dB | −7.2 dB | −13.2 dB | −25.4 dB | −48.1 dB | −66.0 dB |
+| Ladder, Tone Res 0.7 | −11.5 dB | −11.4 dB | −10.1 dB | −6.7 dB | −0.9 dB | −22.6 dB | −48.1 dB | −66.0 dB |
+| Ladder, Tone Res 0.9 | −13.1 dB | −13.0 dB | −12.0 dB | −9.0 dB | +3.9 dB | −21.8 dB | −48.2 dB | −66.0 dB |
+| Ladder, Tone Res 0.9, Bass Comp 100 % | 0 dB | +0.1 dB | +1.2 dB | +4.2 dB | +17.1 dB | −8.6 dB | −35.0 dB | −52.8 dB |
+
+**Two peaks.** Semla now has two resonances: the filter's own, at Cutoff, and the ladder's, at Tone. The first one moves with the
+envelope, Keytrack, Vintage and the sequencer; the second one stands still. At Resonance 0.4 the first is only a
+soft shoulder, and you hear it as movement under the ladder's peak. Over about 0.5 it is a peak of its own: then let the
+envelope sweep it through Tone, and the sound opens up where the two meet. (Two peaks on the same frequency add up: turn Tone
+Res down if it gets too much.)
+
+**This replaces a vintage low-pass after Semla.** If you have put one there (a 24 dB ladder in another plugin) for life and
+for its thinner bass, take it out: Tone's Ladder does the same two things. It runs inside Semla's oversampling, is drawn in
+the RESPONSE panel with the rest, and is saved in the same preset. Leave it out or in, but not both, or the treble falls by 48 dB
+per octave.
+
+**Too thin in a song without a bass line?** Bass Comp puts the bass back, a little at a time. The output gets louder with it:
+take it down with Output.
 
 ### Legato glide (test and sound)
 
@@ -250,8 +290,11 @@ Oversampling, see below). Which modulator for what: see
 | **Mode** | 0–1 (default 0, LP) | Low-pass (0, shown LP), notch (0.5, Notch), high-pass (1, HP), and everything between: see [Mode and BP](#mode-and-bp). Glides per sample over 1 ms, so an LFO on it doesn't click. |
 | **BP** | off / on (default off) | The band-pass; Mode is ignored while it is on. Switching crossfades over 20 ms. |
 | **Low Cut** | 20 Hz–1 kHz (default 20 Hz), logarithmic | A plain high-pass after the filter, 12 dB per octave: see [Low Cut](#low-cut). At 20 Hz it isn't there at all. Glides over 20 ms, evenly in pitch. |
-| **Tone** | 200 Hz–20 kHz (default 20 kHz), logarithmic | A gentle low-pass after the filter: see [Tone and Slope](#tone-and-slope). At 20 kHz it isn't there at all. Glides over 20 ms, evenly in pitch. |
-| **Slope** | 12 dB, 24 dB (default 12 dB) | How steeply Tone falls, per octave. A change fades over 20 ms. |
+| **Tone** | 200 Hz–20 kHz (default 20 kHz), logarithmic | A low-pass after the filter: see [Tone and Slope](#tone-and-slope). In Clean it is 3 dB down there; in Ladder that is where its resonance peak is. At 20 kHz it isn't there at all. Glides over 20 ms, evenly in pitch. |
+| **Slope** | 12 dB, 24 dB (default 12 dB) | How steeply Tone falls, per octave. A change fades over 20 ms. Only Clean: Ladder is always 24 dB. |
+| **Tone Model** | Clean, Ladder (default Clean) | Which low-pass Tone is: a gentle one without resonance, or a resonant one after old synthesizers: see [Tone's Ladder](#tones-ladder). A change crossfades over 20 ms. |
+| **Tone Res** | 0–1 (default 0) | Ladder's resonance: a peak at Tone. At 1 just under where it would ring by itself. Only Ladder. Glides over 20 ms. |
+| **Bass Comp** | 0–100 % (default 0 %) | How much of the bass that Tone Res takes is put back: 0 % none, as in the real ones, 100 % all. Only Ladder. Glides over 20 ms. |
 | **Model** | Clean, OTA (default OTA) | Which filter: see [The filter](#6-the-filter-two-models). A change hands the filter's state over and crossfades over 20 ms. |
 | **Drive** | 0 to +24 dB (default 0) | Level into the filter, taken off again after it: more saturation, not more volume. Glides over 20 ms. |
 | **Character** | 1–3 (default 2), logarithmic | How soon the OTA model saturates (its OTAs' linear range): lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. (2 chosen by listening: 1.5–2.6 sounded best.) |
@@ -308,6 +351,7 @@ Older projects open as they sounded, bit for bit:
   Legato, but is the same parameter: its value and its automation are kept.
   The sequencer panel is folded in.
 - Every project from before 0.10 gets Low Cut 20 Hz, Tone 20 kHz and 12 dB, which is exactly what it did: there neither of them is there.
+- Every project from before 0.11 gets Tone Model Clean, Tone Res 0 and Bass Comp 0 %, which is exactly what it did.
 - Every project from before 0.10.1 keeps Keytrack, Note Priority and Glide to the trigger Note, as it was: with Audio and
   Seq they are dimmed there and do nothing, also when it is saved again (and so in a preset saved by an older
   Semla). To change it: [Upgrading old projects and presets](#upgrading-old-projects-and-presets).
@@ -357,7 +401,8 @@ With Mix below 100 % the dry signal keeps its bass: Low Cut is only in the wet o
 
 ### Tone and Slope
 
-A second low-pass, a simple one, after the filter and its Mode / BP mix, and only in the wet signal. It takes the
+A second low-pass after the filter and its Mode / BP mix, and only in the wet signal. It comes in two models, **Clean** and
+**Ladder** ([below](#tones-ladder)). This is Clean, the simple one, which a new instance has. It takes the
 sharpness off the top, without a color of its own: no resonance and no bump, only a fall that starts softly and is
 3 dB down at **Tone**, whichever **Slope** you choose. 12 dB per octave is the softer one, 24 dB the darker.
 
@@ -370,6 +415,31 @@ sharpness off the top, without a color of its own: no resonance and no bump, onl
   the sequencer. So it can hold the top down while the filter sweeps under it.
 
 What it is good for: [Warm notch pad](#warm-notch-pad), and to round off a high-pass, a loud Noise or a hard Drive.
+
+### Tone's Ladder
+
+Choose **Ladder** under Tone, and Tone is another filter: a resonant low-pass after the transistor ladder that many old
+synthesizers are built round. It falls 24 dB per octave (the slope buttons are dimmed), rings at its own frequency, and
+saturates softly. Semla then has two filters with character in a row, and **two resonance peaks**: the SEM-style
+filter's at **Cutoff** (Resonance) and the ladder's at **Tone** (Tone Res).
+
+- **Tone Res** raises the second peak, from none (0) to just under where the ladder would ring by itself (1). It rings for long
+  at 1, but always dies out, and the saturation holds the peak down when the sound is loud.
+- **Tone** is where that peak is (within 1 % from Tone Res 0.98; a lower resonance has its peak a little lower, 3 % at 0.9).
+  It is not where the sound is 3 dB down, as in Clean: **with Tone Res at 0 Ladder is 12 dB down at Tone**, and 3 dB down
+  already at 0.44 × Tone. So a change from Clean to Ladder gets darker at the same knob; turn Tone up about twice as high for the
+  same brightness.
+- **The bass sinks as Tone Res goes up.** A ladder's resonance comes from feeding its output back upside down, and
+  that takes the bass down too: by 9.5 dB at Tone Res 0.5 and by 13.9 dB at 1. That is why old ladder basses get thin when they sing. It
+  is a fault that became a sound: pads and bands leave room for the bass line without a Low Cut.
+- **Bass Comp** puts it back. At 0 % it is the real ladder; at 100 % the bass stands still however Tone Res is turned, and the
+  peak rises over it instead (so it gets louder: up to 14 dB more of it). Between, as much as you like.
+- **It saturates mildly**, a little more than Clean and at lower frequencies too: with Tone Res at 0 a sine a tenth of Tone gets
+  0.6 % distortion at −6 dBFS and 2.3 % at 0 dBFS. Drive and Character don't change that.
+- **At 20 kHz it isn't there at all**, as in Clean: then neither the model, Tone Res nor Bass Comp does anything.
+- Nothing but its knobs moves it (and your host's automation and modulators), as in Clean.
+
+What it is good for: [Vintage Band](#vintage-band).
 
 ### Noise
 
@@ -828,7 +898,8 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
    row takes the knob's place there.
    **Low Cut** comes next, at the same high rate: a plain high-pass that doesn't saturate; at 20 Hz it is a straight wire.
    Then **Tone**: one OTA low-pass (12 dB) or two in a row (24 dB), as the OTA core below
-   but without resonance, and with Drive taken off before it and put back after. At 20 kHz it is a straight wire.
+   but without resonance; or, with the model Ladder, four one-pole stages in a row with the last one fed back to the first.
+   Drive is taken off before it and put back after. At 20 kHz it is a straight wire.
 6. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
    filters delay the sound by **0, 69 or 76 samples** (1×, 2×, 4×) at the host's sample rate,
    the same at every frequency; Semla tells the host, which compensates.
@@ -955,6 +1026,9 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--lowcut` | 20–1000 Hz (20: none) | 20 |
 | `--tone` | 200–20000 Hz (20000: none) | 20000 |
 | `--slope` | `12`, `24` | `12` |
+| `--tone-model` | `clean`, `ladder` | `clean` |
+| `--tone-res` | 0–1 | 0 |
+| `--bass-comp` | 0–100 % | 0 |
 | `--mix` | 0–100 % | 100 |
 | `--noise` | 0–100 % | 0 |
 | `--noise-mode` | `follow`, `free` | `follow` |
@@ -1081,9 +1155,13 @@ play with more or less overlap.
 **Left and right sound different.** That is Vintage; at 0 % they are the same. If they are too far
 apart for you, press New unit until they aren't, or turn it down.
 
-**Slope does nothing.** Tone is at 20 kHz, where it isn't there. Turn it down.
+**Slope, Ladder or Tone Res does nothing.** Tone is at 20 kHz, where it isn't there. Turn it down.
 
-**The sound is thin although Mode is at LP.** Low Cut is turned up: double-click it.
+**Slope is dimmed.** Tone's model is Ladder, which always falls by 24 dB. **Tone Res and Bass Comp are dimmed** with Clean:
+choose Ladder.
+
+**The sound is thin although Mode is at LP.** Low Cut is turned up: double-click it. Or Tone's Ladder has much Tone Res:
+turn Bass Comp up.
 
 **The sound is dull although Cutoff is high.** Tone is turned down: double-click it.
 
@@ -1105,10 +1183,11 @@ changes; set it before playing. The same at 1× when switching between Clean and
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Tone Res 0, Bass Comp 0 %, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
 | New unit | Click | Another unit for Vintage (other differences and drift; can't be undone) |
 | BP | Click | Band-pass on / off |
-| 12 dB / 24 dB | Click | How steeply Tone falls |
+| Clean / Ladder (under Tone) | Click | Which low-pass Tone is: gentle, or resonant |
+| 12 dB / 24 dB | Click | How steeply Tone falls (only Clean) |
 | Follow / Free | Click | The noise follows the input, or is constant |
 | SEQ ▸ / ◂ SEQ | Click | Unfold the sequencer to the right, or fold it in |
 | Seq (in SEQUENCER) | Click | The sequencer on / off |
@@ -1122,7 +1201,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 | Follow notes in all modes (only in old projects and presets) | Click | Keytrack, Note Priority and Glide with every trigger; then the button is gone (can't be undone: save afterwards) |
 | Glide: Always / Legato | Click | Every note glides, or only overlapping ones |
 | Last / Low / High | Click | Which of the held notes Keytrack follows |
-| Clean / OTA | Click | The model |
+| Clean / OTA (under Model) | Click | The filter's model |
 | 1× / 2× / 4× | Click | The oversampling (and the delay); 1× only in Clean |
 | **?** | Click | Help tips on / off |
 | **EN / SV** | Click | Language |
@@ -1131,7 +1210,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 
 ## Appendix: Technical reference (for DSP developers)
 
-Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/low_cut.rs`, `src/tone.rs`, `src/engine.rs`,
+Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/low_cut.rs`, `src/tone.rs`, `src/ladder.rs`, `src/engine.rs`,
 `src/noise.rs`, `src/envelope.rs`, `src/vintage.rs`, `src/sequencer.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
 rate the filter runs at (the host's rate × 1, 2 or 4), *x* the filter's input sample, *s₁*, *s₂*
 the band-pass and low-pass integrator states.
@@ -1321,7 +1400,8 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 |------|------|-------|-------|
 | Cutoff | 20 ms (`CUTOFF_SMOOTHING_SECONDS`) | equal ratios per sample (log Hz), g recomputed each sample | filter rate |
 | Low Cut, Tone | 20 ms (as the cutoff) | equal ratios per sample (log Hz) | filter rate |
-| Low Cut to and from 20 Hz; Tone to and from 20 kHz; Slope | 20 ms (`FADE_SECONDS`) | smoothstep (A.12) | filter rate |
+| Tone Res (as k), Bass Comp | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | filter rate |
+| Low Cut to and from 20 Hz; Tone to and from 20 kHz; Slope; Tone Model | 20 ms (`FADE_SECONDS`) | smoothstep (A.12) | filter rate |
 | Drive, Output | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear in dB | host rate |
 | Mix | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | host rate |
 | Env Amount | 20 ms | linear in octaves | host rate |
@@ -1357,7 +1437,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (214 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (229 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -1447,19 +1527,30 @@ current build.
 | `the_glide_takes_its_time` | 63.2 % and 99 % of the way, Glide 5 ms–1 s, 1–48 semitones, Keytrack 40 and 100 %, 44.1, 48 and 96 kHz; the end | T/4.605 and T, ±2 %; exactly the note | to the sample; exact |
 | `the_glide_never_jumps` | 4000 notes close together, some after pauses, Glide 0–1 s, both modes, the knob, Glide and the trigger changing | never faster than the range in 1 ms | passes |
 | `the_glide_doesnt_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) while notes go two octaves up and down, Glide 0, 1, 5, 50, 1000 ms, vs the same with jumps | 12 dB under; < −50 dBFS | ≤ −95 dBFS (−58 to −61 with jumps); Legato's notes after a pause ≤ −95, within 0.1 dB of Glide 0 |
-| `with_low_cut_and_tone_open_it_is_0_9_exactly` | Low Cut 20 Hz, Tone 20 kHz, either Slope, vs 0.9's `process`: both models, 1×/2×/4×, every setting, notes, gates and transport at random; also after both have been in use | bit-identical | bit-identical |
+| `with_low_cut_and_tone_open_it_is_0_9_exactly` | Low Cut 20 Hz, Tone 20 kHz, either Slope and model, vs 0.9's `process`: both models, 1×/2×/4×, every setting, notes, gates and transport at random; also after both have been in use | bit-identical | bit-identical |
 | `it_is_3_db_down_at_low_cut_and_falls_12_db_per_octave` | Low Cut alone, 21 Hz–1 kHz, at 44.1, 96 and 192 kHz: at Low Cut; above it; the slope from 1/20 to 1/10 of it | −3 ± 0.1 dB; never over 0.001 dB; 12 ± 0.1 dB/oct | −3.01 dB; passes |
 | `it_is_linear` | Low Cut, 100 times the input | 100 times the output (10⁻⁹) | passes |
 | `low_cut_doesnt_click` | As `tone_doesnt_click` below: Low Cut thrown 20 Hz ↔ 1 kHz and 30 Hz ↔ 1 kHz, and swept over its range at 5 Hz | 12 dB under; < −50 dBFS | ≤ −77 dBFS (−22 to −28 without) |
 | `it_is_3_db_down_at_tone_and_as_steep_as_it_says` | Tone alone, 200 Hz–19 kHz, both slopes, at 44.1, 96 and 192 kHz: at Tone; below it; the slope from 8 to 16 × Tone | −3 ± 0.1 dB; never over 0.001 dB; 12, 24 ± 0.2 dB/oct | −3.01 dB; passes; 12.05–12.09, 24.10–24.17 |
-| `the_curve_with_low_cut_and_tone_is_what_the_engine_does` | Low Cut 20 Hz–1 kHz, Tone 800 Hz–19.9 kHz, both slopes, both models, 1×/2×/4×, with Mode, BP and Mix: the curve vs the engine and vs `measure`'s response | ±0.1 dB | 0.0004 dB |
+| `the_curve_with_low_cut_and_tone_is_what_the_engine_does` | Low Cut 20 Hz–1 kHz, Tone 800 Hz–19.9 kHz, both slopes, both models, 1×/2×/4×, and Ladder at Tone Res 0.5 and 1 with Bass Comp, with Mode, BP and Mix: the curve vs the engine and vs `measure`'s response | ±0.1 dB | 0.0004 dB |
 | `the_saturation_is_mild` | Tone's THD at −18 / −6 / 0 dBFS, a sine at Tone; at a tenth of it | as A.12 | 12 dB: 0.018 / 0.263 / 0.844 %, 24 dB: 0.015 / 0.223 / 0.727 %; ≤ 0.012 % |
 | `drive_doesnt_change_it` | Tone with the signal and Drive 16 times up | bit-identical, 16 times up | bit-identical |
 | `it_is_solved_at_every_sample` | White noise up to +12 dBFS at 2×, 0 dBFS at 1×, Tone to 19.9 kHz | \|F\| < 10⁻⁹ | 1.1·10⁻¹⁴ |
 | `only_their_own_knobs_move_low_cut_and_tone` | The engine with both vs without them and then the two alone, while the envelope, Keytrack, Vintage and the sequencer work | identical | identical |
 | `tone_doesnt_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) while Tone is thrown 200 Hz ↔ 20 kHz and 300 Hz ↔ 15 kHz, swept over its range at 5 Hz, and Slope switched, vs the same without the glides and fades | 12 dB under; < −50 dBFS | ≤ −92 dBFS (−23 to −30 without) |
+| `clean_is_0_10s_tone_exactly` | Tone with the model Clean vs 0.10.1's `Tone::process`: Tone and Slope thrown about, Tone Res and Bass Comp at random, at 48, 96 and 192 kHz | bit-identical | bit-identical |
+| `it_is_the_analytic_ladder` | Ladder alone, small signals, vs A.13's H written out stage by stage: Tone 200 Hz–19.9 kHz, Tone Res 0–1, Bass Comp 0 and 70 %, at 44.1, 96 and 192 kHz, from 20 Hz to 3 × Tone | ±0.1 dB | 0.000006 dB |
+| `the_peak_is_at_tone` | Where the peak is, Tone 200 Hz–12 kHz, the same rates; the level at Tone and 0.435 × Tone at Tone Res 0 | ±1 % at Tone Res 1 and 0.98; −12.04 and −3.01 ± 0.01 dB | 0.38 and 0.88 % (3.0 % at 0.9); passes |
+| `the_bass_falls_as_the_resonance_rises_unless_compensated` | The gain at 0 Hz, Tone Res 0–1 in tenths: Bass Comp 0, 50 and 100 %; 100 % also at 0 dBFS | 1/(1+k), (1+k/2)/(1+k), 1, ±0.1 dB | 10⁻⁹ dB |
+| `the_saturation_is_mild` (ladder) | THD at −60 to 0 dBFS at 0.1, 0.5 and 1 × Tone; the gain at Tone | < 2.5, 8.5, 1 %; the louder, the lower | as A.13 |
+| `it_is_solved_at_every_sample` (ladder) | White noise up to +24 dBFS at 88.2 and 192 kHz, +12 dBFS at 44.1 kHz, Tone to 20 kHz; the two ways of solving against each other | \|F\| < 10⁻⁹; the same | 4.9·10⁻¹⁰ (1.3·10⁻¹⁵ over 1×); 3·10⁻¹² apart; at most 21 steps |
+| `what_rings_dies_out` | Tone Res 1, rung at Tone from −60 to +40 dBFS, then silence: each tenth of a second vs the linear poles' decay; the states | at least as fast; then exactly 0; never subnormal | passes |
+| `ladder_is_the_ladder`, `the_models_fade_over_20_ms` | Tone with Ladder vs the ladder alone, either Slope, Drive 16 times up; a change of model | identical; 20 ms, and then only one runs | passes |
+| `ladder_doesnt_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) at Tone Res 0.9 while Tone, Tone Res, Bass Comp and the model are thrown, Tone and Tone Res swept at 5 Hz, and the model switched every 7 ms, vs the same without the glides and fades | 12 dB under; < −50 dBFS | ≤ −96 dBFS, hurried ≤ −81 (at least −38 without) |
+| `ladder_at_its_worst_stays_in_hand` | Tone Res 1, Resonance 1, Drive +24 dB, Output +12 dB, Vintage 100 %, the envelope and the sequencer, Tone at random and a hot input: both models, 1×/2×/4× | finite, ≤ C; then under half as much every second, to exactly 0; no subnormal samples | passes |
+| `tones_controls_follow_its_model` | The window: the model's buttons, what is dimmed in each model and its tips, the curve | as 4 says | passes |
 | `a_wild_low_cut_and_tone_stay_finite` | Low Cut, Tone and everything else at random, a hot input | finite, ≤ C; then exactly 0 | passes |
-| state tests (`state.rs`) | Migration to v12 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7, 0.8, 0.9 and 0.10.0 plugins (`tests/fixtures/`): `keytrack_note_only`; Low Cut 20 Hz; Tone 20 kHz, 12 dB; Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| state tests (`state.rs`) | Migration to v13 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10.0 and 0.10.1 plugins (`tests/fixtures/`): Tone Model Clean, Tone Res 0, Bass Comp 0; `keytrack_note_only`; Low Cut 20 Hz; Tone 20 kHz, 12 dB; Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
 | `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, each with the sequencer folded in and unfolded: 1× locked, the noise at 100 % and the envelope's longest texts | fits, all inside the window | passes |
 | `the_window_gets_its_size_back` | 27 000 window sizes, the sequencer unfolded and folded in | the same scale; the size it was, to the pixel | passes; exact |
 | `the_button_folds_the_sequencer`, `a_host_that_says_no_gets_a_smaller_picture` | The size asked for; a host that refuses | nothing else moves; drawn inside the window there is | passes |
@@ -1480,7 +1571,7 @@ Noise, with and without notes), also with other seeds at Vintage 0 %. Against th
 version 7) all 19 fixtures sound the same, bit for bit: without notes and with them, with the host
 saying nothing of its transport and playing (`--play`). Against the 0.7 build (state version 8) the same is
 true of all 22, against the 0.8 build (state version 9) of all 25, against the 0.9 build (state version 10)
-of all 28, and against the 0.10.0 build (state version 11) of all 31.
+of all 28, against the 0.10.0 build (state version 11) of all 31, and against the 0.10.1 build (state version 12) of all 34.
 
 `tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
 note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
@@ -1778,7 +1869,7 @@ nothing runs and the samples are 0.9's. On the way out of there the states start
 10⁻² of 1, and the output fades from x to hp over 20 ms, a smoothstep; on the way back it fades to x, and then it stops.
 Meanwhile its frequency glides as the cutoff does.
 
-**Tone** is in `src/tone.rs`. **One stage** is the OTA model's low-pass (A.3: two trapezoidal OTA integrators, the loop solved by Newton's method)
+**Tone** is in `src/tone.rs`; this is its model Clean, and Ladder is A.13. **One stage** is the OTA model's low-pass (A.3: two trapezoidal OTA integrators, the loop solved by Newton's method)
 with a fixed damping and headroom:
 
 ```
@@ -1823,9 +1914,85 @@ onto the filter's before Mix.
 **The parameters:** `low_cut` and `tone` are saved as log₁₀ of the frequency in Hz (1.30103 to 3, and 2.30103 to 4.30103), `slope` as `"12"` or `"24"`. A state
 of version 10 or older gets 1.30103, 4.30103 and `"12"`.
 
-### A.13 References
+### A.13 Tone's Ladder
+
+`src/ladder.rs`, run by `src/tone.rs` in Clean's place, at the filter's rate fs, per channel, D taken off before it and put
+on after as in A.12. Four one-pole stages after the transistor ladder, the last one's output fed back (Huovilainen; Zavalishin
+ch. 5–6). With T(v) = H·tanh(v/H), k the feedback and c = Bass Comp (0–1):
+
+```
+u   = x − k·T(y₄ − c·x)                      k = 3.95 · Tone Res (`MAX_FEEDBACK`)
+yᵢ' = ωc · (T(yᵢ₋₁) − T(yᵢ)),  i = 1…4,  y₀ = u       out = y₄
+```
+
+**Small signals** (T the identity), s = j·tan(π·f/fs)/g, which the RESPONSE panel draws:
+
+```
+H(s) = (1 + c·k) / ((1 + s)⁴ + k)            g = tan(π·T/fs), T = Tone held at 0.49·fs
+```
+
+**The frequency.** Tone is the *pole frequency* ωc: where each stage alone is −3.01 dB and 45° late. The four are then 180° late,
+so the inverted feedback adds, and the resonance is there: (1 + j)⁴ = −4, H = (1 + c·k)/(k − 4). What that means:
+
+- At Tone Res 0, H is −12.04 dB at Tone, and −3.01 dB at √(2^¼ − 1) = 0.435 × Tone. Clean is −3.01 dB at Tone.
+- The poles are s = −1 + k^¼·e^(±jπ/4) and two well damped ones. Their frequency is (k/4)^¼ × Tone: 0.997 at Tone Res 1, 0.992 at
+  0.98, 0.971 at 0.9, 0.838 at 0.5. The peak is about there.
+- At k = 4 the pair is on the imaginary axis and the ladder oscillates. k ≤ 3.95 leaves a damping of 0.0031·ωc: a peak of
+  1/(4 − k) = 20 (+26 dB), and a ring that falls by 60 dB in 1.75 s at 200 Hz and in 0.47 s at 750 Hz.
+
+**Bass Comp.** At 0 Hz H = (1 + c·k)/(1 + k): 1/(1 + k) at c = 0, down to −13.9 dB, and exactly 1 at c = 1. The input is
+subtracted *inside* the feedback's tanh, not added as gain before or after the filter: at c = 1 a slow signal has y₄ = x and feeds
+nothing back, so the bass stands still when it is loud too, and the resonance isn't driven harder by it. The peak is
+raised by the same 1 + c·k, up to 4.95 (+13.9 dB): +40 dB at the most, for small signals, about the OTA model's.
+
+**The saturation.** H = 2 (`ladder::HEADROOM`). In each stage the difference of two tanh, as in the transistor pairs: what is far below
+Tone has almost the same on both sides, so it bends less; what is near it is held by how fast the stage can go. The feedback's tanh
+limits what is fed back to k·H. Every slope is at most 1, so the loop's gain can only fall as the level rises: the peak is held down, and
+nothing loud can start an oscillation. THD of a sine, and the level at Tone:
+
+| Tone Res, Bass Comp | Level | a tenth of Tone | half of Tone | at Tone | its level there |
+|---|---|---|---|---|---|
+| 0, 0 % | −18 dBFS | 0.04 % | 0.03 % | 0.00 % | −12.05 dB |
+| | −6 dBFS | 0.56 % | 0.46 % | 0.05 % | −12.23 dB |
+| | 0 dBFS | 2.27 % | 1.64 % | 0.16 % | −12.76 dB |
+| 1, 0 % | −18 dBFS | 0.00 % | 0.01 % | 0.19 % | +5.99 dB |
+| | −6 dBFS | 0.02 % | 0.09 % | 0.41 % | −2.56 dB |
+| | 0 dBFS | 0.10 % | 0.36 % | 0.55 % | −7.23 dB |
+| 1, 100 % | −18 dBFS | 0.01 % | 0.16 % | 0.45 % | +9.84 dB |
+| | −6 dBFS | 0.16 % | 2.31 % | 0.67 % | −0.13 dB |
+| | 0 dBFS | 0.70 % | 7.79 % | 0.72 % | −5.71 dB |
+
+(For a small signal the level at Tone is +26 and +40 dB. At half of Tone with all of Bass Comp the third harmonic falls near the peak.)
+
+**The solver** (`Ladder::process`). Trapezoidal integrators (y = g·v + s, s ← 2y − s) give four equations in y₁…y₄, with no delay in
+the feedback:
+
+```
+Fᵢ = yᵢ + g·(T(yᵢ) − T(yᵢ₋₁)) − sᵢ = 0
+```
+
+- *Newton–Raphson* on all four at once, from the last sample's outputs. (The first step from there is the equations with each tanh
+  replaced by its tangent at the last operating point, A.3's first guess; for small signals the answer.) Fᵢ has only yᵢ and yᵢ₋₁ in
+  it, and F₁ also y₄, so a step needs no matrix: each change is written as p + q·Δy₄ down the row, and Δy₄ = p₄/(1 − q₄), q₄ ≤ 0.
+  Outputs are held to |yᵢ − sᵢ| ≤ 2·g·H, which the solution is inside. At most **8** steps (`MAX_ITERATIONS`), until
+  none moves more than 10⁻¹²·(1 + |y₄|); usually 3, and 4–5 when it is loud and high.
+- *Where that isn't enough* (1× only, Tone over about 15 kHz, loud: g is up to 7 there and the steps can jump between the ends of the tanh) the sample is
+  solved as one equation in y₄, R(y₄) = φ(y₄) − y₄, φ once round the loop with every stage solved on the way (`stage`: y + g·T(y) = r, Newton
+  from below, which never overshoots). φ only falls, so R' ≤ −1: one root, kept between two bounds by Newton's steps or, when they leave the bounds or don't
+  halve, by bisection; at most 60 (`MAX_HALVINGS`), in the tests never over 13.
+- No allocation. The states are flushed as in A.7, all eight numbers together.
+
+**Changes.** Tone glides as in Clean. k and c glide linearly for 20 ms. A change of model crossfades over 20 ms, a smoothstep; the one
+coming in starts at rest at the sound's present value (all four stages at x·(1 + c·k)/(1 + k)), both run meanwhile, and then only one.
+At 20 kHz nothing runs, whichever the model. An engine that has never had Ladder on runs 0.10.1's operations, and gives its samples.
+
+**The parameters:** `tone_model` is `"clean"` or `"ladder"`, `tone_res` and `bass_comp` are 0–1. A state of version 12 or older gets
+`"clean"`, 0 and 0.
+
+### A.14 References
 
 - Vadim Zavalishin, *The Art of VA Filter Design*, 2012: ch. 4–5 (TPT integrators, the ZDF
-  state-variable filter) and ch. 6 (nonlinear SVFs, saturators inside the integrators).
+  state-variable filter; the ladder) and ch. 6 (nonlinear SVFs, saturators inside the integrators; nonlinear ladders).
+- Antti Huovilainen, "Non-linear digital implementation of the Moog ladder filter", DAFx 2004 (the stages' tanh).
 - `@audio/filter-oberheim` 1.3.0, MIT licence (npm); the reference for the Clean model,
   `tests/reference/` generated by `tools/make_reference.mjs`. See `THIRD_PARTY_NOTICES.md`.

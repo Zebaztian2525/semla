@@ -1,7 +1,7 @@
 """The window in a host: the built plugin's real window, in an X11 window of a small CLAP host, with the
 sequencer panel unfolded and folded in. Checks the sizes the host is asked for, that the window inside
 gets them, and that the panel is drawn inside it. And that the button for an old project's Keytrack
-changes that in its saved state, and nothing else.
+changes that in its saved state, and nothing else; and that the buttons for Tone's model do.
 
 The clicks are sent to the plugin's window alone: the pointer isn't moved. The test shows a window for
 some seconds; to keep it off the screen, run it in a display of its own, for example
@@ -20,7 +20,8 @@ import sys
 import time
 
 from state_compat import (
-    Entry, Factory, GetExt, Host, IStream, OStream, PLUGIN_ID, PP, Read, Req, Version, Write,
+    Entry, Factory, Get, GetExt, Host, InEvents, IStream, OStream, OutEvents, PLUGIN_ID, PP, Push, Read,
+    Req, Size, Version, Write,
 )
 
 X = C.CDLL("libX11.so.6")
@@ -85,6 +86,12 @@ class State(C.Structure):
                 ("load", C.CFUNCTYPE(C.c_bool, PP, C.POINTER(IStream)))]
 
 
+class Params(C.Structure):
+    _fields_ = [(name, C.c_void_p) for name in
+                ("count", "get_info", "get_value", "value_to_text", "text_to_value")] + [
+        ("flush", C.CFUNCTYPE(None, PP, C.POINTER(InEvents), C.POINTER(OutEvents)))]
+
+
 class Session:
     """The plugin in a host with one window. `says_yes`: to every new size."""
 
@@ -111,6 +118,7 @@ class Session:
         extension = lambda name, kind: C.cast(
             self.plugin.contents.get_extension(self.plugin, name), C.POINTER(kind)).contents
         self.gui, self.state = extension(b"clap.gui", Gui), extension(b"clap.state", State)
+        self.params = extension(b"clap.params", Params)
 
     def request_resize(self, _host, width, height):
         # (On the window's own thread, as it comes; hosts look at the plugin's size then too.)
@@ -181,6 +189,16 @@ class Session:
         self.pointer("press", x, y)
         self.pointer("release", x, y, held=True)
         self.settle()
+
+    def set_by_clicks(self, *places):
+        """The parameters after clicks, which a host that isn't processing takes with a flush."""
+        for place in places:
+            self.click(*place)
+        none = InEvents(None, Size(lambda l: 0), Get(lambda l, i: None))
+        sink = OutEvents(None, Push(lambda l, e: True))
+        self.params.flush(self.plugin, C.byref(none), C.byref(sink))
+        self.settle()
+        return self.save()["params"]
 
     def picture(self):
         """What is in the host's window: rows of (r, g, b)."""
@@ -297,6 +315,19 @@ def main():
     session.load(after)
     session.settle()
     check("also when the project is opened again", not field(session.save())["keytrack_note_only"])
+    session.load(old)
+    session.settle()
+
+    # Tone's model: Ladder, with the slope's buttons off, and back.
+    before = session.save()["params"]
+    ladder = session.set_by_clicks((296, 191))
+    check("the button Ladder changes Tone's model, and nothing else",
+          ladder == {**before, "tone_model": {"string": "ladder"}}, ladder)
+    is_shown("with Ladder", (860, 560), False)
+    check("and the slope's buttons are off", session.set_by_clicks((383, 191)) == ladder)
+    check("back to Clean", session.set_by_clicks((248, 191)) == before)
+    check("where they are on again",
+          session.set_by_clicks((383, 191)) == {**before, "slope": {"string": "24"}})
     session.load(old)
     session.settle()
 

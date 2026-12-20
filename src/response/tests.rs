@@ -19,6 +19,9 @@ fn curve(model: Model, mode: f64, bp: bool) -> Curve {
         low_cut: crate::low_cut::OPEN,
         tone: crate::tone::OPEN,
         slope: crate::tone::Slope::Db12,
+        tone_model: crate::tone::ToneModel::Clean,
+        tone_res: 0.0,
+        bass_comp: 0.0,
     }
 }
 
@@ -95,6 +98,9 @@ fn the_filters_measure_as_the_curve() {
                         low_cut: crate::low_cut::OPEN,
                         tone: crate::tone::OPEN,
                         slope: crate::tone::Slope::Db12,
+                        tone_model: crate::tone::ToneModel::Clean,
+                        tone_res: 0.0,
+                        bass_comp: 0.0,
                     };
                     let frequencies = [
                         40.0, 140.0, 150.0, 160.0, 1000.0, 2400.0, 2500.0, 2600.0, 9000.0, 19_000.0,

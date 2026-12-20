@@ -57,8 +57,8 @@
 <polyline class="l" points="656,91 672,91" marker-end="url(#arrow)"/>
 <rect class="l" x="674" y="60" width="110" height="62" rx="6"/>
 <text x="729" y="79" text-anchor="middle" class="h">Low Cut, Tone</text>
-<text x="729" y="96" text-anchor="middle" class="s">HP 12 dB, LP 12 or</text>
-<text x="729" y="113" text-anchor="middle" class="s">24 dB; or neither</text>
+<text x="729" y="96" text-anchor="middle" class="s">HP 12 dB; LP clean</text>
+<text x="729" y="113" text-anchor="middle" class="s">or ladder; or neither</text>
 <polyline class="l" points="729,122 729,172 126,172 126,203" marker-end="url(#arrow)"/>
 <rect class="l" x="66" y="205" width="120" height="62" rx="6"/>
 <text x="126" y="223.5" text-anchor="middle" class="h">Oversampling</text>

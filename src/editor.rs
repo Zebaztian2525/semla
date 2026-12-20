@@ -25,7 +25,7 @@ use crate::theme::{
 };
 use crate::{
     GlideModeParam, ModelParam, NoiseModeParam, OversamplingParam, PriorityParam, SemlaParams,
-    SlopeParam, TriggerParam,
+    SlopeParam, ToneModelParam, TriggerParam,
 };
 use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
@@ -70,10 +70,11 @@ const BUTTON_GAP_IN_ROW: f32 = 6.0;
 const BP_WIDTH: f32 = 44.0;
 /// The noise's Follow and Free, in the same row under the Noise knob.
 const NOISE_MODE_WIDTH: f32 = 90.0;
-/// Tone's 12 and 24 dB, under its knob.
-const SLOPE_WIDTH: f32 = 82.0;
-/// The first row's knobs: each as wide as its name, or what is under it, needs.
-const FIRST_ROW: [f32; 5] = [74.0, 78.0, 72.0, 78.0, 88.0];
+/// Tone's two models and its 12 and 24 dB, in the same row under its three knobs.
+const TONE_MODEL_WIDTH: f32 = 92.0;
+const SLOPE_WIDTH: f32 = 78.0;
+/// The first row's knobs: each as wide as its name needs.
+const FIRST_ROW: [f32; 7] = [50.0, 58.0, 53.0, 51.0, 51.0, 52.0, 65.0];
 /// The second's, alike. (The buttons under Noise and Vintage are wider, and have room under the knobs beside.)
 const SECOND_ROW: [f32; 6] = [1.0; 6];
 const KNOB_TO_BP: f32 = 2.0;
@@ -306,8 +307,9 @@ pub(crate) fn draw_editor(
     );
 }
 
-/// The filter's knobs (Cutoff, Resonance, Mode), Low Cut and Tone in a row, the BP switch under Mode and the
-/// slope under Tone; under them Drive, Noise (Follow / Free under it), Character, Vintage (New unit under it), Mix
+/// The filter's knobs (Cutoff, Resonance, Mode), Low Cut and Tone's (Tone, Tone Res, Bass Comp) in a row,
+/// the BP switch under Mode, and Tone's model and slope under its knobs (what the model doesn't use is
+/// dimmed, and its tip says so); under them Drive, Noise (Follow / Free under it), Character, Vintage (New unit under it), Mix
 /// and Output;
 /// then the model and the oversampling, each under a caption. `live`: what moves the cutoff and Mode now.
 fn filter_controls(
@@ -339,6 +341,8 @@ fn filter_controls(
         })
     }
     let (first, columns) = (columns(room, FIRST_ROW), columns(room, SECOND_ROW));
+    let ladder = params.tone_model.value() == ToneModelParam::Ladder;
+    let only_ladder = |tip| if ladder { tip } else { t().only_ladder_tip };
     let knob_row = |ui: &mut egui::Ui,
                     top: f32,
                     columns: &[(f32, f32)],
@@ -359,7 +363,7 @@ fn filter_controls(
                     }
                     _ => None,
                 },
-                ..Look::default()
+                enabled: ladder || !matches!(name, "Tone Res" | "Bass Comp"),
             };
             param.draw(ui, rect, s, name, setter, look);
             crate::help::tip_at(ui, rect, name, tip);
@@ -375,6 +379,12 @@ fn filter_controls(
             ("Mode", &params.mode, t().mode_tip),
             ("Low Cut", &params.low_cut, t().low_cut_tip),
             ("Tone", &params.tone, t().tone_tip),
+            ("Tone Res", &params.tone_res, only_ladder(t().tone_res_tip)),
+            (
+                "Bass Comp",
+                &params.bass_comp,
+                only_ladder(t().bass_comp_tip),
+            ),
         ],
     );
     // BP under Mode, as on the original.
@@ -392,24 +402,48 @@ fn filter_controls(
         setter.end_set_parameter(&params.bp);
     }
     crate::help::tip_at(ui, bp, "bp", t().bp_tip);
-    // A row's button or buttons under a knob: Tone's slope here.
+    // A row's button or buttons under a knob.
     let under = |column: (f32, f32), row: f32, width: f32| {
         Rect::from_center_size(
             Pos2::new(column.0 + column.1 / 2.0, row),
             Vec2::new(width * s, BUTTON_HEIGHT * s),
         )
     };
+    // Tone's model and slope, under its knobs, the slope at the panel's edge.
+    let slope = bp
+        .with_max_x(room.right())
+        .with_min_x(room.right() - SLOPE_WIDTH * s);
+    let model = bp
+        .with_max_x(slope.left() - BUTTON_GAP_IN_ROW * s)
+        .with_min_x(slope.left() - (BUTTON_GAP_IN_ROW + TONE_MODEL_WIDTH) * s);
     choices(
         ui,
         s,
-        under(first[4], bp.center().y, SLOPE_WIDTH),
+        model,
+        "tone-model",
+        &ToneModelParam::ALL,
+        &t().tone_models,
+        &params.tone_model,
+        setter,
+        t().tone_model_tip,
+        None,
+    );
+    enabled_choices(
+        ui,
+        s,
+        slope,
         "slope",
         &SlopeParam::ALL,
         &t().slopes,
         &params.slope,
         setter,
-        t().slope_tip,
+        if ladder {
+            t().slope_ladder_tip
+        } else {
+            t().slope_tip
+        },
         None,
+        !ladder,
     );
     let second = bp.bottom() + BP_TO_KNOBS * s;
     knob_row(
@@ -838,6 +872,9 @@ fn curve_of(params: &SemlaParams, sample_rate: f32, live: Snapshot) -> Curve {
         low_cut: crate::low_cut_hz(params.low_cut.value()),
         tone: crate::tone_hz(params.tone.value()),
         slope: params.slope.value().slope(),
+        tone_model: params.tone_model.value().model(),
+        tone_res: params.tone_res.value() as f64,
+        bass_comp: params.bass_comp.value() as f64,
         rate: sample_rate as f64
             * effective_factor(
                 params.oversampling.value().factor(),
@@ -1652,7 +1689,15 @@ mod tests {
             seq_smooth: crate::percent_param("Seq Smooth", 1.0),
             ..SemlaParams::default()
         };
-        let params = [SemlaParams::default(), ota_at_1x(), noisy, wide];
+        // Tone's Ladder: its knobs on, at their longest, and the slope dimmed.
+        let ladder = SemlaParams {
+            tone: crate::tone_param(19_960.0),
+            tone_model: EnumParam::new("Tone Model", ToneModelParam::Ladder),
+            tone_res: crate::resonance_param("Tone Res", 0.88),
+            bass_comp: crate::percent_param("Bass Comp", 1.0),
+            ..SemlaParams::default()
+        };
+        let params = [SemlaParams::default(), ota_at_1x(), noisy, wide, ladder];
         // (And the last an old project, with the button for Keytrack.)
         params[3].state.set(crate::state::State::default());
         // Each with the sequencer folded in, and unfolded.
@@ -1662,6 +1707,7 @@ mod tests {
             (Scope::default(), &params[1]),
             (Scope::default(), &params[2]),
             (Scope::default(), &params[3]),
+            (Scope::default(), &params[4]),
         ];
         for (scope, params, sequencer) in shown
             .iter()
@@ -1969,6 +2015,91 @@ mod tests {
                 .abs()
                 < 0.01
         );
+    }
+
+    /// Clean / Ladder sets Tone's model. With Ladder Tone Res and Bass Comp can be turned and the slope can't
+    /// be chosen; with Clean the other way round; and the tips of what is dimmed say why. The curve has
+    /// them.
+    #[test]
+    fn tones_controls_follow_its_model() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let scope = Scope::default();
+        let taken = || crate::preview::SET.with(|set| std::mem::take(&mut *set.borrow_mut()));
+        let centre = |id| ctx.read_response(id).expect("drawn").rect.center();
+        crate::help::set(true);
+        for (i, model) in ToneModelParam::ALL.into_iter().enumerate() {
+            let ladder = model == ToneModelParam::Ladder;
+            let params = SemlaParams {
+                tone: crate::tone_param(1000.0),
+                tone_model: EnumParam::new("Tone Model", model),
+                tone_res: crate::resonance_param("Tone Res", 0.5),
+                bass_comp: crate::percent_param("Bass Comp", 0.5),
+                ..SemlaParams::default()
+            };
+            frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+            taken();
+            click(&ctx, &params, &scope, Id::new(("tone-model", i)));
+            assert_eq!(taken(), []);
+            click(&ctx, &params, &scope, Id::new(("tone-model", 1 - i)));
+            let other = if ladder { 0.0 } else { 1.0 };
+            assert_eq!(taken(), [("Tone Model".to_owned(), other)]);
+            click(&ctx, &params, &scope, Id::new(("slope", 1)));
+            assert_eq!(taken().len(), usize::from(!ladder));
+            for name in ["Tone Res", "Bass Comp"] {
+                let pos = centre(Id::new(("knob", name)));
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, 1.0),
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let events = vec![egui::Event::PointerMoved(pos)];
+                frame(&ctx, &params, &scope, KIND, full(), events, 0.0);
+                frame(&ctx, &params, &scope, KIND, full(), vec![wheel], 0.0);
+                assert_eq!(taken().len(), usize::from(ladder), "{name}");
+            }
+            let text = t();
+            let tips = if ladder {
+                [text.slope_ladder_tip, text.tone_res_tip, text.bass_comp_tip]
+            } else {
+                [text.slope_tip, text.only_ladder_tip, text.only_ladder_tip]
+            };
+            let ids = [
+                Id::new(("help", ("slope", 0))),
+                Id::new(("help", "Tone Res")),
+                Id::new(("help", "Bass Comp")),
+            ];
+            // (A context of its own: its clock only goes forward.)
+            let ctx = egui::Context::default();
+            ctx.set_fonts(fonts());
+            frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+            let centre = |id| ctx.read_response(id).expect("drawn").rect.center();
+            let mut now = 0.0;
+            for (id, tip) in ids.into_iter().zip(tips) {
+                now += 10.0;
+                crate::help::take_shown();
+                for time in [now, now + 1.0] {
+                    let events = vec![egui::Event::PointerMoved(centre(id))];
+                    frame(&ctx, &params, &scope, KIND, full(), events, time);
+                }
+                let shown = crate::help::take_shown();
+                assert!(
+                    !shown.is_empty() && shown.iter().all(|s| s == tip),
+                    "{tip}: {shown:?}"
+                );
+            }
+            let curve = curve_of(&params, 48_000.0, at_rest());
+            assert_eq!(curve.tone_model, model.model());
+            assert_eq!((curve.tone_res, curve.bass_comp), (0.5, 0.5));
+            let without = curve_of(&SemlaParams::default(), 48_000.0, at_rest());
+            let bass = curve.db_at(20.0) - without.db_at(20.0);
+            let k = crate::tone::feedback(0.5);
+            let want = 20.0 * ((1.0 + 0.5 * k) / (1.0 + k)).log10();
+            assert!(
+                (bass - if ladder { want } else { 0.0 }).abs() < 0.02,
+                "{bass}"
+            );
+        }
     }
 
     /// The envelope's controls set their parameters; with the trigger Note Threshold is off (its tip

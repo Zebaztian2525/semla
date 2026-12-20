@@ -153,3 +153,148 @@ fn open_it_isnt_there() {
         assert!((left - 1920_i32).abs() <= 1, "{left}");
     }
 }
+
+/// `Tone::process` as Semla 0.10.1 had it (commit d28c48d), word for word: no Ladder.
+fn process_of_0_10(tone: &mut Tone, frame: [f64; 2], drive: f64) -> [f64; 2] {
+    // Starting from nothing: as if the signal had stood still where it is.
+    let starts = tone.on.at == 0.0;
+    let second_starts = starts || tone.steep.at == 0.0;
+    let moves = tone.cutoff.is_moving() || tone.steep.is_moving();
+    tone.cutoff.advance();
+    let on = tone.on.advance();
+    let steep = tone.steep.advance();
+    if moves {
+        tone.place_corners();
+    }
+    let mut out = frame;
+    for ((y, x), stages) in out.iter_mut().zip(frame).zip(&mut tone.stages) {
+        let x = x / drive;
+        if starts {
+            stages[0].set_states([0.0, x]);
+        }
+        let first = stages[0].taps(x)[2];
+        let mut filtered = first;
+        if steep > 0.0 {
+            if second_starts {
+                stages[1].set_states([0.0, first]);
+            }
+            let second = stages[1].taps(first)[2];
+            filtered = if steep == 1.0 {
+                second
+            } else {
+                first + steep * (second - first)
+            };
+        }
+        *y = drive
+            * if on == 1.0 {
+                filtered
+            } else {
+                x + on * (filtered - x)
+            };
+    }
+    out
+}
+
+/// Numbers from 0 to 1, the same every time.
+fn random(state: &mut u32) -> f64 {
+    *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    *state as f64 / u32::MAX as f64
+}
+
+/// With the model Clean it is 0.10.1's Tone, bit for bit, while Tone and the slope are thrown about, and
+/// whatever Tone Res and Bass Comp are.
+#[test]
+fn clean_is_0_10s_tone_exactly() {
+    for rate in [48_000.0, 96_000.0, 192_000.0] {
+        let mut rng = 7;
+        let mut set = settings(OPEN, Slope::Db12);
+        let mut new = Tone::new(rate, &set);
+        let mut old = new.clone();
+        for _ in 0..600 {
+            if random(&mut rng) < 0.2 {
+                set.tone = (200.0 * 130f64.powf(random(&mut rng))).min(OPEN);
+                set.slope = [Slope::Db12, Slope::Db24][usize::from(random(&mut rng) < 0.5)];
+            }
+            old.set(&set);
+            new.set(&Settings {
+                tone_res: random(&mut rng),
+                bass_comp: random(&mut rng),
+                ..set
+            });
+            assert_eq!(new.is_open(), old.is_open());
+            if new.is_open() {
+                continue;
+            }
+            for _ in 0..256 {
+                let frame = [0.0; 2].map(|_| 4.0 * (random(&mut rng) - 0.5));
+                let want = process_of_0_10(&mut old, frame, 4.0).map(f64::to_bits);
+                assert_eq!(new.process(frame, 4.0).map(f64::to_bits), want);
+            }
+        }
+    }
+}
+
+/// With the model Ladder it is the ladder ([`crate::ladder`]) and nothing else, whatever the slope; at
+/// 20 kHz there is none of it either; and Drive doesn't change it.
+#[test]
+fn ladder_is_the_ladder() {
+    let rate = 96_000.0;
+    let set = |slope| Settings {
+        tone_model: ToneModel::Ladder,
+        tone_res: 0.8,
+        bass_comp: 0.3,
+        ..settings(900.0, slope)
+    };
+    let mut tones = [Slope::Db12, Slope::Db24].map(|slope| Tone::new(rate, &set(slope)));
+    let mut driven = Tone::new(rate, &set(Slope::Db12));
+    let mut alone = Ladder::default();
+    alone.set_corner(corner(900.0, rate, 1.0));
+    for i in 0..5000 {
+        let x = 0.9 * (i as f64 * 0.07).sin();
+        let want = alone.process(x, feedback(0.8), 0.3);
+        for tone in &mut tones {
+            assert_eq!(tone.process([x, -x], 1.0), [want, -want]);
+        }
+        let got = driven.process([16.0 * x, -16.0 * x], 16.0);
+        assert_eq!(got, [16.0 * want, -16.0 * want]);
+    }
+    let open = Settings {
+        tone: OPEN,
+        ..set(Slope::Db24)
+    };
+    assert!(Tone::new(rate, &open).is_open());
+}
+
+/// A change of model takes 20 ms, there and back, and then only the one in use runs.
+#[test]
+fn the_models_fade_over_20_ms() {
+    let rate = 96_000.0;
+    let clean = settings(900.0, Slope::Db24);
+    let ladder = Settings {
+        tone_model: ToneModel::Ladder,
+        tone_res: 0.9,
+        ..clean
+    };
+    let mut tone = Tone::new(rate, &clean);
+    let mut other = Tone::new(rate, &ladder);
+    for (set, done) in [(&ladder, 1.0), (&clean, 0.0), (&ladder, 1.0)] {
+        tone.set(set);
+        let mut frames = 0;
+        while tone.ladder.at != done {
+            tone.process([0.1; 2], 1.0);
+            frames += 1;
+        }
+        assert!((frames - 1920_i32).abs() <= 1, "{frames}");
+        let idle = (tone.stages[0][1].states(), tone.ladders[0].clone());
+        tone.process([0.2; 2], 1.0);
+        assert_eq!(idle.0 == tone.stages[0][1].states(), done == 1.0);
+        assert_eq!(idle.1 == tone.ladders[0], done == 0.0);
+    }
+    // (And it is then what it would have been all along.)
+    for _ in 0..2 * rate as usize {
+        tone.process([0.1; 2], 1.0);
+        other.process([0.1; 2], 1.0);
+    }
+    let apart = tone.process([0.1; 2], 1.0)[0] - other.process([0.1; 2], 1.0)[0];
+    assert!(apart.abs() < 1e-12, "{apart}");
+}

@@ -14,8 +14,10 @@ notch from the same filter, with an oscilloscope of what it does in its window.
   Output −12 to +12 dB; all automatable
 - Low Cut: a plain high-pass after the filter, 20 Hz–1 kHz, 12 dB per octave, without resonance or saturation; at 20 Hz
   it isn't there at all
-- Tone: a gentle low-pass after the filter, 200 Hz–20 kHz, 12 or 24 dB per octave, without resonance and with a
-  mild OTA saturation; at 20 kHz it isn't there at all
+- Tone: a low-pass after the filter, 200 Hz–20 kHz, in two models; at 20 kHz it isn't there at all:
+  - **Clean**: gentle, 12 or 24 dB per octave, without resonance and with a mild OTA saturation
+  - **Ladder**: 24 dB per octave with a resonance of its own (Tone Res), after the transistor ladder in old synthesizers,
+    with its loss of bass, or without it (Bass Comp)
 - Mix (dry/wet), the dry signal delayed as the filtered one so the two stay in phase
 - Noise into the filter, following the input's level (Follow) or constant (Free): with a high
   resonance the filter sings by itself

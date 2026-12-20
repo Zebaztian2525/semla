@@ -2,7 +2,8 @@
 //!
 //!   cargo run --release --bin measure -- [--mode 0–1] [--bp on|off] [--type lp|bp|hp|notch]
 //!       [--fc HZ] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
-//!       [--character 1–3] [--lowcut HZ] [--tone HZ] [--slope 12|24] [--mix 0–100] [--noise 0–100] [--noise-mode follow|free]
+//!       [--character 1–3] [--lowcut HZ] [--tone HZ] [--slope 12|24]
+//!       [--tone-model clean|ladder] [--tone-res 0–1] [--bass-comp 0–100] [--mix 0–100] [--noise 0–100] [--noise-mode follow|free]
 //!       [--oversample 1|2|4] [--level DBFS] [--fs HZ]
 //!       [--note C3[,E3,-,G3 …] [--velocity 1–127] [--gate MS]] [--attack MS] [--hold MS] [--decay MS]
 //!       [--sustain 0–100] [--release MS] [--env-amount OCT] [--env-velocity 0–100]
@@ -13,7 +14,7 @@
 //!       [--smooth 0–100]]
 //!
 //! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB,
-//! Character 2, Low Cut 20 Hz (none), Tone 20000 Hz (none), 12 dB, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
+//! Character 2, Low Cut 20 Hz (none), Tone 20000 Hz (none), Clean, 12 dB, Tone Res 0, Bass Comp 0 %, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
 //! 0.5, hp 1, bp BP on.
 //!
 //! - The response: the small-signal response (the filter alone at the rate it runs at, its
@@ -60,7 +61,7 @@ use semla::noise::{self, NoiseMode};
 use semla::oversampling::Factor;
 use semla::response::Curve;
 use semla::sequencer::{self, Pattern, Rate, Transport};
-use semla::tone::{self, Slope};
+use semla::tone::{self, Slope, ToneModel};
 use semla::vintage::{self, Vintage, CHARACTER_TOLERANCE, CUTOFF_TOLERANCE, DAMPING_TOLERANCE};
 
 const FREQUENCIES: [f64; 22] = [
@@ -72,7 +73,9 @@ fn usage() -> ! {
     eprintln!(
         "usage: measure [--mode 0-1] [--bp on|off] [--type lp|hp|bp|notch] [--fc HZ]\n\
          \x20              [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
-         \x20              [--character 1-3] [--lowcut HZ] [--tone HZ] [--slope 12|24] [--mix 0-100] [--noise 0-100]\n\
+         \x20              [--character 1-3] [--lowcut HZ] [--tone HZ] [--slope 12|24]\n\
+         \x20              [--tone-model clean|ladder] [--tone-res 0-1] [--bass-comp 0-100]\n\
+         \x20              [--mix 0-100] [--noise 0-100]\n\
          \x20              [--noise-mode follow|free] [--oversample 1|2|4] [--level DBFS] [--fs HZ]\n\
          \x20              [--note C3[,E3,-,G3...] [--velocity 1-127] [--gate MS]] [--attack MS] [--hold MS]\n\
          \x20              [--decay MS] [--sustain 0-100] [--release MS] [--env-amount OCT]\n\
@@ -383,6 +386,9 @@ fn curve_of(settings: &Settings, factor: Factor, fs: f64) -> Curve {
         low_cut: settings.low_cut,
         tone: settings.tone,
         slope: settings.slope,
+        tone_model: settings.tone_model,
+        tone_res: settings.tone_res,
+        bass_comp: settings.bass_comp,
         rate: fs * effective_factor(factor, settings.model).times() as f64,
     }
 }
@@ -435,6 +441,15 @@ fn main() {
                     _ => usage(),
                 }
             }
+            "--tone-model" => {
+                settings.tone_model = match value.as_str() {
+                    "clean" => ToneModel::Clean,
+                    "ladder" => ToneModel::Ladder,
+                    _ => usage(),
+                }
+            }
+            "--tone-res" => settings.tone_res = number(),
+            "--bass-comp" => settings.bass_comp = number() / 100.0,
             "--mix" => settings.mix = number() / 100.0,
             "--noise" => settings.noise = number() / 100.0,
             "--noise-mode" => {
@@ -543,6 +558,8 @@ fn main() {
         && (0.0..=1.0).contains(&settings.mode)
         && (1.0..=3.0).contains(&settings.character)
         && (0.0..=1.0).contains(&settings.mix)
+        && (0.0..=1.0).contains(&settings.tone_res)
+        && (0.0..=1.0).contains(&settings.bass_comp)
         && (0.0..=1.0).contains(&settings.noise)
         && (0.0..=1.0).contains(&settings.vintage)
         && (sequencer::MIN_SWING..=sequencer::MAX_SWING).contains(&seq.swing)

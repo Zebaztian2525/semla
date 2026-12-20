@@ -7,6 +7,7 @@
 //!   on nih-plug.
 //! - `envelope`: notes (or hits in the sound) to an AHDSR envelope to octaves on the cutoff;
 //!   `live`: where it is, from the audio thread to the window.
+//! - `tone`: the low-pass after the filter, Clean or Ladder (`ladder`); `low_cut`: the high-pass.
 //! - `sequencer`: 16 steps in time with the host: gates to the envelope, octaves on the cutoff and
 //!   Mode.
 //! - `vintage`: the analog unit: slow drift and fixed tolerances, from a seed.
@@ -33,6 +34,7 @@ mod help;
 mod i18n;
 mod kind;
 mod knob;
+pub mod ladder;
 mod live;
 pub mod low_cut;
 mod meter;
@@ -58,7 +60,7 @@ use noise::NoiseMode;
 use oversampling::Factor;
 use scope::Scope;
 use sequencer::{Rate, Transport};
-use tone::Slope;
+use tone::{Slope, ToneModel};
 
 /// The cutoff's range in Hz (the package's), and where it starts.
 pub const MIN_CUTOFF: f32 = 20.0;
@@ -250,6 +252,28 @@ impl SlopeParam {
     }
 }
 
+/// Which low-pass Tone is, as a parameter.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToneModelParam {
+    #[id = "clean"]
+    #[name = "Clean"]
+    Clean,
+    #[id = "ladder"]
+    #[name = "Ladder"]
+    Ladder,
+}
+
+impl ToneModelParam {
+    pub const ALL: [ToneModelParam; 2] = [ToneModelParam::Clean, ToneModelParam::Ladder];
+
+    pub fn model(self) -> ToneModel {
+        match self {
+            ToneModelParam::Clean => ToneModel::Clean,
+            ToneModelParam::Ladder => ToneModel::Ladder,
+        }
+    }
+}
+
 /// How long the sequencer's steps are, as a parameter.
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateParam {
@@ -323,6 +347,15 @@ pub struct SemlaParams {
     /// 12 or 24 dB per octave, crossfaded over 20 ms.
     #[id = "slope"]
     pub slope: EnumParam<SlopeParam>,
+    /// Clean or Ladder, crossfaded over 20 ms. The slope is Clean's; the two under here Ladder's.
+    #[id = "tone_model"]
+    pub tone_model: EnumParam<ToneModelParam>,
+    /// Ladder's resonance, 0–1 ([`tone::feedback`]). Glides in the engine.
+    #[id = "tone_res"]
+    pub tone_res: FloatParam,
+    /// How much of the bass Ladder's resonance takes is put back, 0–1, shown in percent.
+    #[id = "bass_comp"]
+    pub bass_comp: FloatParam,
     #[id = "model"]
     pub model: EnumParam<ModelParam>,
     /// Gain into the filter, 0 to +24 dB, taken off again after it. Glides in the engine.
@@ -426,12 +459,15 @@ impl Default for SemlaParams {
     fn default() -> Self {
         SemlaParams {
             cutoff: cutoff_param(DEFAULT_CUTOFF),
-            resonance: resonance_param(0.0),
+            resonance: resonance_param("Resonance", 0.0),
             mode: mode_param(0.0),
             bp: BoolParam::new("BP", false),
             low_cut: low_cut_param(low_cut::OPEN as f32),
             tone: tone_param(tone::OPEN as f32),
             slope: EnumParam::new("Slope", SlopeParam::Db12),
+            tone_model: EnumParam::new("Tone Model", ToneModelParam::Clean),
+            tone_res: resonance_param("Tone Res", 0.0),
+            bass_comp: percent_param("Bass Comp", 0.0),
             model: EnumParam::new("Model", ModelParam::Ota),
             drive: decibel_param("Drive", 0.0, 0.0, engine::MAX_DRIVE_DB as f32),
             character: character_param(DEFAULT_CHARACTER),
@@ -562,15 +598,11 @@ fn tone_hz(value: f32) -> f64 {
     }
 }
 
-/// The Resonance parameter, starting at `value`.
-fn resonance_param(value: f32) -> FloatParam {
-    FloatParam::new(
-        "Resonance",
-        value,
-        FloatRange::Linear { min: 0.0, max: 1.0 },
-    )
-    .with_step_size(0.01)
-    .with_value_to_string(formatters::v2s_f32_rounded(2))
+/// A resonance, 0–1 (Resonance, Tone Res), starting at `value`.
+fn resonance_param(name: &str, value: f32) -> FloatParam {
+    FloatParam::new(name, value, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_step_size(0.01)
+        .with_value_to_string(formatters::v2s_f32_rounded(2))
 }
 
 /// The Mode parameter, starting at `value`: 0 LP, 0.5 Notch, 1 HP (shown so at those points).
@@ -783,7 +815,7 @@ impl SemlaParams {
     pub(crate) fn at(cutoff: f32, resonance: f32, drive: f32) -> SemlaParams {
         SemlaParams {
             cutoff: cutoff_param(cutoff),
-            resonance: resonance_param(resonance),
+            resonance: resonance_param("Resonance", resonance),
             drive: decibel_param("Drive", drive, 0.0, engine::MAX_DRIVE_DB as f32),
             ..SemlaParams::default()
         }
@@ -812,6 +844,9 @@ impl SemlaParams {
             low_cut: low_cut_hz(self.low_cut.value()),
             tone: tone_hz(self.tone.value()),
             slope: self.slope.value().slope(),
+            tone_model: self.tone_model.value().model(),
+            tone_res: self.tone_res.value() as f64,
+            bass_comp: self.bass_comp.value() as f64,
         }
     }
 }

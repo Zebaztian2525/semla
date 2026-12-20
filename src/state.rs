@@ -69,7 +69,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 ///   Glide, does nothing without the trigger Note, as it was until now. An older project gets true, so
 ///   it sounds as it did; a new instance has false. It is kept when the project is saved again, until the window's button
 ///   turns it off.
-pub const STATE_VERSION: u32 = 12;
+/// - 13 (Semla 0.11.0): the same fields. The parameters Tone Model, Tone Res and Bass Comp are new; in an
+///   older project Tone is what it was: Clean, with the others at 0 ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 13;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -115,6 +117,9 @@ fn saved_version(field: &str) -> u32 {
 ///
 /// - Version 10 → 11: Low Cut 20 Hz, Tone 20 kHz and 12 dB, with which the engine gives exactly 0.9's samples
 ///   (`engine` tests).
+///
+/// - Version 12 → 13: Tone Model Clean, Tone Res 0 and Bass Comp 0, with which the engine gives exactly
+///   0.10's samples (`engine` tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -243,6 +248,15 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             ),
             ("tone", ParamValue::F32((crate::tone::OPEN as f32).log10())),
             ("slope", ParamValue::String("12".into())),
+        ] {
+            state.params.entry(id.into()).or_insert(value);
+        }
+    }
+    if version < 13 {
+        for (id, value) in [
+            ("tone_model", ParamValue::String("clean".into())),
+            ("tone_res", ParamValue::F32(0.0)),
+            ("bass_comp", ParamValue::F32(0.0)),
         ] {
             state.params.entry(id.into()).or_insert(value);
         }
@@ -516,7 +530,7 @@ fn read_steps<T>(
 /// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
 /// fields, and the seed (version 7), the pattern (8), the panel (10) and `keytrack_note_only` (12) are read with
 /// their defaults, an older project's, when they are missing: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 13 { … }`.
+/// here as `if version < 14 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -570,7 +584,7 @@ mod tests {
         let (gate, cutoff, mode) = (steps("false"), steps("0.0"), steps("null"));
         let pattern = format!(r#"{{"gate":{gate},"cutoff":{cutoff},"mode":{mode}}}"#);
         let want = format!(
-            r#"{{"version":12,"seed":1,"pattern":{pattern},"sequencer_panel":false,"keytrack_note_only":true}}"#
+            r#"{{"version":13,"seed":1,"pattern":{pattern},"sequencer_panel":false,"keytrack_note_only":true}}"#
         );
         assert_eq!(json, want);
         assert_eq!(load(&json), State::default());
@@ -710,6 +724,19 @@ mod tests {
     );
     fixture_test!(version_11_note_at_4x_is_kept, "version11-note-tone-4x", 11);
 
+    // Semla 0.10.1 (version 12): everything kept, `keytrack_note_only` too, and Tone is Clean.
+    fixture_test!(version_12_ota_keeps_its_tone, "version12-ota-tone-24", 12);
+    fixture_test!(
+        version_12_clean_keeps_its_tone,
+        "version12-clean-1x-seq",
+        12
+    );
+    fixture_test!(
+        version_12_old_keytrack_is_kept,
+        "version12-audio-old-keytrack-4x",
+        12
+    );
+
     /// Only a state that says so has Keytrack with every trigger: an older one, or one that can't be
     /// read, doesn't.
     #[test]
@@ -828,7 +855,8 @@ mod tests {
         let json = r#"{"version":"0.5.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
             "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true},
-            "glide_mode":{"string":"legato"},"tone":{"f32":3.5}},"fields":{"state":"{\"version\":12,\"seed\":99}"}}"#;
+            "glide_mode":{"string":"legato"},"tone":{"f32":3.5},
+            "tone_model":{"string":"ladder"}},"fields":{"state":"{\"version\":13,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -849,6 +877,8 @@ mod tests {
         assert_eq!(params["tone"]["f32"], 3.5);
         assert!(params.get("slope").is_none());
         assert!(params.get("low_cut").is_none());
+        assert_eq!(params["tone_model"]["string"], "ladder");
+        assert!(params.get("tone_res").is_none());
         assert_eq!(load(&saved.fields["state"]).seed, 99);
     }
 

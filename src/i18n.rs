@@ -118,6 +118,8 @@ pub struct Text {
     pub bp: &'static str,
     /// Tone's two slopes.
     pub slopes: [&'static str; 2],
+    /// And its two models.
+    pub tone_models: [&'static str; 2],
     pub response_legend: &'static str,
     /// The noise's mode: following the input, or free.
     pub noise_modes: [&'static str; 2],
@@ -158,6 +160,13 @@ pub struct Text {
     pub low_cut_tip: &'static str,
     pub tone_tip: &'static str,
     pub slope_tip: &'static str,
+    /// The slope with Ladder, where it does nothing.
+    pub slope_ladder_tip: &'static str,
+    pub tone_model_tip: &'static str,
+    pub tone_res_tip: &'static str,
+    pub bass_comp_tip: &'static str,
+    /// Tone Res and Bass Comp with Clean, where they do nothing.
+    pub only_ladder_tip: &'static str,
     pub response_tip: &'static str,
     pub drive_tip: &'static str,
     pub character_tip: &'static str,
@@ -231,6 +240,7 @@ pub static EN: Text = Text {
 
     bp: "BP",
     slopes: ["12 dB", "24 dB"],
+    tone_models: ["Clean", "Ladder"],
     response_legend: "Low-level response (not the saturation)",
     noise_modes: ["Follow", "Free"],
     trigger: "Trigger",
@@ -270,11 +280,22 @@ pub static EN: Text = Text {
     low_cut_tip: "Cleans out the bass after the filter: a plain high-pass, 12 dB per octave, without \
                   resonance or saturation (for a high-pass with character, turn Mode to HP). Nothing \
                   moves it but this knob. At 20 Hz it is not there at all. Double-click: 20 Hz.",
-    tone_tip: "A gentle low-pass after the filter, without resonance: takes the sharpness off what Mode \
-               leaves at the top. Nothing moves it but this knob. At 20 kHz it is not there at all. \
+    tone_tip: "A low-pass after the filter. Clean: a gentle one that takes the sharpness off what Mode \
+               leaves at the top. Ladder: where its resonance peak is. Nothing moves it but this knob. At 20 kHz it is not there at all. \
                Double-click: 20 kHz.",
     slope_tip: "How steeply Tone falls, per octave: 12 dB is softer, 24 dB darker. Switching fades over \
                 20 ms. Does nothing with Tone at 20 kHz.",
+    slope_ladder_tip: "Only with Tone's Clean: Ladder always falls by 24 dB per octave.",
+    tone_model_tip: "Which low-pass Tone is. Clean: gentle, without resonance. Ladder: 24 dB per octave after \
+                     old synthesizers', with a resonance of its own (Tone Res) and a mild saturation. \
+                     Switching fades over 20 ms. Does nothing with Tone at 20 kHz.",
+    tone_res_tip: "Ladder's resonance: a second peak, at Tone's frequency, besides the filter's own. At 1 it \
+                   rings long but never by itself. The more of it, the less bass (see Bass Comp). \
+                   Double-click: 0.",
+    bass_comp_tip: "How much of the bass that Tone Res takes is put back. 0 %: none, as in old synthesizers \
+                    (14 dB less bass at the most Tone Res). 100 %: the bass stands still, and the peak \
+                    rises over it. Double-click: 0 %.",
+    only_ladder_tip: "Only with Tone's Ladder: choose it under Tone.",
     response_tip: "The filter's frequency response for small signals, from Cutoff, Resonance, \
                    Mode, BP, Low Cut, Tone, Mix, the model and the oversampling, 20 Hz to 20 kHz. It \
                    moves with the envelope and the sequencer. Louder signals saturate, which the curve doesn't \
@@ -410,6 +431,7 @@ pub static SV: Text = Text {
 
     bp: "BP",
     slopes: ["12 dB", "24 dB"],
+    tone_models: ["Ren", "Ladder"],
     response_legend: "Lågnivåsvar (visar inte mättningen)",
     noise_modes: ["Följ", "Fritt"],
     trigger: "Trigger",
@@ -449,11 +471,22 @@ pub static SV: Text = Text {
     low_cut_tip: "Städar bort basen efter filtret: ett enkelt högpass, 12 dB per oktav, utan resonans \
                   och mättning (för ett högpass med karaktär, vrid Mode till HP). Inget annat än \
                   den här ratten flyttar det. Vid 20 Hz är det inte med alls. Dubbelklick: 20 Hz.",
-    tone_tip: "Ett mjukt lågpass efter filtret, utan resonans: tar bort skärpan i det som Mode lämnar \
-               kvar högst upp. Inget annat än den här ratten flyttar det. Vid 20 kHz är det inte med \
+    tone_tip: "Ett lågpass efter filtret. Ren: ett mjukt, som tar bort skärpan i det som Mode lämnar \
+               kvar högst upp. Ladder: här hamnar dess resonanstopp. Inget annat än den här ratten flyttar det. Vid 20 kHz är det inte med \
                alls. Dubbelklick: 20 kHz.",
     slope_tip: "Hur brant Tone faller, per oktav: 12 dB är mjukare, 24 dB mörkare. Bytet tonas över på \
                 20 ms. Gör inget med Tone på 20 kHz.",
+    slope_ladder_tip: "Bara med Tones Ren: Ladder faller alltid med 24 dB per oktav.",
+    tone_model_tip: "Vilket lågpass Tone är. Ren: mjukt, utan resonans. Ladder: 24 dB per oktav efter gamla \
+                     syntars, med en egen resonans (Tone Res) och en mild mättning. Bytet tonas över på \
+                     20 ms. Gör inget med Tone på 20 kHz.",
+    tone_res_tip: "Ladders resonans: en andra topp, vid Tones frekvens, utöver filtrets egen. På 1 ringer \
+                   den länge men aldrig av sig själv. Ju mer av den, desto mindre bas (se Bass Comp). \
+                   Dubbelklick: 0.",
+    bass_comp_tip: "Hur mycket av basen som Tone Res tar som läggs tillbaka. 0 %: inget, som i gamla syntar \
+                    (14 dB mindre bas vid mest Tone Res). 100 %: basen står still, och toppen reser sig \
+                    över den. Dubbelklick: 0 %.",
+    only_ladder_tip: "Bara med Tones Ladder: välj den under Tone.",
     response_tip: "Filtrets frekvenssvar för svaga signaler, från Cutoff, Resonance, Mode, BP, \
                    Low Cut, Tone, Mix, modellen och översamplingen, 20 Hz till 20 kHz. Den rör sig med envelopet och sequencern. \
                    Starkare signaler mättas, vilket kurvan inte visar: lyssna, eller titta på \

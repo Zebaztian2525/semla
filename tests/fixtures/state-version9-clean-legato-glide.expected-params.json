@@ -10,5 +10,14 @@
   },
   "slope": {
     "string": "12"
+  },
+  "tone_model": {
+    "string": "clean"
+  },
+  "tone_res": {
+    "f32": 0.0
+  },
+  "bass_comp": {
+    "f32": 0.0
   }
 }

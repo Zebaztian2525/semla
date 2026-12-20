@@ -82,5 +82,10 @@ nothing, and note-tone-4x (the trigger Note, Keytrack, Low Cut, Tone and 24 dB).
 `keytrack_note_only` true, with which the first two must go on standing still: `--notes` and `--play` (with `OLD` a
 build of 0.10.0).
 
+`state-version12-*.json` were saved by Semla 0.10.1 itself (state version 12, built from commit d28c48d in a temporary
+worktree): ota-tone-24 (Tone 1.8 kHz at 24 dB, Low Cut, Vintage), clean-1x-seq (at 1x, Tone 3.2 kHz at 12 dB, the sequencer playing,
+its panel unfolded), and audio-old-keytrack-4x (BP, Tone open, `keytrack_note_only` true). They keep it all and get Tone Model
+Clean, Tone Res 0 and Bass Comp 0, and must sound as they did, also with `--notes` and `--play` (with `OLD` a build of d28c48d).
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.

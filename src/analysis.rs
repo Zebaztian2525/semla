@@ -9,7 +9,7 @@ use crate::low_cut::LowCut;
 use crate::ota::OtaSvf;
 use crate::oversampling::Factor;
 use crate::response::Curve;
-use crate::tone::Tone;
+use crate::tone::{Tone, ToneModel, OPEN};
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::f64::consts::PI;
 
@@ -84,6 +84,9 @@ pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
         low_cut: curve.low_cut,
         tone: curve.tone,
         slope: curve.slope,
+        tone_model: curve.tone_model,
+        tone_res: curve.tone_res,
+        bass_comp: curve.bass_comp,
         ..Settings::default()
     };
     let mut low_cut = LowCut::new(curve.rate, &settings);
@@ -107,16 +110,27 @@ pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The curve's response measured: [`impulse_response_of_curve`] one second long, by FFT, at each
-/// of `frequencies` (whole hertz), in dB.
+/// How many seconds a filter needs to come to rest: half a second, but with Tone's Ladder low, which then
+/// rings longer, up to four (at 200 Hz its time constant is a quarter of a second).
+fn settling_seconds(tone: f64, model: ToneModel) -> f64 {
+    if model == ToneModel::Ladder && tone < OPEN {
+        (800.0 / tone).clamp(0.5, 4.0)
+    } else {
+        0.5
+    }
+}
+
+/// The curve's response measured: [`impulse_response_of_curve`] one second long (up to four with Tone's Ladder), by
+/// FFT, at each of `frequencies` (whole hertz), in dB.
 pub fn measured_curve_db(curve: &Curve, frequencies: &[f64]) -> Vec<f64> {
-    let response = impulse_response_of_curve(curve, curve.rate as usize);
+    let seconds = settling_seconds(curve.tone, curve.tone_model).ceil();
+    let response = impulse_response_of_curve(curve, (seconds * curve.rate) as usize);
     let spectrum = Spectrum::of(&response, curve.rate);
     frequencies.iter().map(|&hz| spectrum.db_at(hz)).collect()
 }
 
 /// Sines through the whole engine at once (each at `amplitude`, on whole hertz, after 0.5 s of
-/// settling, one second measured): the gain at each frequency, in dB.
+/// settling (up to 4 with Tone's Ladder), one second measured): the gain at each frequency, in dB.
 pub fn sines_through_engine_db(
     settings: Settings,
     factor: Factor,
@@ -139,7 +153,8 @@ pub fn sines_through_db(
     frequencies: &[f64],
     amplitude: f64,
 ) -> Vec<f64> {
-    let settle = (sample_rate / 2.0) as usize;
+    let settings = engine.settings();
+    let settle = (settling_seconds(settings.tone, settings.tone_model) * sample_rate) as usize;
     let n = sample_rate as usize;
     let output: Vec<f64> = (0..settle + n)
         .map(|i| {
@@ -230,7 +245,7 @@ pub fn measured_db_of(
 }
 
 /// A sine through the whole engine (Drive, oversampling, the filter, Output, the protection):
-/// its output after 0.5 s of settling, one second long (`sample_rate` samples), so a sine on a
+/// its output after 0.5 s of settling (up to 4 with Tone's Ladder), one second long (`sample_rate` samples), so a sine on a
 /// whole number of hertz is a whole number of periods and every bin is one hertz.
 pub fn sine_through_engine(
     settings: Settings,
@@ -240,7 +255,7 @@ pub fn sine_through_engine(
     amplitude: f64,
 ) -> Vec<f64> {
     let mut engine = Engine::new(sample_rate, factor, settings);
-    let settle = (sample_rate / 2.0) as usize;
+    let settle = (settling_seconds(settings.tone, settings.tone_model) * sample_rate) as usize;
     let n = sample_rate as usize;
     (0..settle + n)
         .map(|i| {

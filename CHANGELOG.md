@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.0 – Unreleased
+
+- Tone Model: Clean (the Tone there was, unchanged) or Ladder, a resonant low-pass of 24 dB per octave after the transistor
+  ladder in old synthesizers: four one-pole stages with feedback round them, a mild saturation in the stages and in the
+  feedback, solved per sample at the filter's oversampled rate. Switching fades over 20 ms.
+- Tone Res: Ladder's resonance, a second peak at Tone's frequency besides the filter's own. At the most it rings long, but
+  never by itself.
+- Bass Comp: how much of the bass that Tone Res takes is put back. 0 %, the default, is the real ladder's thinner bass.
+- The slope is dimmed with Ladder, Tone Res and Bass Comp with Clean. The window is the same size, and the response curve
+  shows all of it.
+- Projects saved with 0.10.1 and before open with Clean, Tone Res 0 and Bass Comp 0 %, and sound the same, bit for bit.
+- `measure`: `--tone-model`, `--tone-res` and `--bass-comp`.
+- The manual has a recipe, Vintage Band.
+
 ## 0.10.1 – Unreleased
 
 - Keytrack, Note Priority and Glide follow the notes with every trigger, Note, Audio and Seq, and aren't dimmed any more: the

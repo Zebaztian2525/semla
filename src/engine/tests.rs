@@ -139,6 +139,9 @@ fn mode_between_is_the_theorys_mix() {
                     low_cut: crate::low_cut::OPEN,
                     tone: crate::tone::OPEN,
                     slope: crate::tone::Slope::Db12,
+                    tone_model: ToneModel::Clean,
+                    tone_res: 0.0,
+                    bass_comp: 0.0,
                 };
                 let frequencies: Vec<f64> = [0.1, 0.3, 0.7, 0.9, 1.0, 1.1, 1.5, 3.0, 4.0]
                     .iter()
@@ -343,6 +346,9 @@ fn the_curve_is_what_the_engine_does_at_a_low_level() {
             low_cut: crate::low_cut::OPEN,
             tone: crate::tone::OPEN,
             slope: crate::tone::Slope::Db12,
+            tone_model: ToneModel::Clean,
+            tone_res: 0.0,
+            bass_comp: 0.0,
         };
         let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
         let got =
@@ -967,6 +973,9 @@ fn dry_and_wet_are_in_phase() {
             low_cut: crate::low_cut::OPEN,
             tone: crate::tone::OPEN,
             slope: crate::tone::Slope::Db12,
+            tone_model: ToneModel::Clean,
+            tone_res: 0.0,
+            bass_comp: 0.0,
         };
         let wet = gains(low_pass);
         let half = gains(Settings {
@@ -1144,6 +1153,9 @@ fn the_curve_with_mix_is_what_the_engine_does() {
                     low_cut: crate::low_cut::OPEN,
                     tone: crate::tone::OPEN,
                     slope: crate::tone::Slope::Db12,
+                    tone_model: ToneModel::Clean,
+                    tone_res: 0.0,
+                    bass_comp: 0.0,
                 };
                 let got = crate::analysis::sines_through_engine_db(
                     settings,
@@ -1392,6 +1404,9 @@ fn engine_off_from_theory(engine: Engine, settings: &Settings, cutoff: f64, mode
         low_cut: crate::low_cut::OPEN,
         tone: crate::tone::OPEN,
         slope: crate::tone::Slope::Db12,
+        tone_model: ToneModel::Clean,
+        tone_res: 0.0,
+        bass_comp: 0.0,
     };
     crate::analysis::sines_through_db(engine, FS, &frequencies, 1e-5)
         .into_iter()
@@ -1873,6 +1888,9 @@ fn each_channel_is_the_unit_the_seed_says() {
                     low_cut: crate::low_cut::OPEN,
                     tone: crate::tone::OPEN,
                     slope: crate::tone::Slope::Db12,
+                    tone_model: ToneModel::Clean,
+                    tone_res: 0.0,
+                    bass_comp: 0.0,
                 };
                 let spectrum = crate::analysis::Spectrum::of(&out[ch], FS);
                 for &hz in &frequencies {
@@ -2828,6 +2846,13 @@ fn wild_settings(rng: &mut Lcg, model: Model) -> Settings {
         },
         low_cut: low_cut::OPEN,
         tone: tone::OPEN,
+        tone_model: if rng.next() < 0.5 {
+            ToneModel::Clean
+        } else {
+            ToneModel::Ladder
+        },
+        tone_res: (1.5 * rng.next()).min(1.0),
+        bass_comp: (1.5 * rng.next()).min(1.0),
     }
 }
 
@@ -2897,7 +2922,11 @@ fn with_low_cut_and_tone_open_it_is_0_9_exactly() {
 /// comes after it.)
 #[test]
 fn only_their_own_knobs_move_low_cut_and_tone() {
-    for slope in [Slope::Db12, Slope::Db24] {
+    for (slope, tone_model) in [
+        (Slope::Db12, ToneModel::Clean),
+        (Slope::Db24, ToneModel::Clean),
+        (Slope::Db12, ToneModel::Ladder),
+    ] {
         let mut rng = Lcg(42);
         let mut settings = Settings::default();
         let mut engines: Vec<Engine> = Vec::new();
@@ -2912,6 +2941,9 @@ fn only_their_own_knobs_move_low_cut_and_tone() {
                     mix: 1.0,
                     resonance: 0.5 * rng.next(),
                     slope,
+                    tone_model,
+                    tone_res: 0.6,
+                    bass_comp: 0.5,
                     ..wild_settings(&mut rng, Model::Clean)
                 };
             }
@@ -2951,7 +2983,12 @@ fn the_curve_with_low_cut_and_tone_is_what_the_engine_does() {
     let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
     let mut worst = 0.0_f64;
     for (model, factor) in models_and_factors() {
-        for slope in [Slope::Db12, Slope::Db24] {
+        for (slope, tone_model, tone_res, bass_comp) in [
+            (Slope::Db12, ToneModel::Clean, 0.0, 0.0),
+            (Slope::Db24, ToneModel::Clean, 0.7, 0.5),
+            (Slope::Db12, ToneModel::Ladder, 0.5, 1.0),
+            (Slope::Db24, ToneModel::Ladder, 1.0, 0.3),
+        ] {
             for (cutoff, resonance, mode, bp, low_cut, tone, mix) in [
                 (800.0, 0.7, 0.3, false, 120.0, 4000.0, 1.0),
                 (2000.0, 0.5, 0.0, false, 1000.0, tone::OPEN, 1.0),
@@ -2959,7 +2996,12 @@ fn the_curve_with_low_cut_and_tone_is_what_the_engine_does() {
                 (1200.0, 0.7, 0.0, true, low_cut::OPEN, 800.0, 1.0),
                 (1000.0, 0.6, 0.3, false, 300.0, 5000.0, 0.5),
                 (1000.0, 0.6, 0.3, false, 20.5, 19_900.0, 1.0),
+                (900.0, 0.4, 0.25, false, low_cut::OPEN, 997.0, 1.0),
             ] {
+                // (Tone's model makes no difference with Tone open.)
+                if tone_model == ToneModel::Ladder && tone == tone::OPEN {
+                    continue;
+                }
                 let settings = Settings {
                     cutoff,
                     resonance,
@@ -2970,6 +3012,9 @@ fn the_curve_with_low_cut_and_tone_is_what_the_engine_does() {
                     low_cut,
                     tone,
                     slope,
+                    tone_model,
+                    tone_res,
+                    bass_comp,
                     ..Settings::default()
                 };
                 let curve = Curve {
@@ -2982,6 +3027,9 @@ fn the_curve_with_low_cut_and_tone_is_what_the_engine_does() {
                     low_cut,
                     tone,
                     slope,
+                    tone_model,
+                    tone_res,
+                    bass_comp,
                     rate: FS * effective_factor(factor, model).times() as f64,
                 };
                 let got = crate::analysis::sines_through_engine_db(
@@ -3204,6 +3252,212 @@ fn low_cut_doesnt_click() {
         );
         for (name, level) in got {
             assert!(level < jumps - 12.0 && level < -50.0, "{name}: {level}");
+        }
+    }
+}
+
+/// No clicks with Ladder: Tone swept and thrown at a high Tone Res, Tone Res and Bass Comp thrown and swept, and
+/// the model switched. What that adds above 8 kHz to a 110 Hz sine is far under what the same changes give
+/// without the glides and fades (a Tone that has always been there).
+#[test]
+fn ladder_doesnt_click() {
+    for (model, factor) in models_and_factors() {
+        let base = Settings {
+            cutoff: 3000.0,
+            model,
+            tone: 700.0,
+            tone_model: ToneModel::Ladder,
+            tone_res: 0.9,
+            ..Settings::default()
+        };
+        let highs = |steps: bool, at: &dyn Fn(usize) -> Settings| {
+            let mut engine = Engine::new(FS, factor, at(0));
+            let mut filters = [(); 2].map(|_| {
+                let mut filter = crate::filter::Svf::new(FS);
+                filter.set_cutoff(8000.0);
+                filter.set_type(FilterType::Highpass);
+                filter.reset();
+                filter
+            });
+            let mut now = at(0);
+            let mut largest = 0.0_f64;
+            for i in 0..72_000 {
+                if i >= 12_000 && at(i) != now {
+                    now = at(i);
+                    engine.set(now);
+                    if steps {
+                        // As if it had always been so.
+                        let rate = engine.tone.rate();
+                        let mut settled = Tone::new(rate, &now);
+                        for k in (0..(0.2 * rate) as usize).rev() {
+                            let t = i as f64 / FS - k as f64 / rate;
+                            settled.process([0.25 * (2.0 * PI * 110.0 * t).sin(); 2], 1.0);
+                        }
+                        engine.tone = settled;
+                    }
+                }
+                let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                let mut y = engine.process(x, x).0;
+                for filter in &mut filters {
+                    y = filter.process(y);
+                }
+                if i > 6000 {
+                    largest = largest.max(y.abs());
+                }
+            }
+            db(largest)
+        };
+        let lfo = |i: usize| 0.5 + 0.5 * (2.0 * PI * 5.0 * (i / 64 * 64) as f64 / FS).sin();
+        let turn = |i: usize, every: usize| (i / every % 2) as f64;
+        let thrown = |i: usize| Settings {
+            tone: 200.0 * 50f64.powf(turn(i, 2477)),
+            ..base
+        };
+        let open = |i: usize| Settings {
+            tone: [300.0, tone::OPEN][i / 2477 % 2],
+            ..base
+        };
+        let swept = |i: usize| Settings {
+            tone: 200.0 * 75f64.powf(lfo(i)),
+            ..base
+        };
+        let resonance = |i: usize| Settings {
+            tone_res: turn(i, 2477),
+            ..base
+        };
+        let resonance_swept = |i: usize| Settings {
+            tone_res: lfo(i),
+            ..base
+        };
+        let bass = |i: usize| Settings {
+            bass_comp: turn(i, 2477),
+            ..base
+        };
+        let switched = |every: usize| {
+            move |i: usize| Settings {
+                tone_model: [ToneModel::Ladder, ToneModel::Clean][i / every % 2],
+                ..base
+            }
+        };
+        let (slowly, hurried) = (switched(2477), switched(331));
+        type Course<'a> = &'a dyn Fn(usize) -> Settings;
+        let still = highs(false, &|_| base);
+        let jumps: [(&str, Course); 3] = [
+            ("Tone", &thrown),
+            ("Tone Res", &resonance),
+            ("model", &slowly),
+        ];
+        let jumps = jumps
+            .map(|(_, at)| highs(true, at))
+            .into_iter()
+            .fold(0.0, f64::min);
+        let all: [(&str, Course); 8] = [
+            ("Tone thrown", &thrown),
+            ("to 20 kHz", &open),
+            ("Tone swept", &swept),
+            ("Tone Res thrown", &resonance),
+            ("Tone Res swept", &resonance_swept),
+            ("Bass Comp thrown", &bass),
+            ("model", &slowly),
+            ("model, hurried", &hurried),
+        ];
+        let got = all.map(|(name, at)| (name, highs(false, at)));
+        eprintln!(
+            "{model:?} {factor:?}: over 8 kHz {got:.1?} dBFS; still {still:.1}, jumps at least {jumps:.1}"
+        );
+        for (name, level) in got {
+            assert!(level < jumps - 12.0 && level < -50.0, "{name}: {level}");
+        }
+    }
+}
+
+/// Ladder at its worst: the most Tone Res, the most Drive, the filter at its most resonant, the envelope and the
+/// sequencer at work and a hot input. Everything is finite and under the ceiling, and when the input stops, the sound dies
+/// out to exactly nothing: no oscillation of its own, no subnormal numbers.
+#[test]
+fn ladder_at_its_worst_stays_in_hand() {
+    use crate::envelope::Trigger;
+    for (model, factor) in models_and_factors() {
+        for (bass_comp, trigger) in [(0.0, Trigger::Note), (1.0, Trigger::Seq)] {
+            let mut rng = Lcg(44);
+            let mut settings = Settings {
+                model,
+                cutoff: 500.0,
+                resonance: 1.0,
+                drive_db: 24.0,
+                output_db: 12.0,
+                character: 3.0,
+                vintage: 1.0,
+                tone_model: ToneModel::Ladder,
+                tone_res: 1.0,
+                bass_comp,
+                envelope: crate::envelope::Settings {
+                    trigger,
+                    amount: 5.0,
+                    keytrack: 1.0,
+                    ..Default::default()
+                },
+                sequencer: crate::sequencer::Settings {
+                    on: true,
+                    pattern: wild_pattern(&mut rng),
+                    ..Default::default()
+                },
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            for block in 0..1500 {
+                if block % 16 == 0 {
+                    settings.tone = 200.0 * 99f64.powf(rng.next());
+                }
+                engine.set(settings);
+                wild_block(&mut rng, block, &mut [&mut engine]);
+                for i in 0..64 {
+                    let at = (block * 64 + i) as f64 / FS;
+                    // (A saw, noise, and Tone's own frequency.)
+                    let x = 2.0 * ((110.0 * at) % 1.0 - 0.5)
+                        + 2.0 * (rng.next() - 0.5)
+                        + 4.0 * (2.0 * PI * settings.tone * at).sin();
+                    let (l, r) = engine.process(x, -x);
+                    assert!(l.abs() <= CEILING && r.abs() <= CEILING, "{l} {r}");
+                }
+            }
+            engine.all_notes_off();
+            engine.transport(None);
+            // (The filter before it at rest: at the most resonance and a low cutoff it rings on for seconds
+            // by itself. At 200 Hz Ladder rings longest: once is enough.)
+            let lowest = factor == Factor::X2 && bass_comp == 1.0;
+            for (tone, seconds) in [(750.0, 6), (200.0, 22)] {
+                if tone == 200.0 && !lowest {
+                    continue;
+                }
+                settings.tone = tone;
+                settings.resonance = 0.5;
+                settings.envelope.amount = 0.0;
+                settings.envelope.keytrack = 0.0;
+                settings.sequencer.on = false;
+                engine.set(settings);
+                // (A sound to ring after.)
+                for i in 0..4800 {
+                    let x = (2.0 * PI * tone * i as f64 / FS).sin();
+                    engine.process(x, x);
+                }
+                let mut peaks = Vec::new();
+                for _ in 0..seconds {
+                    let mut peak = 0.0_f64;
+                    for _ in 0..FS as usize {
+                        let (l, r) = engine.process(0.0, 0.0);
+                        assert!(!l.is_subnormal() && !r.is_subnormal());
+                        peak = peak.max(l.abs()).max(r.abs());
+                    }
+                    peaks.push(peak);
+                }
+                assert!(peaks.windows(2).all(|p| p[1] <= 0.5 * p[0]), "{peaks:?}");
+                assert_eq!(
+                    peaks[seconds - 1],
+                    0.0,
+                    "{model:?} {factor:?} {tone}: {peaks:?}"
+                );
+            }
         }
     }
 }
