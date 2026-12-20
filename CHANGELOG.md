@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.10.1 – Unreleased
+
+- Keytrack, Note Priority and Glide follow the notes with every trigger, Note, Audio and Seq, and aren't dimmed any more: the
+  trigger only says what starts the envelope. Velocity and Env Legato still need the trigger Note. Without notes, as on
+  an audio track, Keytrack stands still at C3, as before.
+- Projects and presets saved with 0.10.0 and before sound the same, bit for bit: they keep Keytrack to the trigger Note,
+  and have it dimmed with the others, also when they are saved again. New instances have it with every trigger.
+- Such a project has a button over Keytrack, Follow notes in all modes, which gives it the new way for good (it can't be
+  undone; save afterwards). The manual has a section on it.
+
+## 0.10.0 – Unreleased
+
+- Tone: a gentle low-pass after the filter and Mode / BP, 200 Hz–20 kHz, for the sharpness that Mode leaves above
+  the notch. No resonance, 3 dB down at Tone, with a mild saturation as the OTA model's. Nothing but its knob moves it.
+  At 20 kHz, the default, it isn't there at all.
+- Slope: 12 or 24 dB per octave for it.
+- Low Cut: a plain high-pass after the filter, 20 Hz–1 kHz, 12 dB per octave, to clean out the bass: no resonance and no
+  saturation, unlike Mode at HP. At 20 Hz, the default, it isn't there at all.
+- All three are in the FILTER panel, in the same window size, and the response curve shows them. Noise has moved down beside
+  Drive, which it comes after.
+- Projects saved with 0.9 and before open with Low Cut 20 Hz, Tone 20 kHz and 12 dB, and sound the same, bit for bit.
+- `measure`: `--lowcut`, `--tone` and `--slope`.
+- The manual has a recipe, Warm notch pad.
+
 ## 0.9.0 – Unreleased
 
 - Glide Mode: Always (as before: every new note glides) or Legato: Keytrack glides only while another note

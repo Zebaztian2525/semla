@@ -63,7 +63,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 ///   what it did: Always ([`migrate_plugin_state`]). (Legato is called Env Legato, with the same id.)
 ///   And the field `sequencer_panel`, whether the window's sequencer panel is unfolded (true or
 ///   false); an older project's is folded.
-pub const STATE_VERSION: u32 = 10;
+/// - 11 (Semla 0.10.0): the same fields. The parameters Low Cut, Tone and Slope are new; in an older
+///   project Low Cut is 20 Hz and Tone 20 kHz, where they aren't there at all, and Slope 12 dB ([`migrate_plugin_state`]).
+/// - 12 (Semla 0.10.1): the field `keytrack_note_only` (true or false): Keytrack, with Note Priority and
+///   Glide, does nothing without the trigger Note, as it was until now. An older project gets true, so
+///   it sounds as it did; a new instance has false. It is kept when the project is saved again, until the window's button
+///   turns it off.
+pub const STATE_VERSION: u32 = 12;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 fn saved_version(field: &str) -> u32 {
@@ -106,6 +112,9 @@ fn saved_version(field: &str) -> u32 {
 ///
 /// - Version 9 → 10: Glide Mode Always, with which the engine gives exactly 0.8's samples (`envelope`
 ///   tests).
+///
+/// - Version 10 → 11: Low Cut 20 Hz, Tone 20 kHz and 12 dB, with which the engine gives exactly 0.9's samples
+///   (`engine` tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -225,6 +234,19 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             .entry("glide_mode".into())
             .or_insert(ParamValue::String("always".into()));
     }
+    if version < 11 {
+        for (id, value) in [
+            // (As it is saved: log₁₀ of the frequency. See `lib.rs`.)
+            (
+                "low_cut",
+                ParamValue::F32((crate::low_cut::OPEN as f32).log10()),
+            ),
+            ("tone", ParamValue::F32((crate::tone::OPEN as f32).log10())),
+            ("slope", ParamValue::String("12".into())),
+        ] {
+            state.params.entry(id.into()).or_insert(value);
+        }
+    }
 }
 
 /// A window size saved before the ENVELOPE panel (then 860 × 420 at scale 1, or 800 × 420), at the
@@ -248,15 +270,18 @@ pub struct State {
     pub pattern: Pattern,
     /// The window's sequencer panel is unfolded.
     pub sequencer_panel: bool,
+    /// Keytrack only with the trigger Note ([`crate::envelope::Settings::keytrack_note_only`]).
+    pub keytrack_note_only: bool,
 }
 
-/// What a project from before the seed and the sequencer has.
+/// What a project from before the fields has.
 impl Default for State {
     fn default() -> Self {
         State {
             seed: DEFAULT_SEED,
             pattern: Pattern::default(),
             sequencer_panel: false,
+            keytrack_note_only: true,
         }
     }
 }
@@ -267,6 +292,7 @@ pub struct Saved {
     seed: AtomicU32,
     pattern: SharedPattern,
     sequencer_panel: AtomicBool,
+    keytrack_note_only: AtomicBool,
 }
 
 /// A [`Pattern`] the window changes step by step while the audio thread reads it.
@@ -326,6 +352,7 @@ impl Saved {
             seed: AtomicU32::new(random_seed()),
             pattern: SharedPattern::new(&Pattern::default()),
             sequencer_panel: AtomicBool::new(false),
+            keytrack_note_only: AtomicBool::new(false),
         }
     }
 
@@ -341,6 +368,16 @@ impl Saved {
 
     pub fn set_sequencer_panel(&self, unfolded: bool) {
         self.sequencer_panel.store(unfolded, Ordering::Relaxed);
+    }
+
+    /// Whether this is a project from before 0.10.1, with Keytrack only with the trigger Note.
+    pub fn keytrack_note_only(&self) -> bool {
+        self.keytrack_note_only.load(Ordering::Relaxed)
+    }
+
+    /// From now on as a new instance, with every trigger (the window's button). Not to be undone.
+    pub fn follow_every_trigger(&self) {
+        self.keytrack_note_only.store(false, Ordering::Relaxed);
     }
 
     pub fn seed(&self) -> u32 {
@@ -360,6 +397,8 @@ impl<'a> PersistentField<'a, State> for Saved {
         self.seed.store(new.seed, Ordering::Relaxed);
         self.pattern.set(&new.pattern);
         self.set_sequencer_panel(new.sequencer_panel);
+        self.keytrack_note_only
+            .store(new.keytrack_note_only, Ordering::Relaxed);
     }
 
     fn map<F: Fn(&State) -> R, R>(&self, f: F) -> R {
@@ -367,6 +406,7 @@ impl<'a> PersistentField<'a, State> for Saved {
             seed: self.seed(),
             pattern: self.pattern.get(),
             sequencer_panel: self.sequencer_panel(),
+            keytrack_note_only: self.keytrack_note_only(),
         })
     }
 }
@@ -391,6 +431,7 @@ impl Serialize for State {
             seed: u32,
             pattern: Steps<'a>,
             sequencer_panel: bool,
+            keytrack_note_only: bool,
         }
         Saved {
             version: STATE_VERSION,
@@ -401,6 +442,7 @@ impl Serialize for State {
                 mode: &self.pattern.mode,
             },
             sequencer_panel: self.sequencer_panel,
+            keytrack_note_only: self.keytrack_note_only,
         }
         .serialize(serializer)
     }
@@ -435,6 +477,12 @@ impl State {
             &mut state.sequencer_panel,
             Value::as_bool,
         );
+        read(
+            &map,
+            "keytrack_note_only",
+            &mut state.keytrack_note_only,
+            Value::as_bool,
+        );
         if let Some(Value::Object(pattern)) = map.get("pattern") {
             read_steps(pattern, "gate", &mut state.pattern.gates, Value::as_bool);
             read_steps(pattern, "cutoff", &mut state.pattern.cutoff, |v| {
@@ -466,9 +514,9 @@ fn read_steps<T>(
 
 /// Convert an older saved state to the current field layout. Fields are then read leniently, so a
 /// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
-/// fields, and the seed (version 7) and the pattern (version 8) are read with their defaults when they
-/// are missing: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 11 { … }`.
+/// fields, and the seed (version 7), the pattern (8), the panel (10) and `keytrack_note_only` (12) are read with
+/// their defaults, an older project's, when they are missing: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
+/// here as `if version < 13 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -521,8 +569,9 @@ mod tests {
         let steps = |step: &str| format!("[{}]", [step; STEPS].join(","));
         let (gate, cutoff, mode) = (steps("false"), steps("0.0"), steps("null"));
         let pattern = format!(r#"{{"gate":{gate},"cutoff":{cutoff},"mode":{mode}}}"#);
-        let want =
-            format!(r#"{{"version":10,"seed":1,"pattern":{pattern},"sequencer_panel":false}}"#);
+        let want = format!(
+            r#"{{"version":12,"seed":1,"pattern":{pattern},"sequencer_panel":false,"keytrack_note_only":true}}"#
+        );
         assert_eq!(json, want);
         assert_eq!(load(&json), State::default());
     }
@@ -639,6 +688,54 @@ mod tests {
     );
     fixture_test!(version_9_seq_at_4x_glides_always, "version9-seq-high-4x", 9);
 
+    // Semla 0.9.0 (version 10): everything kept, the unfolded panel too, and Low Cut and Tone out of the way.
+    fixture_test!(version_10_ota_gets_tone, "version10-ota-notch-pad", 10);
+    fixture_test!(version_10_clean_gets_tone, "version10-clean-1x-seq", 10);
+    fixture_test!(
+        version_10_bp_at_4x_gets_tone,
+        "version10-bp-audio-noise-4x",
+        10
+    );
+
+    // Semla 0.10.0 (version 11): everything kept, and Keytrack with the trigger Note only.
+    fixture_test!(
+        version_11_audio_keeps_its_silent_keytrack,
+        "version11-ota-audio-keytrack",
+        11
+    );
+    fixture_test!(
+        version_11_seq_keeps_its_silent_keytrack,
+        "version11-clean-1x-seq-keytrack",
+        11
+    );
+    fixture_test!(version_11_note_at_4x_is_kept, "version11-note-tone-4x", 11);
+
+    /// Only a state that says so has Keytrack with every trigger: an older one, or one that can't be
+    /// read, doesn't.
+    #[test]
+    fn keytrack_note_only_is_saved_and_loaded() {
+        let new = Saved::new_unit();
+        assert!(!new.keytrack_note_only());
+        for old in [
+            r#"{"version":11}"#,
+            r#"{"version":12}"#,
+            "{}",
+            "null",
+            r#"{"version":12,"keytrack_note_only":0}"#,
+        ] {
+            assert!(load(old).keytrack_note_only, "{old}");
+        }
+        for note_only in [false, true] {
+            let state = State {
+                keytrack_note_only: note_only,
+                ..State::default()
+            };
+            new.set(state.clone());
+            let json = new.map(|state| serde_json::to_string(state).unwrap());
+            assert_eq!(load(&json), state);
+        }
+    }
+
     /// A pattern is saved and comes back step by step, as it was; steps that can't be read are empty,
     /// the others as saved, and values out of range are held to it.
     #[test]
@@ -731,7 +828,7 @@ mod tests {
         let json = r#"{"version":"0.5.0","params":{"model":{"string":"ota"},"drive":{"f32":12.0},
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
             "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true},
-            "glide_mode":{"string":"legato"}},"fields":{"state":"{\"version\":10,\"seed\":99}"}}"#;
+            "glide_mode":{"string":"legato"},"tone":{"f32":3.5}},"fields":{"state":"{\"version\":12,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();
@@ -749,6 +846,9 @@ mod tests {
         assert!(params.get("seq_length").is_none());
         assert_eq!(params["glide_mode"]["string"], "legato");
         assert!(params.get("glide").is_none());
+        assert_eq!(params["tone"]["f32"], 3.5);
+        assert!(params.get("slope").is_none());
+        assert!(params.get("low_cut").is_none());
         assert_eq!(load(&saved.fields["state"]).seed, 99);
     }
 

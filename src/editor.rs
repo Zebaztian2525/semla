@@ -1,6 +1,5 @@
 //! The window: a title strip (the kind of plugin, the name, help tips and the language), then the
-//! FILTER panel (the Cutoff, Resonance, Mode and Noise knobs, with the BP switch and the noise's
-//! Follow / Free; the Drive, Character, Vintage, Mix and Output knobs, with New unit under Vintage;
+//! FILTER panel (the Cutoff, Resonance, Mode, Low Cut and Tone knobs, with the BP switch and Tone's slope; the Drive, Character, Vintage, Mix and Output knobs, with New unit under Vintage;
 //! the model and the oversampling), and beside it the RESPONSE panel, the
 //! filter's low-level frequency response, over the SCOPE panel: an oscilloscope of the output
 //! over the input, and under it the input's pitch and the levels. Along the bottom the ENVELOPE
@@ -26,7 +25,7 @@ use crate::theme::{
 };
 use crate::{
     GlideModeParam, ModelParam, NoiseModeParam, OversamplingParam, PriorityParam, SemlaParams,
-    TriggerParam,
+    SlopeParam, TriggerParam,
 };
 use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
@@ -71,6 +70,12 @@ const BUTTON_GAP_IN_ROW: f32 = 6.0;
 const BP_WIDTH: f32 = 44.0;
 /// The noise's Follow and Free, in the same row under the Noise knob.
 const NOISE_MODE_WIDTH: f32 = 90.0;
+/// Tone's 12 and 24 dB, under its knob.
+const SLOPE_WIDTH: f32 = 82.0;
+/// The first row's knobs: each as wide as its name, or what is under it, needs.
+const FIRST_ROW: [f32; 5] = [74.0, 78.0, 72.0, 78.0, 88.0];
+/// The second's, alike. (The buttons under Noise and Vintage are wider, and have room under the knobs beside.)
+const SECOND_ROW: [f32; 6] = [1.0; 6];
 const KNOB_TO_BP: f32 = 2.0;
 /// The New unit button under the Vintage knob.
 const NEW_UNIT_WIDTH: f32 = 92.0;
@@ -103,6 +108,9 @@ const LEGATO_WIDTH: f32 = 70.0;
 const TRIGGER_TO_PRIORITY: f32 = 1.0;
 const PRIORITY_TO_GLIDE: f32 = 5.0;
 const GLIDE_CAPTION_WIDTH: f32 = 32.0;
+/// The button that gives an old project Keytrack with every trigger, in the panel's title strip.
+const FOLLOW_NOTES_WIDTH: f32 = 150.0;
+const FOLLOW_NOTES_HEIGHT: f32 = 16.0;
 /// The graph: the least part of its width a stage has, and the points a curve is drawn with.
 const STAGE_MIN_WIDTH: f32 = 0.03;
 const STAGE_POINTS: usize = 24;
@@ -298,8 +306,9 @@ pub(crate) fn draw_editor(
     );
 }
 
-/// The filter's knobs (Cutoff, Resonance, Mode) and Noise in a row, the BP switch under Mode and
-/// Follow / Free under Noise; under them Drive, Character, Vintage (New unit under it), Mix and Output;
+/// The filter's knobs (Cutoff, Resonance, Mode), Low Cut and Tone in a row, the BP switch under Mode and the
+/// slope under Tone; under them Drive, Noise (Follow / Free under it), Character, Vintage (New unit under it), Mix
+/// and Output;
 /// then the model and the oversampling, each under a caption. `live`: what moves the cutoff and Mode now.
 fn filter_controls(
     ui: &mut egui::Ui,
@@ -319,14 +328,24 @@ fn filter_controls(
         + CAPTION_HEIGHT
         + BUTTON_HEIGHT;
     let top = room.center().y - height * s / 2.0;
-    let each = room.width() / 4.0;
-    let knob_row = |ui: &mut egui::Ui, top: f32, knobs: &[(&str, &dyn KnobParam, &str)]| {
-        let each = room.width() / knobs.len() as f32;
-        for (i, (name, param, tip)) in knobs.iter().copied().enumerate() {
-            let rect = Rect::from_min_size(
-                Pos2::new(room.left() + i as f32 * each, top),
-                Vec2::new(each, knob::HEIGHT * s),
-            );
+    // The columns of a row of knobs, as wide to each other as these: (left, width).
+    fn columns<const N: usize>(room: Rect, widths: [f32; N]) -> [(f32, f32); N] {
+        let all: f32 = widths.iter().sum();
+        let mut left = room.left();
+        widths.map(|width| {
+            let column = (left, width / all * room.width());
+            left += column.1;
+            column
+        })
+    }
+    let (first, columns) = (columns(room, FIRST_ROW), columns(room, SECOND_ROW));
+    let knob_row = |ui: &mut egui::Ui,
+                    top: f32,
+                    columns: &[(f32, f32)],
+                    knobs: &[(&str, &dyn KnobParam, &str)]| {
+        for ((left, each), (name, param, tip)) in columns.iter().copied().zip(knobs.iter().copied())
+        {
+            let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(each, knob::HEIGHT * s));
             // The cutoff's knob shows where the cutoff is, and Mode's where the sequencer has it.
             let look = Look {
                 effective: match name {
@@ -349,17 +368,19 @@ fn filter_controls(
     knob_row(
         ui,
         top,
+        &first,
         &[
             ("Cutoff", &params.cutoff, t().cutoff_tip),
             ("Resonance", &params.resonance, t().resonance_tip),
             ("Mode", &params.mode, t().mode_tip),
-            ("Noise", &params.noise, t().noise_tip),
+            ("Low Cut", &params.low_cut, t().low_cut_tip),
+            ("Tone", &params.tone, t().tone_tip),
         ],
     );
     // BP under Mode, as on the original.
     let bp = Rect::from_center_size(
         Pos2::new(
-            room.left() + 2.5 * each,
+            first[2].0 + first[2].1 / 2.0,
             top + (knob::HEIGHT + KNOB_TO_BP + BUTTON_HEIGHT / 2.0) * s,
         ),
         Vec2::new(BP_WIDTH * s, BUTTON_HEIGHT * s),
@@ -371,14 +392,51 @@ fn filter_controls(
         setter.end_set_parameter(&params.bp);
     }
     crate::help::tip_at(ui, bp, "bp", t().bp_tip);
-    // The noise's mode under Noise.
+    // A row's button or buttons under a knob: Tone's slope here.
+    let under = |column: (f32, f32), row: f32, width: f32| {
+        Rect::from_center_size(
+            Pos2::new(column.0 + column.1 / 2.0, row),
+            Vec2::new(width * s, BUTTON_HEIGHT * s),
+        )
+    };
     choices(
         ui,
         s,
-        Rect::from_center_size(
-            Pos2::new(room.left() + 3.5 * each, bp.center().y),
-            Vec2::new(NOISE_MODE_WIDTH * s, BUTTON_HEIGHT * s),
-        ),
+        under(first[4], bp.center().y, SLOPE_WIDTH),
+        "slope",
+        &SlopeParam::ALL,
+        &t().slopes,
+        &params.slope,
+        setter,
+        t().slope_tip,
+        None,
+    );
+    let second = bp.bottom() + BP_TO_KNOBS * s;
+    knob_row(
+        ui,
+        second,
+        &columns,
+        &[
+            ("Drive", &params.drive, t().drive_tip),
+            ("Noise", &params.noise, t().noise_tip),
+            ("Character", &params.character, t().character_tip),
+            ("Vintage", &params.vintage, t().vintage_tip),
+            ("Mix", &params.mix, t().mix_tip),
+            ("Output", &params.output, t().output_tip),
+        ],
+    );
+    // Another unit, under Vintage. Not a parameter: it is saved with the project (`state`).
+    let row = second + (knob::HEIGHT + KNOB_TO_BP + BUTTON_HEIGHT / 2.0) * s;
+    let new_unit = under(columns[3], row, NEW_UNIT_WIDTH);
+    if crate::widgets::text_button(ui, s, "new-unit", new_unit, t().new_unit, false, true) {
+        params.state.change_unit();
+    }
+    crate::help::tip_at(ui, new_unit, "new-unit", t().new_unit_tip);
+    // The noise's mode, under Noise.
+    choices(
+        ui,
+        s,
+        under(columns[1], row, NOISE_MODE_WIDTH),
         "noise-mode",
         &NoiseModeParam::ALL,
         &t().noise_modes,
@@ -387,30 +445,6 @@ fn filter_controls(
         t().noise_mode_tip,
         None,
     );
-    let second = bp.bottom() + BP_TO_KNOBS * s;
-    knob_row(
-        ui,
-        second,
-        &[
-            ("Drive", &params.drive, t().drive_tip),
-            ("Character", &params.character, t().character_tip),
-            ("Vintage", &params.vintage, t().vintage_tip),
-            ("Mix", &params.mix, t().mix_tip),
-            ("Output", &params.output, t().output_tip),
-        ],
-    );
-    // Another unit, under Vintage. Not a parameter: it is saved with the project (`state`).
-    let new_unit = Rect::from_center_size(
-        Pos2::new(
-            room.center().x,
-            second + (knob::HEIGHT + KNOB_TO_BP + BUTTON_HEIGHT / 2.0) * s,
-        ),
-        Vec2::new(NEW_UNIT_WIDTH * s, BUTTON_HEIGHT * s),
-    );
-    if crate::widgets::text_button(ui, s, "new-unit", new_unit, t().new_unit, false, true) {
-        params.state.change_unit();
-    }
-    crate::help::tip_at(ui, new_unit, "new-unit", t().new_unit_tip);
 
     // The model on the left, the oversampling on the right, each under its caption.
     let caption_top = new_unit.bottom() + KNOBS_TO_BUTTONS * s;
@@ -498,7 +532,9 @@ impl<P: Param> KnobParam for P {
 /// The ENVELOPE panel: the graph, the five stages' knobs, how much it does and to which notes, what
 /// starts it (Note / Audio / Seq, with Legato), which note Keytrack follows and when it
 /// glides, and Threshold. What the trigger chosen doesn't use
-/// is dimmed, and its tip says so.
+/// (Velocity and Env Legato, or Threshold) is dimmed, and its tip says so; so are Keytrack, Note
+/// Priority and the glide in a project from before 0.10.1, where they need the trigger Note, until the
+/// button over them is clicked.
 fn envelope_controls(
     ui: &mut egui::Ui,
     room: Rect,
@@ -536,6 +572,8 @@ fn envelope_controls(
         x + width
     };
     let only_note = |tip| if note { tip } else { t().only_note_tip };
+    let tracks = note || !params.state.keytrack_note_only();
+    let tracking = |tip| if tracks { tip } else { t().old_keytrack_tip };
     let knobs: [(&str, &dyn KnobParam, &str, bool); 9] = [
         ("Attack", &params.env_attack, t().attack_tip, true),
         ("Hold", &params.env_hold, t().hold_tip, true),
@@ -552,13 +590,28 @@ fn envelope_controls(
         (
             "Keytrack",
             &params.keytrack,
-            only_note(t().keytrack_tip),
-            note,
+            tracking(t().keytrack_tip),
+            tracks,
         ),
-        ("Glide", &params.glide, only_note(t().glide_tip), note),
+        ("Glide", &params.glide, tracking(t().glide_tip), tracks),
     ];
     for (name, param, tip, enabled) in knobs {
         x = knob_at(ui, x, name, param, tip, enabled);
+    }
+    // An old project, over Keytrack and Glide: as a new one from now on. Not a parameter, and then the
+    // button is gone.
+    if params.state.keytrack_note_only() {
+        let centre = Pos2::new(
+            x - ENVELOPE_KNOB_WIDTH * s,
+            room.top() - PANEL_HEADER * s / 2.0,
+        );
+        let size = Vec2::new(FOLLOW_NOTES_WIDTH, FOLLOW_NOTES_HEIGHT) * s;
+        let button = Rect::from_center_size(centre, size);
+        let text = t().follow_notes;
+        if crate::widgets::text_button(ui, s, "follow-notes", button, text, false, true) {
+            params.state.follow_every_trigger();
+        }
+        crate::help::tip_at(ui, button, "follow-notes", t().follow_notes_tip);
     }
 
     // What starts it, under its caption, with Env Legato; which note Keytrack follows, and when it
@@ -620,9 +673,9 @@ fn envelope_controls(
         &t().priorities,
         &params.note_priority,
         setter,
-        only_note(t().priority_tip),
+        tracking(t().priority_tip),
         None,
-        note,
+        tracks,
     );
     let glide = row_at(priorities.bottom() + PRIORITY_TO_GLIDE * s, BUTTON_HEIGHT);
     let edge = glide.left() + GLIDE_CAPTION_WIDTH * s;
@@ -636,9 +689,9 @@ fn envelope_controls(
         &t().glide_modes,
         &params.glide_mode,
         setter,
-        only_note(t().glide_mode_tip),
+        tracking(t().glide_mode_tip),
         None,
-        note,
+        tracks,
     );
 
     let threshold_tip = if audio {
@@ -782,6 +835,9 @@ fn curve_of(params: &SemlaParams, sample_rate: f32, live: Snapshot) -> Curve {
         mode: live.mode_from(params.mode.value() as f64),
         bp: params.bp.value(),
         mix: params.mix.value() as f64,
+        low_cut: crate::low_cut_hz(params.low_cut.value()),
+        tone: crate::tone_hz(params.tone.value()),
+        slope: params.slope.value().slope(),
         rate: sample_rate as f64
             * effective_factor(
                 params.oversampling.value().factor(),
@@ -1568,10 +1624,14 @@ mod tests {
         let noisy = SemlaParams {
             noise: crate::percent_param("Noise", 1.0),
             noise_mode: EnumParam::new("Noise Mode", NoiseModeParam::Free),
+            // (And Low Cut and Tone at their longest.)
+            low_cut: crate::low_cut_param(999.0),
+            tone: crate::tone_param(19_960.0),
+            slope: EnumParam::new("Slope", SlopeParam::Db24),
             ..SemlaParams::default()
         };
         // The envelope's knobs at their longest texts, with the trigger Audio (Threshold on, and
-        // Velocity, Keytrack, Glide, Legato and Note Priority dimmed).
+        // Velocity and Legato dimmed).
         let wide = SemlaParams {
             env_attack: crate::time_param("Attack", 10.0, 0.0005),
             env_hold: crate::hold_param(0.999),
@@ -1593,6 +1653,8 @@ mod tests {
             ..SemlaParams::default()
         };
         let params = [SemlaParams::default(), ota_at_1x(), noisy, wide];
+        // (And the last an old project, with the button for Keytrack.)
+        params[3].state.set(crate::state::State::default());
         // Each with the sequencer folded in, and unfolded.
         let shown = [
             (Scope::default(), &params[0]),
@@ -1809,6 +1871,49 @@ mod tests {
         }
     }
 
+    /// An old project has a button that gives it Keytrack with every trigger, for good: the engine's
+    /// settings are then a new instance's, and saved so. It is no parameter. Then the button is gone,
+    /// and a new instance has none.
+    #[test]
+    fn the_button_gives_an_old_project_keytrack_with_every_trigger() {
+        use nih_plug::prelude::Params;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let scope = Scope::default();
+        let button = t().follow_notes;
+        let shown = |params: &SemlaParams| {
+            layout::take();
+            frame(&ctx, params, &scope, KIND, full(), vec![], 0.0);
+            layout::take().iter().any(|drawn| drawn.text == button)
+        };
+        assert!(!shown(&SemlaParams::default()));
+        for trigger in TriggerParam::ALL {
+            let params = SemlaParams {
+                env_trigger: EnumParam::new("Trigger", trigger),
+                keytrack: crate::percent_param("Keytrack", 1.0),
+                ..SemlaParams::default()
+            };
+            params.state.set(crate::state::State::default());
+            assert!(shown(&params) && shown(&params), "{trigger:?}");
+            let old = params.settings();
+            assert!(old.envelope.keytrack_note_only);
+            assert!(ctx
+                .read_response(Id::new(("help", "follow-notes")))
+                .is_some());
+            crate::preview::SET.with(|set| set.borrow_mut().clear());
+            click(&ctx, &params, &scope, Id::new("follow-notes"));
+            let mut new = old;
+            new.envelope.keytrack_note_only = false;
+            assert!(params.settings() == new && new.envelope.tracks());
+            assert!(crate::preview::SET.with(|set| set.borrow().is_empty()));
+            assert!(!shown(&params), "{trigger:?}");
+            let again = SemlaParams::default();
+            again.state.set(crate::state::State::default());
+            again.deserialize_fields(&params.serialize_fields());
+            assert!(!again.state.keytrack_note_only() && !shown(&again));
+        }
+    }
+
     /// Follow / Free set the noise's mode; the Mix and Noise knobs are there with their tips; and the
     /// curve in the window has Mix in it, not the noise.
     #[test]
@@ -1822,7 +1927,13 @@ mod tests {
         click(&ctx, &params, &scope, Id::new(("noise-mode", 1)));
         let set = crate::preview::SET.with(|set| set.borrow().clone());
         assert_eq!(set, [("Noise Mode".to_owned(), 1.0)]);
-        for name in ["Mix", "Noise"] {
+        // Tone's slope.
+        crate::preview::SET.with(|set| set.borrow_mut().clear());
+        click(&ctx, &params, &scope, Id::new(("slope", 0)));
+        click(&ctx, &params, &scope, Id::new(("slope", 1)));
+        let set = crate::preview::SET.with(|set| set.borrow().clone());
+        assert_eq!(set, [("Slope".to_owned(), 1.0)]);
+        for name in ["Mix", "Noise", "Low Cut", "Tone"] {
             assert!(ctx.read_response(Id::new(("knob", name))).is_some());
             assert!(ctx.read_response(Id::new(("help", name))).is_some());
         }
@@ -1838,10 +1949,31 @@ mod tests {
                 ..curve_of(&params, 48_000.0, at_rest())
             }
         );
+        // And Low Cut and Tone, where the engine has them.
+        let cut = SemlaParams {
+            low_cut: crate::low_cut_param(200.0),
+            ..SemlaParams::default()
+        };
+        let curve = curve_of(&cut, 48_000.0, at_rest());
+        let without = curve_of(&params, 48_000.0, at_rest());
+        assert!((curve.db_at(200.0) - without.db_at(200.0) + 3.01).abs() < 0.01);
+        let toned = SemlaParams {
+            tone: crate::tone_param(4000.0),
+            slope: EnumParam::new("Slope", SlopeParam::Db24),
+            ..SemlaParams::default()
+        };
+        let curve = curve_of(&toned, 48_000.0, at_rest());
+        assert!((curve.tone - 4000.0).abs() < 0.01 && curve.slope == crate::tone::Slope::Db24);
+        assert!(
+            (curve.db_at(4000.0) - curve_of(&params, 48_000.0, at_rest()).db_at(4000.0) + 3.01)
+                .abs()
+                < 0.01
+        );
     }
 
     /// The envelope's controls set their parameters; with the trigger Note Threshold is off (its tip
-    /// says why), with Audio it is on and Velocity, Keytrack, Glide, Legato and Note Priority are off.
+    /// says why), with Audio it is on and Velocity and Legato are off. Keytrack, Glide and Note Priority
+    /// are on with every trigger, but in an old project only with Note.
     #[test]
     fn the_envelopes_controls_follow_the_trigger() {
         let ctx = egui::Context::default();
@@ -1869,49 +2001,61 @@ mod tests {
             frame(&ctx, params, &scope, KIND, full(), vec![wheel], 0.0);
             taken().len()
         };
+        let old = |trigger| {
+            let params = with(trigger);
+            params.state.set(crate::state::State::default());
+            assert!(params.state.keytrack_note_only());
+            params
+        };
         for (trigger, on, off) in [
             (
                 TriggerParam::Note,
-                &["Attack", "Env Amount", "Velocity", "Keytrack", "Glide"][..],
+                &["Attack", "Env Amount", "Velocity"][..],
                 &["Threshold"][..],
             ),
             (
                 TriggerParam::Audio,
                 &["Hold", "Decay", "Sustain", "Release", "Threshold"],
-                &["Velocity", "Keytrack", "Glide"],
+                &["Velocity"],
             ),
             (
                 TriggerParam::Seq,
                 &["Attack", "Hold", "Decay", "Sustain", "Release"],
-                &["Velocity", "Keytrack", "Glide", "Threshold"],
+                &["Velocity", "Threshold"],
             ),
         ] {
-            let params = with(trigger);
-            frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
-            taken();
-            for name in on {
-                assert_eq!(wheel(&params, name), 1, "{trigger:?} {name}");
-            }
-            for name in off {
-                assert_eq!(wheel(&params, name), 0, "{trigger:?} {name}");
-            }
-            click(&ctx, &params, &scope, Id::new("legato"));
-            let legato = taken();
-            match trigger {
-                TriggerParam::Note => assert_eq!(legato, [("Env Legato".to_owned(), 1.0)]),
-                _ => assert_eq!(legato, []),
-            }
-            click(&ctx, &params, &scope, Id::new(("note priority", 1)));
-            click(&ctx, &params, &scope, Id::new(("note priority", 2)));
-            let name = || "Note Priority".to_owned();
-            match trigger {
-                TriggerParam::Note => assert_eq!(taken(), [(name(), 0.5), (name(), 1.0)]),
-                _ => assert_eq!(taken(), []),
-            }
-            click(&ctx, &params, &scope, Id::new(("glide mode", 1)));
-            match trigger {
-                TriggerParam::Note => assert_eq!(taken(), [("Glide Mode".to_owned(), 1.0)]),
-                _ => assert_eq!(taken(), []),
+            for (params, tracks) in [
+                (with(trigger), true),
+                (old(trigger), trigger == TriggerParam::Note),
+            ] {
+                frame(&ctx, &params, &scope, KIND, full(), vec![], 0.0);
+                taken();
+                for name in on {
+                    assert_eq!(wheel(&params, name), 1, "{trigger:?} {name}");
+                }
+                for name in off {
+                    assert_eq!(wheel(&params, name), 0, "{trigger:?} {name}");
+                }
+                for name in ["Keytrack", "Glide"] {
+                    let moved = wheel(&params, name);
+                    assert_eq!(moved, tracks as usize, "{trigger:?} {name}");
+                }
+                click(&ctx, &params, &scope, Id::new("legato"));
+                let legato = taken();
+                match trigger {
+                    TriggerParam::Note => assert_eq!(legato, [("Env Legato".to_owned(), 1.0)]),
+                    _ => assert_eq!(legato, []),
+                }
+                click(&ctx, &params, &scope, Id::new(("note priority", 1)));
+                click(&ctx, &params, &scope, Id::new(("note priority", 2)));
+                click(&ctx, &params, &scope, Id::new(("glide mode", 1)));
+                let set = [
+                    ("Note Priority", 0.5),
+                    ("Note Priority", 1.0),
+                    ("Glide Mode", 1.0),
+                ]
+                .map(|(name, value)| (name.to_owned(), value));
+                assert_eq!(taken(), if tracks { &set[..] } else { &[] }, "{trigger:?}");
             }
         }
         let params = with(TriggerParam::Note);

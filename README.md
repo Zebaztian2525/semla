@@ -12,14 +12,19 @@ notch from the same filter, with an oscilloscope of what it does in its window.
   notch to high-pass, continuously, modulatable without clicks) and a BP switch, Drive 0 to
   +24 dB (compensated: character, not volume), Character (how soon the OTA model saturates),
   Output −12 to +12 dB; all automatable
+- Low Cut: a plain high-pass after the filter, 20 Hz–1 kHz, 12 dB per octave, without resonance or saturation; at 20 Hz
+  it isn't there at all
+- Tone: a gentle low-pass after the filter, 200 Hz–20 kHz, 12 or 24 dB per octave, without resonance and with a
+  mild OTA saturation; at 20 kHz it isn't there at all
 - Mix (dry/wet), the dry signal delayed as the filtered one so the two stay in phase
 - Noise into the filter, following the input's level (Follow) or constant (Free): with a high
   resonance the filter sings by itself
 - A step sequencer in time with the host: 16 steps with a Gate row (starts the envelope), a Cutoff row (±4
   octaves) and a Mode row, with Rate, Length, Swing, Gate Length, Depths and Smooth; every step on its sample. It unfolds to the right of the window when you want to see it
 - A filter envelope (AHDSR, analog curves), from −8 to +8 octaves on the cutoff, started by notes
-  (sample-accurate, with velocity, legato and keytrack, which follows the last, lowest or highest note
-  and can glide, always or only between overlapping notes), by hits in the sound or by the sequencer
+  (sample-accurate, with velocity and legato), by hits in the sound or by the sequencer
+- Keytrack, whatever starts the envelope: it follows the last, lowest or highest note and can glide, always or
+  only between overlapping notes
 - Vintage: the slow drift and small left/right differences of an analog unit, from a seed saved with the
   project (so it sounds the same every time); New unit draws another
 - Two models of the filter, both zero-delay-feedback (TPT) state-variable filters:

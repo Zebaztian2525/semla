@@ -79,5 +79,14 @@
   },
   "glide_mode": {
     "string": "always"
+  },
+  "low_cut": {
+    "f32": 1.30103
+  },
+  "tone": {
+    "f32": 4.30103
+  },
+  "slope": {
+    "string": "12"
   }
 }

@@ -7,6 +7,10 @@
 //!
 //! - low-pass 1 / (s² + 2Rs + 1), band-pass s / (…), high-pass s² / (…);
 //! - the output Mode's `a·LP + b·HP` ([`mode_weights`]), or with BP on the band-pass;
+//! - times Low Cut's high-pass ([`crate::low_cut`]), unless it is open: s² / (s² + √2·s + 1) at its own
+//!   corner;
+//! - times Tone's low-pass ([`crate::tone`]), unless it is open: 1 / (s² + √2·s + 1) at its own corner, or
+//!   at 24 dB the square of it with the corner [`tone::TWO_STAGES`] times higher;
 //! - R = 1 − resonance, held at each model's least damping (Clean 0.02, OTA 0.005).
 //!
 //! With Mix under 1 the dry signal is added, `(1 − Mix) + Mix·H`: it is delayed as the wet one, so
@@ -18,7 +22,9 @@
 
 use crate::engine::{Model, CLEAN_MIN_DAMPING};
 use crate::filter::{mode_weights, MAX_CUTOFF_RATIO};
+use crate::low_cut;
 use crate::ota;
+use crate::tone::{self, Slope};
 use rustfft::num_complex::Complex;
 use std::f64::consts::PI;
 
@@ -33,6 +39,11 @@ pub struct Curve {
     pub bp: bool,
     /// The Mix knob, 0 (dry) to 1 (the filter alone).
     pub mix: f64,
+    /// Low Cut in Hz ([`low_cut::OPEN`]: none).
+    pub low_cut: f64,
+    /// Tone in Hz ([`tone::OPEN`]: none), and how steep.
+    pub tone: f64,
+    pub slope: Slope,
     /// The rate the filter runs at: the sample rate times the oversampling.
     pub rate: f64,
 }
@@ -59,7 +70,34 @@ impl Curve {
             let (a, b) = mode_weights(self.mode);
             Complex::new(a, 0.0) + b * s * s
         };
-        (1.0 - self.mix) + self.mix * (numerator / denominator)
+        let wet = numerator / denominator * self.low_cut_at(hz) * self.tone_at(hz);
+        (1.0 - self.mix) + self.mix * wet
+    }
+
+    /// Low Cut's part of it.
+    fn low_cut_at(&self, hz: f64) -> Complex<f64> {
+        if self.low_cut <= low_cut::OPEN {
+            return Complex::new(1.0, 0.0);
+        }
+        let w = (PI * hz / self.rate).tan() / tone::corner(self.low_cut, self.rate, 1.0);
+        let s = Complex::new(0.0, w);
+        s * s / (s * s + 2.0 * tone::DAMPING * s + 1.0)
+    }
+
+    /// Tone's part of it.
+    fn tone_at(&self, hz: f64) -> Complex<f64> {
+        if self.tone >= tone::OPEN {
+            return Complex::new(1.0, 0.0);
+        }
+        let stage = |higher: f64| {
+            let w = (PI * hz / self.rate).tan() / tone::corner(self.tone, self.rate, higher);
+            let s = Complex::new(0.0, w);
+            (s * s + 2.0 * tone::DAMPING * s + 1.0).inv()
+        };
+        match self.slope {
+            Slope::Db12 => stage(1.0),
+            Slope::Db24 => stage(tone::TWO_STAGES).powu(2),
+        }
     }
 
     /// The response at `hz` in dB (−∞ where it is 0: the notch's bottom).

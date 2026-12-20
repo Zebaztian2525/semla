@@ -34,6 +34,7 @@ mod i18n;
 mod kind;
 mod knob;
 mod live;
+pub mod low_cut;
 mod meter;
 pub mod noise;
 pub mod ota;
@@ -45,6 +46,7 @@ mod scope;
 pub mod sequencer;
 mod state;
 mod theme;
+pub mod tone;
 pub mod vintage;
 mod widgets;
 
@@ -56,6 +58,7 @@ use noise::NoiseMode;
 use oversampling::Factor;
 use scope::Scope;
 use sequencer::{Rate, Transport};
+use tone::Slope;
 
 /// The cutoff's range in Hz (the package's), and where it starts.
 pub const MIN_CUTOFF: f32 = 20.0;
@@ -225,6 +228,28 @@ impl GlideModeParam {
     }
 }
 
+/// How steep Tone is, as a parameter.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlopeParam {
+    #[id = "12"]
+    #[name = "12 dB"]
+    Db12,
+    #[id = "24"]
+    #[name = "24 dB"]
+    Db24,
+}
+
+impl SlopeParam {
+    pub const ALL: [SlopeParam; 2] = [SlopeParam::Db12, SlopeParam::Db24];
+
+    pub fn slope(self) -> Slope {
+        match self {
+            SlopeParam::Db12 => Slope::Db12,
+            SlopeParam::Db24 => Slope::Db24,
+        }
+    }
+}
+
 /// How long the sequencer's steps are, as a parameter.
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateParam {
@@ -286,6 +311,18 @@ pub struct SemlaParams {
     /// The BP switch: the band-pass instead of Mode, crossfaded over 20 ms.
     #[id = "bp"]
     pub bp: BoolParam,
+    /// The high-pass after the filter ([`low_cut`]), as log₁₀ of its frequency in Hz ([`low_cut_param`]);
+    /// at the bottom there is none. Glides in the engine.
+    #[id = "low_cut"]
+    pub low_cut: FloatParam,
+
+    /// The low-pass after the filter ([`tone`]), as log₁₀ of its frequency in Hz, so the knob is
+    /// exactly logarithmic ([`tone_param`]); at the top there is none. Glides in the engine.
+    #[id = "tone"]
+    pub tone: FloatParam,
+    /// 12 or 24 dB per octave, crossfaded over 20 ms.
+    #[id = "slope"]
+    pub slope: EnumParam<SlopeParam>,
     #[id = "model"]
     pub model: EnumParam<ModelParam>,
     /// Gain into the filter, 0 to +24 dB, taken off again after it. Glides in the engine.
@@ -392,6 +429,9 @@ impl Default for SemlaParams {
             resonance: resonance_param(0.0),
             mode: mode_param(0.0),
             bp: BoolParam::new("BP", false),
+            low_cut: low_cut_param(low_cut::OPEN as f32),
+            tone: tone_param(tone::OPEN as f32),
+            slope: EnumParam::new("Slope", SlopeParam::Db12),
             model: EnumParam::new("Model", ModelParam::Ota),
             drive: decibel_param("Drive", 0.0, 0.0, engine::MAX_DRIVE_DB as f32),
             character: character_param(DEFAULT_CHARACTER),
@@ -448,6 +488,78 @@ fn cutoff_param(hz: f32) -> FloatParam {
     )
     .with_value_to_string(formatters::v2s_f32_hz_then_khz(1))
     .with_string_to_value(formatters::s2v_f32_hz_then_khz())
+}
+
+/// The Low Cut parameter, starting at `hz`: 20 Hz–1 kHz. The parameter's value is log₁₀ of it (as Tone's).
+fn low_cut_param(hz: f32) -> FloatParam {
+    let hz_then_khz = formatters::v2s_f32_hz_then_khz(1);
+    let from_text = formatters::s2v_f32_hz_then_khz();
+    FloatParam::new(
+        "Low Cut",
+        hz.log10(),
+        FloatRange::Linear {
+            min: (low_cut::OPEN as f32).log10(),
+            max: (low_cut::MAX_LOW_CUT as f32).log10(),
+        },
+    )
+    .with_value_to_string(Arc::new(move |value| {
+        let hz = low_cut_hz(value) as f32;
+        // (Just over the bottom it is a filter already: not "20.0 Hz".)
+        if hz > low_cut::OPEN as f32 && hz < 20.05 {
+            format!("{:.2} Hz", hz.max(20.01))
+        } else {
+            hz_then_khz(hz)
+        }
+    }))
+    .with_string_to_value(Arc::new(move |text| {
+        from_text(text).map(|hz| hz.max(1.0).log10())
+    }))
+}
+
+/// Low Cut in Hz from the parameter's value: the bottom of its range is exactly [`low_cut::OPEN`].
+fn low_cut_hz(value: f32) -> f64 {
+    if value <= (low_cut::OPEN as f32).log10() + 1e-5 {
+        low_cut::OPEN
+    } else {
+        10f64.powf(value as f64).min(low_cut::MAX_LOW_CUT)
+    }
+}
+
+/// The Tone parameter, starting at `hz`: 200 Hz–20 kHz. The parameter's value is log₁₀ of it (as
+/// [`time_param`]'s).
+fn tone_param(hz: f32) -> FloatParam {
+    let hz_then_khz = formatters::v2s_f32_hz_then_khz(1);
+    let from_text = formatters::s2v_f32_hz_then_khz();
+    FloatParam::new(
+        "Tone",
+        hz.log10(),
+        FloatRange::Linear {
+            min: (tone::MIN_TONE as f32).log10(),
+            max: (tone::OPEN as f32).log10(),
+        },
+    )
+    .with_value_to_string(Arc::new(move |value| {
+        let hz = tone_hz(value) as f32;
+        // (Just under the top it is a filter still: not "20.0 kHz".)
+        if hz < tone::OPEN as f32 && hz >= 19_950.0 {
+            format!("{:.2} kHz", (hz / 1000.0).min(19.99))
+        } else {
+            hz_then_khz(hz)
+        }
+    }))
+    .with_string_to_value(Arc::new(move |text| {
+        from_text(text).map(|hz| hz.max(1.0).log10())
+    }))
+}
+
+/// Tone in Hz from the parameter's value: the top of its range is exactly [`tone::OPEN`], whatever the
+/// logarithm rounds to.
+fn tone_hz(value: f32) -> f64 {
+    if value >= (tone::OPEN as f32).log10() - 1e-5 {
+        tone::OPEN
+    } else {
+        10f64.powf(value as f64).max(tone::MIN_TONE)
+    }
 }
 
 /// The Resonance parameter, starting at `value`.
@@ -697,6 +809,9 @@ impl SemlaParams {
             vintage: self.vintage.value() as f64,
             seed: self.state.seed(),
             sequencer: self.sequencer_settings(),
+            low_cut: low_cut_hz(self.low_cut.value()),
+            tone: tone_hz(self.tone.value()),
+            slope: self.slope.value().slope(),
         }
     }
 }
@@ -719,6 +834,7 @@ impl SemlaParams {
             trigger: self.env_trigger.value().trigger(),
             threshold_db: self.env_threshold.value() as f64,
             legato: self.env_legato.value(),
+            keytrack_note_only: self.state.keytrack_note_only(),
         }
     }
 
@@ -1016,6 +1132,72 @@ mod tests {
             .contains(ParamFlags::NON_AUTOMATABLE));
     }
 
+    /// Low Cut: out of the way in new instances, 20 Hz exactly at the bottom, exactly logarithmic, and its
+    /// texts read back.
+    #[test]
+    fn low_cuts_parameter() {
+        let params = SemlaParams::default();
+        let low_cut = &params.low_cut;
+        assert_eq!(params.settings().low_cut, low_cut::OPEN);
+        assert_eq!(low_cut_hz(low_cut.preview_plain(0.0)), low_cut::OPEN);
+        assert_eq!(low_cut_hz(low_cut.preview_plain(1.0)), low_cut::MAX_LOW_CUT);
+        for i in 0..=100 {
+            let x = i as f32 / 100.0;
+            let hz = low_cut_hz(low_cut.preview_plain(x));
+            let want = 20.0 * 50f64.powf(x as f64);
+            assert!((hz / want - 1.0).abs() < 1e-5, "{x}: {hz} {want}");
+            let text = low_cut.normalized_value_to_string(x, true);
+            let back = low_cut.string_to_normalized_value(&text).unwrap();
+            assert!((back - x).abs() < 0.002, "{x}: {text} {back}");
+        }
+        let shown = |hz: f32| {
+            low_cut_param(hz)
+                .normalized_value_to_string(low_cut.preview_normalized(hz.log10()), true)
+        };
+        assert_eq!(shown(20.0), "20.0 Hz");
+        // A hair over it there is a filter: it doesn't say 20.0.
+        assert_eq!(shown(20.002), "20.01 Hz");
+        assert_eq!(shown(1000.0), "1.0 kHz");
+        assert!(!low_cut.flags().contains(ParamFlags::NON_AUTOMATABLE));
+    }
+
+    /// Tone: out of the way in new instances, 20 kHz exactly at the top, exactly logarithmic, and its
+    /// texts read back.
+    #[test]
+    fn tones_parameters() {
+        let params = SemlaParams::default();
+        let tone = &params.tone;
+        assert_eq!(params.settings().tone, tone::OPEN);
+        assert_eq!(params.settings().slope, Slope::Db12);
+        assert_eq!(tone_hz(tone.preview_plain(1.0)), tone::OPEN);
+        assert_eq!(tone_hz(tone.preview_plain(0.0)), tone::MIN_TONE);
+        for i in 0..=100 {
+            let x = i as f32 / 100.0;
+            let (hz, want) = (
+                tone_hz(tone.preview_plain(x)),
+                200.0 * 100f64.powf(x as f64),
+            );
+            assert!((hz / want - 1.0).abs() < 1e-5, "{x}: {hz} {want}");
+            let text = tone.normalized_value_to_string(x, true);
+            let back = tone.string_to_normalized_value(&text).unwrap();
+            assert!((back - x).abs() < 0.012, "{x}: {text} {back}");
+        }
+        let shown = |hz: f32| {
+            tone_param(hz).normalized_value_to_string(tone.preview_normalized(hz.log10()), true)
+        };
+        assert_eq!(shown(20_000.0), "20.0 kHz");
+        // A hair under it there is a filter: it doesn't say 20.0.
+        assert_eq!(shown(19_998.0), "19.99 kHz");
+        assert_eq!(shown(4500.0), "4.5 kHz");
+        assert_eq!(
+            SlopeParam::ALL.map(|s| s.slope()),
+            [Slope::Db12, Slope::Db24]
+        );
+        for flags in [tone.flags(), params.slope.flags()] {
+            assert!(!flags.contains(ParamFlags::NON_AUTOMATABLE));
+        }
+    }
+
     #[test]
     fn new_instances_are_all_wet_with_no_noise() {
         let params = SemlaParams::default();
@@ -1042,6 +1224,7 @@ mod tests {
         let envelope = params.settings().envelope;
         let default = envelope::Settings::default();
         assert_eq!((envelope.amount, envelope.keytrack), (0.0, 0.0));
+        assert!(!envelope.keytrack_note_only);
         for (got, want) in [
             (envelope.attack, default.attack),
             (envelope.decay, default.decay),
@@ -1138,6 +1321,33 @@ mod tests {
         let other = SemlaParams::default();
         other.deserialize_fields(&params.serialize_fields());
         assert_eq!(other.state.seed(), params.state.seed());
+    }
+
+    /// Keytrack follows the notes with every trigger in a new instance, also once it is saved and
+    /// opened again; a project from before 0.10.1 has it with the trigger Note only, and keeps that.
+    /// It is no parameter.
+    #[test]
+    fn old_projects_have_keytrack_with_notes_only() {
+        let note_only = |params: &SemlaParams| params.settings().envelope.keytrack_note_only;
+        let params = SemlaParams::default();
+        assert!(!note_only(&params));
+        assert!(params
+            .param_map()
+            .iter()
+            .all(|(id, ..)| id != "keytrack_note_only"));
+        let again = |params: &SemlaParams| {
+            let other = SemlaParams::default();
+            other.deserialize_fields(&params.serialize_fields());
+            other
+        };
+        assert!(!note_only(&again(&params)));
+        let old = [("state".to_owned(), r#"{"version":11,"seed":5}"#.to_owned())];
+        params.deserialize_fields(&old.into());
+        assert!(note_only(&params));
+        assert!(note_only(&again(&params)));
+        // And a new one's preset in its place.
+        params.deserialize_fields(&SemlaParams::default().serialize_fields());
+        assert!(!note_only(&params));
     }
 
     #[test]

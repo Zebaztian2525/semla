@@ -394,8 +394,8 @@ fn the_audio_trigger_doesnt_flutter() {
     }
 }
 
-/// With the trigger Audio the sound starts and lets go of the envelope, notes don't, and Keytrack
-/// is out; a change of trigger lets it go.
+/// With the trigger Audio the sound starts and lets go of the envelope and notes don't, but they move
+/// Keytrack; a change of trigger lets it go.
 #[test]
 fn the_audio_trigger_runs_the_envelope() {
     let settings = Settings {
@@ -408,7 +408,7 @@ fn the_audio_trigger_runs_the_envelope() {
     m.note_on((0, 72), 1.0);
     advance(&mut m, 100);
     assert_eq!(m.envelope().stage(), Stage::Idle);
-    assert_eq!(m.octaves(), 0.0);
+    assert_eq!(m.octaves(), 1.0);
     m.advance([0.0, 0.5]);
     assert_eq!(m.envelope().stage(), Stage::Attack);
     m.all_notes_off();
@@ -421,6 +421,169 @@ fn the_audio_trigger_runs_the_envelope() {
         ..settings
     });
     assert_eq!(m.envelope().stage(), Stage::Release);
+}
+
+/// Random notes, hits and gates, the same for all the modulators, for a block of up to 200 frames;
+/// `heard` gets their octaves at every frame.
+fn play_at_random(
+    next: &mut dyn FnMut() -> f64,
+    notes: bool,
+    modulators: &mut [Modulator],
+    mut heard: impl FnMut(&[Modulator]),
+) {
+    let (what, key, velocity) = (next(), (0, 36 + (12.0 * next()) as u8), next());
+    let length = (1.0 + 200.0 * next()) as usize;
+    let hit = if next() < 0.5 { 0.5 } else { 0.0 };
+    for m in modulators.iter_mut() {
+        match what {
+            x if notes && x < 0.35 => m.note_on(key, velocity),
+            x if notes && x < 0.7 => m.note_off(key),
+            x if notes && x < 0.72 => m.all_notes_off(),
+            x if x > 0.85 => m.gate(x > 0.9),
+            _ => {}
+        }
+    }
+    for _ in 0..length {
+        for m in modulators.iter_mut() {
+            m.advance([hit; 2]);
+        }
+        heard(modulators);
+    }
+}
+
+fn at_random(mut state: u64) -> impl FnMut() -> f64 {
+    move || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as f64 / (1u64 << 31) as f64
+    }
+}
+
+/// Keytrack, Note Priority and Glide follow the notes in the same way whatever the trigger is, bit for
+/// bit, also while the trigger changes; in an old project they do nothing without the trigger Note.
+#[test]
+fn keytrack_is_the_same_with_every_trigger() {
+    let mut next = at_random(5);
+    let triggers = [Trigger::Note, Trigger::Audio, Trigger::Seq];
+    let mut settings = Settings::default();
+    let of = |settings: Settings, trigger, keytrack_note_only| Settings {
+        trigger,
+        keytrack_note_only,
+        ..settings
+    };
+    // One for each trigger, one whose trigger changes, and two in an old project.
+    let mut all: Vec<Modulator> = (0..6).map(|_| modulator(settings)).collect();
+    let mut moved = 0;
+    for block in 0..10_000 {
+        if block % 20 == 0 {
+            settings = Settings {
+                keytrack: next(),
+                priority: [Priority::Last, Priority::Low, Priority::High][(3.0 * next()) as usize],
+                glide: (0.1 * next() - 0.03).max(0.0),
+                glide_mode: if next() < 0.5 {
+                    GlideMode::Always
+                } else {
+                    GlideMode::Legato
+                },
+                legato: next() < 0.5,
+                ..settings
+            };
+        }
+        if block % 7 == 0 {
+            let any = triggers[(3.0 * next()) as usize];
+            for (i, trigger) in triggers.into_iter().chain([any]).enumerate() {
+                all[i].set(&of(settings, trigger, false));
+            }
+            all[4].set(&of(settings, Trigger::Audio, true));
+            all[5].set(&of(settings, Trigger::Seq, true));
+        }
+        play_at_random(&mut next, true, &mut all, |all| {
+            let want = all[0].octaves();
+            for m in &all[1..4] {
+                assert_eq!(m.octaves().to_bits(), want.to_bits(), "block {block}");
+                assert_eq!(m.followed(), all[0].followed());
+            }
+            assert_eq!((all[4].octaves(), all[5].octaves()), (0.0, 0.0));
+            moved += (want != 0.0) as usize;
+        });
+    }
+    assert!(moved > 500_000, "{moved}");
+}
+
+/// An old project made new while notes are held and glide: nothing before it, then Keytrack is there in
+/// 1 ms, without a jump, and from then on it is as if it had always been so.
+#[test]
+fn an_old_project_made_new_follows_without_a_jump() {
+    for trigger in [Trigger::Audio, Trigger::Seq] {
+        for glide in [0.0, 0.2] {
+            let settings = Settings {
+                trigger,
+                keytrack: 1.0,
+                glide,
+                ..Settings::default()
+            };
+            let mut old = modulator(Settings {
+                keytrack_note_only: true,
+                ..settings
+            });
+            let mut new = modulator(settings);
+            for (key, frames) in [(72, 5000), (84, 2000)] {
+                for m in [&mut old, &mut new] {
+                    m.note_on((0, key), 1.0);
+                }
+                for _ in 0..frames {
+                    old.advance([0.0; 2]);
+                    new.advance([0.0; 2]);
+                    assert_eq!(old.octaves(), 0.0);
+                }
+            }
+            old.set(&settings);
+            let mut last = 0.0;
+            for i in 0..20_000 {
+                old.advance([0.0; 2]);
+                new.advance([0.0; 2]);
+                assert!((old.octaves() - last).abs() < 2.1 / 48.0, "{i}");
+                last = old.octaves();
+                if i >= 48 {
+                    assert!((last - new.octaves()).abs() < 1e-12, "{i}");
+                }
+            }
+            assert!(last > 1.9, "{last}");
+        }
+    }
+}
+
+/// Without notes Keytrack stays at C3 with every trigger: the octaves are the envelope's alone, as with
+/// Keytrack at 0, and as in an old project, bit for bit.
+#[test]
+fn without_notes_keytrack_changes_nothing() {
+    for trigger in [Trigger::Note, Trigger::Audio, Trigger::Seq] {
+        let mut next = at_random(6);
+        let of = |keytrack, keytrack_note_only| {
+            modulator(Settings {
+                trigger,
+                amount: 3.0,
+                keytrack,
+                glide: 0.05,
+                keytrack_note_only,
+                ..Settings::default()
+            })
+        };
+        let mut all = [of(1.0, false), of(0.0, false), of(1.0, true)];
+        let mut moved = 0;
+        for _ in 0..2000 {
+            play_at_random(&mut next, false, &mut all, |all| {
+                let octaves = all[0].octaves();
+                for m in &all[1..] {
+                    assert_eq!(octaves.to_bits(), m.octaves().to_bits(), "{trigger:?}");
+                }
+                moved += (octaves != 0.0) as usize;
+            });
+            assert_eq!(all[0].followed(), KEYTRACK_CENTRE);
+        }
+        assert_eq!(moved > 50_000, trigger != Trigger::Note, "{moved}");
+    }
 }
 
 /// The [`Modulator`] as Semla 0.7 had it (commit 85a4e31), word for word: no priority, no glide.
@@ -618,6 +781,8 @@ macro_rules! same_as {
                         _ => Trigger::Note,
                     },
                     legato: next() < 0.5,
+                    // (As those had it.)
+                    keytrack_note_only: true,
                     ..$more(&mut next)
                 };
                 new.set(&settings);

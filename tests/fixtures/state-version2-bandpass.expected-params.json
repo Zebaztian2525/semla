@@ -87,5 +87,14 @@
   "glide_mode": {
     "string": "always"
   },
+  "low_cut": {
+    "f32": 1.30103
+  },
+  "tone": {
+    "f32": 4.30103
+  },
+  "slope": {
+    "string": "12"
+  },
   "sounds": "different: Character 0.5 is held to 1"
 }

@@ -1,6 +1,7 @@
 """Notes through the built plugin, as a host sends them (CLAP note events, and MIDI): that they
 start the envelope on their very sample, that the block size makes no difference, that every way of
-ending a note does, and that Note Priority and Glide reach the keytrack.
+ending a note does, that Note Priority and Glide reach the keytrack, and that they do so with every
+trigger, except in projects from before 0.10.1.
 
 usage: python3 tests/note_input.py target/bundled/Semla.clap
 """
@@ -11,7 +12,7 @@ import sys
 from state_compat import load_and_save, midi, note_off, note_on, test_signal
 
 
-def state(**changes):
+def state(field='{"version":6}', **changes):
     """Clean at 1x (no filters around it, so a change is heard on its sample), low cutoff, the
     envelope four octaves up."""
     params = {
@@ -27,7 +28,7 @@ def state(**changes):
     }
     params.update(changes)
     return json.dumps({"version": "0.5.0", "params": params,
-                       "fields": {"state": "{\"version\":6}"}}).encode()
+                       "fields": {"state": field}}).encode()
 
 
 def blocks_of(size, seconds=0.4):
@@ -122,6 +123,26 @@ def main():
     apart = [d, (4000, note_off(62)), (5000, note_on(69, 0.8)), (9000, note_off(69))]
     check("and goes at once, as Glide 0, after a pause",
           tracked(apart, glide=0.05, mode="legato") == tracked(apart) != tracked(apart, glide=0.05))
+
+    # The trigger only says what starts the envelope: in a new project Keytrack follows the notes with
+    # all three (in an old one, as `state` makes, only with Note).
+    new = '{"version":12,"keytrack_note_only":false}'
+    for field, what in ((new, "a new project"), (None, "an old project")):
+        def keytracked(events, trigger, keytrack=1.0, amount=0.0):
+            more = {"field": field} if field else {}
+            return play(plugin, 512, events, env_amount={"f32": amount}, keytrack={"f32": keytrack},
+                        env_trigger={"string": trigger}, glide={"f32": 0.05},
+                        note_priority={"string": "high"}, glide_mode={"string": "legato"}, **more)
+
+        by_notes = keytracked(both, "note")
+        still = keytracked([], "note")
+        for trigger in ("audio", "seq"):
+            follows = by_notes if field else still
+            check(f"{what}: with the trigger {trigger} Keytrack "
+                  f"{'follows the notes as with Note' if field else 'stands still'}",
+                  keytracked(both, trigger) == follows and by_notes != still)
+            check(f"{what}: without notes Keytrack does nothing with the trigger {trigger}",
+                  keytracked([], trigger, amount=3.0) == keytracked([], trigger, 0.0, 3.0))
     sys.exit(1 if failures else 0)
 
 

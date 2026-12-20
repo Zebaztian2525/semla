@@ -136,6 +136,9 @@ fn mode_between_is_the_theorys_mix() {
                     bp: false,
                     mix: 1.0,
                     rate: FS,
+                    low_cut: crate::low_cut::OPEN,
+                    tone: crate::tone::OPEN,
+                    slope: crate::tone::Slope::Db12,
                 };
                 let frequencies: Vec<f64> = [0.1, 0.3, 0.7, 0.9, 1.0, 1.1, 1.5, 3.0, 4.0]
                     .iter()
@@ -337,6 +340,9 @@ fn the_curve_is_what_the_engine_does_at_a_low_level() {
             // (The OTA model at 1× runs at 2×: so does the curve.)
             mix: 1.0,
             rate: FS * effective_factor(factor, model).times() as f64,
+            low_cut: crate::low_cut::OPEN,
+            tone: crate::tone::OPEN,
+            slope: crate::tone::Slope::Db12,
         };
         let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
         let got =
@@ -958,6 +964,9 @@ fn dry_and_wet_are_in_phase() {
             bp: false,
             mix: 0.5,
             rate: FS * effective_factor(factor, model).times() as f64,
+            low_cut: crate::low_cut::OPEN,
+            tone: crate::tone::OPEN,
+            slope: crate::tone::Slope::Db12,
         };
         let wet = gains(low_pass);
         let half = gains(Settings {
@@ -1132,6 +1141,9 @@ fn the_curve_with_mix_is_what_the_engine_does() {
                     bp,
                     mix,
                     rate: FS * effective_factor(factor, model).times() as f64,
+                    low_cut: crate::low_cut::OPEN,
+                    tone: crate::tone::OPEN,
+                    slope: crate::tone::Slope::Db12,
                 };
                 let got = crate::analysis::sines_through_engine_db(
                     settings,
@@ -1326,6 +1338,7 @@ fn without_amount_and_keytrack_it_is_0_4_exactly() {
                     vintage: 0.0,
                     seed: settings.seed + 1,
                     sequencer: Default::default(),
+                    ..Settings::default()
                 };
             }
             new.set(settings);
@@ -1376,6 +1389,9 @@ fn engine_off_from_theory(engine: Engine, settings: &Settings, cutoff: f64, mode
         bp: settings.bp,
         mix: settings.mix,
         rate: FS * effective_factor(factor, settings.model).times() as f64,
+        low_cut: crate::low_cut::OPEN,
+        tone: crate::tone::OPEN,
+        slope: crate::tone::Slope::Db12,
     };
     crate::analysis::sines_through_db(engine, FS, &frequencies, 1e-5)
         .into_iter()
@@ -1384,10 +1400,12 @@ fn engine_off_from_theory(engine: Engine, settings: &Settings, cutoff: f64, mode
 }
 
 /// At Sustain 100 % the cutoff is Env Amount octaves from the knob's: the response is that of twice,
-/// four times and half the cutoff, within 0.1 dB. Keytrack 100 %: C4 gives twice C3's. Velocity
+/// four times and half the cutoff, within 0.1 dB. Keytrack 100 %: C4 gives twice C3's, with every
+/// trigger (in an old project only with Note). Velocity
 /// 100 %: half the velocity, half the octaves. And it stops at the filter's range.
 #[test]
 fn the_cutoff_is_where_the_octaves_put_it() {
+    use crate::envelope::Trigger;
     let mut worst = 0.0_f64;
     for (model, factor) in models_and_factors() {
         let base = Settings {
@@ -1407,6 +1425,12 @@ fn the_cutoff_is_where_the_octaves_put_it() {
             },
             ..base
         };
+        let triggered = |trigger, keytrack_note_only| {
+            let mut settings = track;
+            settings.envelope.trigger = trigger;
+            settings.envelope.keytrack_note_only = keytrack_note_only;
+            settings
+        };
         let sensitive = Settings {
             envelope: crate::envelope::Settings {
                 velocity: 1.0,
@@ -1422,6 +1446,10 @@ fn the_cutoff_is_where_the_octaves_put_it() {
             (track, 60, 1.0, 800.0),
             (track, 72, 1.0, 1600.0),
             (track, 48, 1.0, 400.0),
+            (triggered(Trigger::Audio, false), 72, 1.0, 1600.0),
+            (triggered(Trigger::Seq, false), 48, 1.0, 400.0),
+            (triggered(Trigger::Audio, true), 72, 1.0, 800.0),
+            (triggered(Trigger::Seq, true), 48, 1.0, 800.0),
             (sensitive, 60, 0.5, 1600.0),
             (sensitive, 60, 1.0, 3200.0),
         ] {
@@ -1754,6 +1782,7 @@ fn at_vintage_0_it_is_0_5_exactly() {
                         vintage: 0.0,
                         seed: (1e6 * rng.next()) as u32,
                         sequencer: Default::default(),
+                        ..Settings::default()
                     };
                 }
                 new.set(settings);
@@ -1841,6 +1870,9 @@ fn each_channel_is_the_unit_the_seed_says() {
                     bp: false,
                     mix: 1.0,
                     rate: FS * engine.factor().times() as f64,
+                    low_cut: crate::low_cut::OPEN,
+                    tone: crate::tone::OPEN,
+                    slope: crate::tone::Slope::Db12,
                 };
                 let spectrum = crate::analysis::Spectrum::of(&out[ch], FS);
                 for &hz in &frequencies {
@@ -2326,7 +2358,9 @@ fn the_gates_start_the_envelope_only_with_the_trigger_seq() {
             model,
             envelope: crate::envelope::Settings {
                 trigger,
+                // (As in an old project: else the notes below move Keytrack, as they should.)
                 keytrack: 1.0,
+                keytrack_note_only: true,
                 ..held(3.0)
             },
             sequencer: crate::sequencer::Settings {
@@ -2673,6 +2707,503 @@ fn the_glide_doesnt_click() {
                 glide < steps - 12.0 && glide < -50.0,
                 "{model:?}: {glide} {steps}"
             );
+        }
+    }
+}
+
+/// `Engine::process` as Semla 0.9 had it (commit 0459d60), word for word: no Low Cut, no Tone.
+fn process_of_0_9(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
+    let drive = engine.drive.advance();
+    let output = engine.output.advance();
+    let mix = engine.mix.advance();
+    let noise = engine.noise.next([left, right]);
+    if let Some(open) = engine.sequencer.advance() {
+        engine.modulator.gate(open);
+    }
+    engine.modulator.advance([left, right]);
+    if engine.vintage.advance() {
+        engine.set_channels();
+    }
+    let [left_offset, right_offset] = engine.vintage.offsets().map(|o| o.octaves);
+    let latency = engine.latency() as usize;
+    let times = engine.factor.times();
+    // The way into the filter: half the latency, in samples at the filter's rate.
+    let way_in = latency * times / 2;
+    let mut high = [[0.0; 4]; 2];
+    let mut dry = [0.0; 2];
+    for (ch, x) in [left, right].into_iter().enumerate() {
+        dry[ch] = engine.dry[ch].next(x, latency);
+        let mut filtered = x * drive;
+        if let Some(noise) = noise {
+            filtered += noise[ch];
+        }
+        engine.oversamplers[ch].up(engine.factor, filtered, &mut high[ch]);
+    }
+    // (Sample by sample across both channels: the cutoff's glide is shared.)
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..times {
+        // (The envelope's are the sound's, so they wait for it; the drift is too slow to matter.)
+        let back = way_in - i.min(way_in);
+        let rows = engine.sequencer.before(back, times);
+        let octaves = engine.modulator.octaves_before(back, times) + rows.octaves;
+        let octaves = [octaves + left_offset, octaves + right_offset];
+        if engine.cutoff.is_moving() || octaves != engine.octaves {
+            engine.octaves = octaves;
+            let hz = engine.cutoff.advance();
+            for (channel, octaves) in engine.channels.iter_mut().zip(octaves) {
+                channel.set_cutoff(modulated_cutoff(hz, octaves));
+            }
+        }
+        let outputs = engine.mixer.advance_with(&rows);
+        for (ch, channel) in engine.channels.iter_mut().enumerate() {
+            high[ch][i] = channel.process(high[ch][i], &outputs);
+        }
+    }
+    let gain = output / drive;
+    let mut out = [0.0; 2];
+    for (ch, y) in out.iter_mut().enumerate() {
+        // (Output is in both terms, which is the same as after the sum: so that at Mix 1 this is
+        // the wet signal alone, and at Mix 0 the dry one, to the last bit.)
+        let wet = engine.oversamplers[ch].down(engine.factor, &high[ch]) * gain;
+        *y = protect(if mix == 1.0 {
+            wet
+        } else if mix == 0.0 {
+            dry[ch] * output
+        } else {
+            (1.0 - mix) * (dry[ch] * output) + mix * wet
+        });
+    }
+    (out[0], out[1])
+}
+
+/// Every setting at random, the sequencer and Tone's slope too, and Low Cut and Tone open.
+fn wild_settings(rng: &mut Lcg, model: Model) -> Settings {
+    use crate::envelope::{GlideMode, Priority, Trigger};
+    Settings {
+        bp: rng.next() < 0.3,
+        model: if rng.next() < 0.8 {
+            model
+        } else {
+            Model::Clean
+        },
+        envelope: crate::envelope::Settings {
+            trigger: [Trigger::Note, Trigger::Audio, Trigger::Seq][(3.0 * rng.next()) as usize],
+            legato: rng.next() < 0.5,
+            decay: 0.05,
+            sustain: rng.next(),
+            amount: 16.0 * rng.next() - 8.0,
+            keytrack: rng.next(),
+            glide: 0.1 * rng.next(),
+            glide_mode: if rng.next() < 0.5 {
+                GlideMode::Always
+            } else {
+                GlideMode::Legato
+            },
+            priority: [Priority::Last, Priority::Low, Priority::High][(3.0 * rng.next()) as usize],
+            ..Default::default()
+        },
+        cutoff: 20.0 * 1000.0_f64.powf(rng.next()),
+        resonance: rng.next(),
+        mode: rng.next(),
+        drive_db: 24.0 * rng.next(),
+        output_db: 24.0 * rng.next() - 12.0,
+        character: 1.0 + 2.0 * rng.next(),
+        mix: (1.5 * rng.next()).min(1.0),
+        noise: (rng.next() - 0.5).max(0.0),
+        noise_mode: NoiseMode::Free,
+        vintage: (2.0 * rng.next() - 1.0).max(0.0),
+        seed: (1e6 * rng.next()) as u32,
+        sequencer: crate::sequencer::Settings {
+            on: rng.next() < 0.6,
+            rate: crate::sequencer::Rate::ALL[(6.0 * rng.next()) as usize],
+            length: 1 + (16.0 * rng.next()) as usize,
+            smooth: rng.next(),
+            pattern: wild_pattern(rng),
+            ..Default::default()
+        },
+        slope: if rng.next() < 0.5 {
+            Slope::Db12
+        } else {
+            Slope::Db24
+        },
+        low_cut: low_cut::OPEN,
+        tone: tone::OPEN,
+    }
+}
+
+/// Notes and the host's place for block `block` of 64 frames, the same for all the `engines`.
+fn wild_block(rng: &mut Lcg, block: usize, engines: &mut [&mut Engine]) {
+    let (note, velocity) = ((128.0 * rng.next()) as u8, rng.next());
+    for engine in engines {
+        engine.transport((block % 64 < 48).then_some(crate::sequencer::Transport {
+            beats: block as f64 * 64.0 / 24_000.0,
+            tempo: 120.0,
+            loop_range: None,
+        }));
+        match block % 10 {
+            0 | 3 | 6 => engine.note_on(0, note, velocity),
+            9 => engine.all_notes_off(),
+            _ => {}
+        }
+    }
+}
+
+/// With Low Cut at 20 Hz and Tone at 20 kHz the engine gives 0.9's samples, bit for bit, whatever everything else is; and so
+/// it does again once they have been in use and are back there (after its 20 ms, and the oversampling's
+/// memory).
+#[test]
+fn with_low_cut_and_tone_open_it_is_0_9_exactly() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(41);
+        let mut settings = wild_settings(&mut rng, model);
+        let mut new = Engine::new(FS, factor, settings);
+        let mut old = new.clone();
+        let mut after = new.clone();
+        let mut different = 0;
+        for block in 0..1200 {
+            if block % 8 == 0 {
+                settings = wild_settings(&mut rng, model);
+            }
+            new.set(settings);
+            old.set(settings);
+            // In use for 100 of every 200 blocks; a block is 1.33 ms.
+            let used = block % 200 < 100;
+            after.set(Settings {
+                low_cut: if used { 300.0 } else { low_cut::OPEN },
+                tone: if used { 500.0 } else { tone::OPEN },
+                ..settings
+            });
+            wild_block(&mut rng, block, &mut [&mut new, &mut old, &mut after]);
+            for _ in 0..64 {
+                let (l, r) = (4.0 * (rng.next() - 0.5), 4.0 * (rng.next() - 0.5));
+                let want = process_of_0_9(&mut old, l, r);
+                let bits = |(l, r): (f64, f64)| (l.to_bits(), r.to_bits());
+                let at = format!("{model:?} {factor:?} block {block}");
+                assert_eq!(bits(new.process(l, r)), bits(want), "{at}");
+                let got = after.process(l, r);
+                if block % 200 >= 120 {
+                    assert_eq!(bits(got), bits(want), "{at}, Tone used before");
+                } else if used {
+                    different += usize::from(got != want);
+                }
+            }
+        }
+        assert!(different > 20_000, "Tone does something: {different}");
+    }
+}
+
+/// Nothing moves Low Cut and Tone but their own knobs: with the envelope, Keytrack, Vintage and the sequencer all at
+/// work, what comes out is what came out without it through a Low Cut and a Tone by themselves. (At 1×, where nothing
+/// comes after it.)
+#[test]
+fn only_their_own_knobs_move_low_cut_and_tone() {
+    for slope in [Slope::Db12, Slope::Db24] {
+        let mut rng = Lcg(42);
+        let mut settings = Settings::default();
+        let mut engines: Vec<Engine> = Vec::new();
+        let mut alone = None;
+        for block in 0..600 {
+            if block % 8 == 0 {
+                settings = Settings {
+                    model: Model::Clean,
+                    drive_db: 0.0,
+                    output_db: 0.0,
+                    noise: 0.0,
+                    mix: 1.0,
+                    resonance: 0.5 * rng.next(),
+                    slope,
+                    ..wild_settings(&mut rng, Model::Clean)
+                };
+            }
+            let toned = Settings {
+                low_cut: 250.0,
+                tone: 1500.0,
+                ..settings
+            };
+            if engines.is_empty() {
+                engines = [settings, toned]
+                    .map(|s| Engine::new(FS, Factor::X1, s))
+                    .into();
+                alone = Some((LowCut::new(FS, &toned), Tone::new(FS, &toned)));
+            }
+            let [plain, with] = &mut engines[..] else {
+                unreachable!()
+            };
+            plain.set(settings);
+            with.set(toned);
+            wild_block(&mut rng, block, &mut [&mut *plain, &mut *with]);
+            for _ in 0..64 {
+                let (l, r) = (0.5 * (rng.next() - 0.5), 0.5 * (rng.next() - 0.5));
+                let (a, b) = plain.process(l, r);
+                assert!(a.abs() < KNEE && b.abs() < KNEE);
+                let (low_cut, tone) = alone.as_mut().unwrap();
+                let want = tone.process(low_cut.process([a, b]), 1.0);
+                assert_eq!(with.process(l, r), (want[0], want[1]), "block {block}");
+            }
+        }
+    }
+}
+
+/// The window's curve with Low Cut and Tone in it is what the engine does at a low level, and what `measure` prints
+/// as the small-signal response, within 0.1 dB.
+#[test]
+fn the_curve_with_low_cut_and_tone_is_what_the_engine_does() {
+    let frequencies = [53.0, 211.0, 499.0, 997.0, 1999.0, 4001.0, 9973.0, 17011.0];
+    let mut worst = 0.0_f64;
+    for (model, factor) in models_and_factors() {
+        for slope in [Slope::Db12, Slope::Db24] {
+            for (cutoff, resonance, mode, bp, low_cut, tone, mix) in [
+                (800.0, 0.7, 0.3, false, 120.0, 4000.0, 1.0),
+                (2000.0, 0.5, 0.0, false, 1000.0, tone::OPEN, 1.0),
+                (500.0, 0.8, 0.5, false, 50.0, 12_000.0, 1.0),
+                (1200.0, 0.7, 0.0, true, low_cut::OPEN, 800.0, 1.0),
+                (1000.0, 0.6, 0.3, false, 300.0, 5000.0, 0.5),
+                (1000.0, 0.6, 0.3, false, 20.5, 19_900.0, 1.0),
+            ] {
+                let settings = Settings {
+                    cutoff,
+                    resonance,
+                    model,
+                    mode,
+                    bp,
+                    mix,
+                    low_cut,
+                    tone,
+                    slope,
+                    ..Settings::default()
+                };
+                let curve = Curve {
+                    model,
+                    cutoff,
+                    resonance,
+                    mode,
+                    bp,
+                    mix,
+                    low_cut,
+                    tone,
+                    slope,
+                    rate: FS * effective_factor(factor, model).times() as f64,
+                };
+                let got = crate::analysis::sines_through_engine_db(
+                    settings,
+                    factor,
+                    FS,
+                    &frequencies,
+                    1e-5,
+                );
+                let alone = crate::analysis::measured_curve_db(&curve, &frequencies);
+                for ((hz, got), alone) in frequencies.iter().zip(got).zip(alone) {
+                    let want = curve.db_at(*hz);
+                    // (Far down the slopes a sine is lost among the others' traces.)
+                    if want > -70.0 {
+                        let off = (got - want).abs().max((alone - want).abs());
+                        assert!(off < 0.1, "{curve:?} {hz} Hz: {got}, {alone} vs {want}");
+                        worst = worst.max(off);
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("the curve with Low Cut and Tone: at most {worst:.4} dB off");
+}
+
+/// No clicks: Tone swept and thrown from end to end and into and out of 20 kHz, and the slope switched.
+/// What that adds above 8 kHz to a 110 Hz sine is far under what the same changes give without the
+/// glides and fades.
+#[test]
+fn tone_doesnt_click() {
+    let set = |engine: &mut Engine, settings: Settings, steps: bool| {
+        engine.set(settings);
+        if steps {
+            engine.tone = Tone::new(engine.tone.rate(), &settings);
+        }
+    };
+    for (model, factor) in models_and_factors() {
+        // The highs, while `at` says Tone and the slope for each frame.
+        let highs = |steps: bool, at: &dyn Fn(usize) -> (f64, Slope)| {
+            let settings = Settings {
+                cutoff: 3000.0,
+                model,
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            let mut filters = [(); 2].map(|_| {
+                let mut filter = crate::filter::Svf::new(FS);
+                filter.set_cutoff(8000.0);
+                filter.set_type(FilterType::Highpass);
+                filter.reset();
+                filter
+            });
+            let mut now = (tone::OPEN, Slope::Db12);
+            let mut largest = 0.0_f64;
+            for i in 0..72_000 {
+                if i >= 12_000 && at(i) != now {
+                    now = at(i);
+                    let (tone, slope) = now;
+                    set(
+                        &mut engine,
+                        Settings {
+                            tone,
+                            slope,
+                            ..settings
+                        },
+                        steps,
+                    );
+                }
+                let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                let mut y = engine.process(x, x).0;
+                for filter in &mut filters {
+                    y = filter.process(y);
+                }
+                if i > 6000 {
+                    largest = largest.max(y.abs());
+                }
+            }
+            db(largest)
+        };
+        use Slope::{Db12, Db24};
+        // (2477: the changes come all over the sine.)
+        let thrown = |i: usize| ([200.0, tone::OPEN][i / 2477 % 2], Db12);
+        let steep = |i: usize| ([200.0, tone::OPEN][i / 2477 % 2], Db24);
+        let inside = |i: usize| ([300.0, 15_000.0][i / 2477 % 2], Db24);
+        let switched = |i: usize| (300.0, [Db12, Db24][i / 2477 % 2]);
+        let hurried = |i: usize| ([200.0, tone::OPEN][i / 331 % 2], [Db12, Db24][i / 487 % 2]);
+        // A new value every 64 frames: an LFO at 5 Hz over the whole range, the top too.
+        let swept = |i: usize| {
+            let lfo = (2.0 * PI * 5.0 * (i / 64 * 64) as f64 / FS).sin();
+            let hz = 200.0 * 100f64.powf((0.5 + 0.55 * lfo).clamp(0.0, 1.0));
+            (if hz > 19_999.0 { tone::OPEN } else { hz }, Db24)
+        };
+        let still = highs(false, &|_| (tone::OPEN, Db12));
+        let jumps = highs(true, &thrown);
+        type Course<'a> = &'a dyn Fn(usize) -> (f64, Slope);
+        let all: [(&str, Course); 6] = [
+            ("thrown", &thrown),
+            ("at 24 dB", &steep),
+            ("not to the top", &inside),
+            ("slope", &switched),
+            ("hurried", &hurried),
+            ("swept", &swept),
+        ];
+        let got = all.map(|(name, at)| (name, highs(false, at)));
+        eprintln!(
+            "{model:?} {factor:?}: over 8 kHz {got:.1?} dBFS; still {still:.1}, jumps {jumps:.1}"
+        );
+        for (name, level) in got {
+            assert!(level < jumps - 12.0 && level < -50.0, "{name}: {level}");
+        }
+    }
+}
+
+/// With Low Cut and Tone anywhere, everything at random and a hot input: finite, under the ceiling, and silent
+/// after.
+#[test]
+fn a_wild_low_cut_and_tone_stay_finite() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(43);
+        let mut settings = Settings::default();
+        let mut engine = Engine::new(FS, factor, settings);
+        for block in 0..1500 {
+            if block % 4 == 0 {
+                settings = Settings {
+                    low_cut: (15.0 * 80f64.powf(rng.next())).clamp(low_cut::OPEN, 1000.0),
+                    tone: (200.0 * 130f64.powf(rng.next())).min(tone::OPEN),
+                    ..wild_settings(&mut rng, model)
+                };
+            }
+            engine.set(settings);
+            wild_block(&mut rng, block, &mut [&mut engine]);
+            for _ in 0..64 {
+                let (l, r) = engine.process(8.0 * (rng.next() - 0.5), 8.0 * (rng.next() - 0.5));
+                assert!(l.abs() <= CEILING && r.abs() <= CEILING, "{l} {r}");
+            }
+        }
+        engine.all_notes_off();
+        engine.set(Settings {
+            low_cut: 1000.0,
+            tone: 200.0,
+            model,
+            ..Settings::default()
+        });
+        engine.transport(None);
+        for _ in 0..3 * FS as usize {
+            engine.process(0.0, 0.0);
+        }
+        assert_eq!(engine.process(0.0, 0.0), (0.0, 0.0), "{model:?} {factor:?}");
+    }
+}
+
+/// No clicks: Low Cut swept and thrown from end to end and into and out of 20 Hz, as Tone is above.
+#[test]
+fn low_cut_doesnt_click() {
+    for (model, factor) in models_and_factors() {
+        let highs = |steps: bool, at: &dyn Fn(usize) -> f64| {
+            let settings = Settings {
+                cutoff: 3000.0,
+                model,
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            let mut filters = [(); 2].map(|_| {
+                let mut filter = crate::filter::Svf::new(FS);
+                filter.set_cutoff(8000.0);
+                filter.set_type(FilterType::Highpass);
+                filter.reset();
+                filter
+            });
+            let mut now = low_cut::OPEN;
+            let mut largest = 0.0_f64;
+            for i in 0..72_000 {
+                if i >= 12_000 && at(i) != now {
+                    now = at(i);
+                    let settings = Settings {
+                        low_cut: now,
+                        ..settings
+                    };
+                    engine.set(settings);
+                    if steps {
+                        // As if it had always been there, without the glide and the fade.
+                        let mut settled = LowCut::new(engine.low_cut.rate(), &settings);
+                        let rate = settled.rate();
+                        for k in (0..(0.2 * rate) as usize).rev() {
+                            let t = i as f64 / FS - k as f64 / rate;
+                            settled.process([0.25 * (2.0 * PI * 110.0 * t).sin(); 2]);
+                        }
+                        engine.low_cut = settled;
+                    }
+                }
+                let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                let mut y = engine.process(x, x).0;
+                for filter in &mut filters {
+                    y = filter.process(y);
+                }
+                if i > 6000 {
+                    largest = largest.max(y.abs());
+                }
+            }
+            db(largest)
+        };
+        let thrown = |i: usize| [1000.0, low_cut::OPEN][i / 2477 % 2];
+        let inside = |i: usize| [30.0, 1000.0][i / 2477 % 2];
+        let hurried = |i: usize| [1000.0, low_cut::OPEN][i / 331 % 2];
+        let swept = |i: usize| {
+            let lfo = (2.0 * PI * 5.0 * (i / 64 * 64) as f64 / FS).sin();
+            20.0 * 50f64.powf((0.5 + 0.55 * lfo).clamp(0.0, 1.0))
+        };
+        let still = highs(false, &|_| low_cut::OPEN);
+        let jumps = highs(true, &thrown);
+        let all: [(&str, &dyn Fn(usize) -> f64); 4] = [
+            ("thrown", &thrown),
+            ("not to the bottom", &inside),
+            ("hurried", &hurried),
+            ("swept", &swept),
+        ];
+        let got = all.map(|(name, at)| (name, highs(false, at)));
+        eprintln!(
+            "{model:?} {factor:?}: over 8 kHz {got:.1?} dBFS; still {still:.1}, jumps {jumps:.1}"
+        );
+        for (name, level) in got {
+            assert!(level < jumps - 12.0 && level < -50.0, "{name}: {level}");
         }
     }
 }

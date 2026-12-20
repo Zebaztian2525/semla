@@ -3,8 +3,12 @@
 1. [Installation](#1-installation)
 2. [The window](#2-the-window)
 3. [Getting started: listen to this](#3-getting-started-listen-to-this)
+   - [Warm notch pad](#warm-notch-pad)
    - [Legato glide (test and sound)](#legato-glide-test-and-sound)
 4. [Parameters](#4-parameters)
+   - [Upgrading old projects and presets](#upgrading-old-projects-and-presets)
+   - [Low Cut](#low-cut)
+   - [Tone and Slope](#tone-and-slope)
    - [Noise](#noise)
    - [Vintage](#vintage)
    - [Bitwig presets and Vintage](#bitwig-presets-and-vintage)
@@ -50,12 +54,13 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)). H
   language) and **SEQ ▸**, which unfolds the SEQUENCER panel (below). A dot on the button says that the sequencer is on
   (Seq), also while the panel is folded in.
 - **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
-  under Mode, and **Noise** with **Follow / Free** under it; below them **Drive**,
+  under Mode, **Low Cut**, and **Tone** with its slope (**12 dB / 24 dB**) under it; below them **Drive**,
+  **Noise** with **Follow / Free** under it,
   **Character**, **Vintage** (with the button **New unit** under it), **Mix** and **Output**; the **Model**: **Clean**
   or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×** (1× only for Clean: in OTA it
   is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
-  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Mix, the model
+  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Low Cut, Tone, Slope, Mix, the model
   and the oversampling, and redrawn as they change (Noise is not in it). It follows the cutoff as
   the envelope, Keytrack, Vintage and the sequencer move it (the mean of left and right). It is the theory, which the tests check against the
   filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
@@ -84,8 +89,8 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)). H
   **Attack**, **Hold**, **Decay**, **Sustain** and **Release**; **Env Amount** and
   **Velocity**; **Keytrack** and its **Glide**; the **Trigger**, **Note**, **Audio** or **Seq**, with
   **Env Legato**; the **Note Priority**, **Last**, **Low** or **High**; **Glide: Always** or **Legato**; and
-  **Threshold**. What the trigger chosen doesn't use is dimmed (Threshold with Note; Velocity, Keytrack,
-  Glide, its Always and Legato, Env Legato and Note Priority with Audio and Seq).
+  **Threshold**. What the trigger chosen doesn't use is dimmed (Threshold with Note; Velocity and
+  Env Legato with Audio and Seq). Keytrack, Note Priority and Glide work with all three.
 - While the envelope, Keytrack, Vintage or the sequencer moves the cutoff, a **blue ring** around the
   Cutoff knob goes from the knob's value to where the cutoff is. (Vintage's part is small: a few degrees
   at most.) The sequencer's Mode row does the same on the Mode knob.
@@ -167,6 +172,42 @@ Resonance: the filter thickens and the resonance peak is held down by the satura
 just getting louder. Start with Character between 1.5 and 2.6 (the default 2 is in that range):
 lower saturates sooner, higher is cleaner and rings more.
 
+### Warm notch pad
+
+A hollow, soft pad: the dip of a notch in the middle, and nothing sharp above it. Semla after a wide, sustained
+pad, rich in overtones (sawtooths):
+
+- OTA, Cutoff about 800 Hz, Resonance about 0.5, BP off
+- **Mode about 0.3**: the hollow color, between low-pass and notch
+- **Tone 3–6 kHz**, Slope 12 dB
+- **Low Cut 100–200 Hz**, when there is a bass in the song too
+- Vintage 30–50 %, if you like, and Bitwig's LFO slowly on Cutoff, or a little on Mode
+
+**Start with Tone at 20 kHz** and listen to the top: there is a thin, sharp treble left over the dip. Then turn
+Tone down until it is gone and the hollow sound is still there. 24 dB takes away more of the top, and leaves the
+same just below Tone: good for a darker pad.
+
+**Then Low Cut.** Mode 0.3 keeps the whole bass of the pad, and a wide pad has much of it, which takes the room
+from the bass line and the kick. Turn Low Cut up until the pad gets thin, and back a little. The hollow color is the
+same, but the pad lies over the bass instead of in it. Alone, without a bass under it, the pad may keep its bottom: leave
+Low Cut at 20 Hz.
+
+**Why it is needed.** Between low-pass and notch, Mode keeps all of the low-pass and mixes in some of the high-pass:
+at 0.3 it is 60 % of it. That is what makes the dip (here at about 1 kHz, a little above Cutoff), where the two cancel
+each other. But the high-pass doesn't stop there: over the dip it lets everything through, all the way up, only 4.4 dB
+lower than the bass. A low-pass at 800 Hz would have had the treble 40 dB down at 8 kHz; here it is all but there. No
+position of Mode gives the dip without it. Tone, after the mix, takes care of that treble and leaves the dip alone:
+
+| Mode 0.3, Cutoff 800 Hz, Resonance 0.5 | 50 Hz | 100 Hz | 300 Hz | 1 kHz | 2 kHz | 4 kHz | 8 kHz | 12 kHz |
+|---|---|---|---|---|---|---|---|---|
+| Low Cut 20 Hz, Tone 20 kHz (neither) | 0 dB | 0 dB | −0.2 dB | −26.9 dB | −6.5 dB | −4.9 dB | −4.5 dB | −4.5 dB |
+| Tone 4 kHz, 12 dB | 0 dB | 0 dB | −0.2 dB | −26.9 dB | −6.8 dB | −7.9 dB | −17.1 dB | −24.4 dB |
+| Tone 4 kHz, 24 dB | 0 dB | 0 dB | −0.2 dB | −26.9 dB | −6.7 dB | −7.9 dB | −22.7 dB | −36.9 dB |
+| Low Cut 150 Hz, Tone 4 kHz, 12 dB | −19.1 dB | −7.8 dB | −0.5 dB | −26.9 dB | −6.8 dB | −7.9 dB | −17.1 dB | −24.4 dB |
+
+The RESPONSE panel shows it as you turn. Low Cut and Tone stand still when the envelope or the sequencer moves the cutoff; keep Tone
+well above the dip, or the two run together into an ordinary low-pass.
+
 ### Legato glide (test and sound)
 
 A slow, wide lead or pad whose filter slides between tied notes: good for hearing what Glide Mode does,
@@ -208,6 +249,9 @@ Oversampling, see below). Which modulator for what: see
 | **Resonance** | 0–1 (default 0) | How much the filter rings at the cutoff. For small signals the gain there is 1/(2R), with R = 1 − Resonance: 0.5 (−6 dB) at 0. At 1: R = 0.02 in Clean (25, +28 dB), R = 0.005 in OTA (100, +40 dB, held down by the saturation at any real level). |
 | **Mode** | 0–1 (default 0, LP) | Low-pass (0, shown LP), notch (0.5, Notch), high-pass (1, HP), and everything between: see [Mode and BP](#mode-and-bp). Glides per sample over 1 ms, so an LFO on it doesn't click. |
 | **BP** | off / on (default off) | The band-pass; Mode is ignored while it is on. Switching crossfades over 20 ms. |
+| **Low Cut** | 20 Hz–1 kHz (default 20 Hz), logarithmic | A plain high-pass after the filter, 12 dB per octave: see [Low Cut](#low-cut). At 20 Hz it isn't there at all. Glides over 20 ms, evenly in pitch. |
+| **Tone** | 200 Hz–20 kHz (default 20 kHz), logarithmic | A gentle low-pass after the filter: see [Tone and Slope](#tone-and-slope). At 20 kHz it isn't there at all. Glides over 20 ms, evenly in pitch. |
+| **Slope** | 12 dB, 24 dB (default 12 dB) | How steeply Tone falls, per octave. A change fades over 20 ms. |
 | **Model** | Clean, OTA (default OTA) | Which filter: see [The filter](#6-the-filter-two-models). A change hands the filter's state over and crossfades over 20 ms. |
 | **Drive** | 0 to +24 dB (default 0) | Level into the filter, taken off again after it: more saturation, not more volume. Glides over 20 ms. |
 | **Character** | 1–3 (default 2), logarithmic | How soon the OTA model saturates (its OTAs' linear range): lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. (2 chosen by listening: 1.5–2.6 sounded best.) |
@@ -223,11 +267,11 @@ Oversampling, see below). Which modulator for what: see
 | **Release** | 1 ms–10 s (default 300 ms) | The time to fall to 0 after the note. |
 | **Env Amount** | −8 to +8 octaves (default 0) | How far the envelope moves the cutoff at its top. At 0 it does nothing. Glides over 20 ms. |
 | **Velocity** | 0–100 % (default 0 %) | How much the velocity scales Env Amount. Only with the trigger Note. |
-| **Keytrack** | 0–100 % (default 0 %) | How much the cutoff follows the note's pitch, from C3. Only with the trigger Note. See [Keytrack, Note Priority and Glide](#keytrack-note-priority-and-glide). |
-| **Note Priority** | Last, Low, High (default Last) | Which note Keytrack follows when several are held: the latest, the lowest or the highest. Only with the trigger Note. |
-| **Glide** | 0–1000 ms (default 0) | How long Keytrack takes to a new note, whatever the interval is. Only with the trigger Note. |
-| **Glide Mode** | Always, Legato (default Always) | Whether Keytrack glides to every new note, or only while another is held. Not the envelope's legato. Only with the trigger Note. |
-| **Trigger** | Note, Audio, Seq (default Note) | What starts the envelope: notes, hits in the sound, or the sequencer's Gate row. |
+| **Keytrack** | 0–100 % (default 0 %) | How much the cutoff follows the note's pitch, from C3, whatever the trigger is. See [Keytrack, Note Priority and Glide](#keytrack-note-priority-and-glide). |
+| **Note Priority** | Last, Low, High (default Last) | Which note Keytrack follows when several are held: the latest, the lowest or the highest. |
+| **Glide** | 0–1000 ms (default 0) | How long Keytrack takes to a new note, whatever the interval is. |
+| **Glide Mode** | Always, Legato (default Always) | Whether Keytrack glides to every new note, or only while another is held. Not the envelope's legato. |
+| **Trigger** | Note, Audio, Seq (default Note) | What starts the envelope: notes, hits in the sound, or the sequencer's Gate row. Only that: Keytrack follows the notes with all three. |
 | **Threshold** | −60 to 0 dBFS (default −24) | The level that counts as a hit. Only with the trigger Audio. |
 | **Env Legato** | off / on (default off) | On: overlapping notes don't start the envelope again. Only with the trigger Note. (Called Legato before 0.9.) |
 | **Seq On** | off / on (default off) | The step sequencer: see [The step sequencer](#the-step-sequencer). |
@@ -263,6 +307,69 @@ Older projects open as they sounded, bit for bit:
 - Every project from before 0.9 gets Glide Mode Always, which is exactly what it did. Legato has a new name, Env
   Legato, but is the same parameter: its value and its automation are kept.
   The sequencer panel is folded in.
+- Every project from before 0.10 gets Low Cut 20 Hz, Tone 20 kHz and 12 dB, which is exactly what it did: there neither of them is there.
+- Every project from before 0.10.1 keeps Keytrack, Note Priority and Glide to the trigger Note, as it was: with Audio and
+  Seq they are dimmed there and do nothing, also when it is saved again (and so in a preset saved by an older
+  Semla). To change it: [Upgrading old projects and presets](#upgrading-old-projects-and-presets).
+
+### Upgrading old projects and presets
+
+Until 0.10.0 Keytrack, Note Priority and Glide worked only with the trigger Note. An old project or preset keeps
+that, so that it sounds as it did. While it does, there is a button over the Keytrack and Glide knobs: **Follow notes in all
+modes**.
+
+1. Open the project, or load the preset, and open Semla's window.
+2. Click **Follow notes in all modes**. Keytrack, Note Priority and Glide now follow the notes with the triggers Audio and Seq
+   too, as in a new Semla, and the button is gone.
+3. **Save the project**, or save the preset again with **Save preset to library** in Bitwig. Bitwig isn't told that something
+   changed, so it doesn't remind you.
+
+**What you may hear:** with the trigger Audio or Seq the cutoff moves with the notes, if Keytrack is up and notes
+come. If you want the old sound, turn Keytrack to 0 %. With the trigger Note nothing changes.
+
+It **can't be undone** with Bitwig's undo. Until you have saved, the old way is still in the saved project or preset: open it
+again without saving. It is done for one Semla at a time, and it is no parameter, so it can't be automated. If you don't
+click, nothing changes.
+
+### Low Cut
+
+A plain high-pass after the filter and its Mode / BP mix, only in the wet signal: it cleans out the bass, and does nothing
+else. It falls 12 dB per octave, is 3 dB down at **Low Cut**, and has no resonance and no saturation. **At 20 Hz**, where the
+knob is in a new instance, it isn't there at all: the sound passes untouched, to the last bit. Nothing but its knob moves
+it (and your host's automation and modulators): not the envelope, Keytrack, Vintage or the sequencer.
+
+**Low Cut or Mode at HP?** Both take away bass, but they are two different things:
+
+| | Mode at HP | Low Cut |
+|---|---|---|
+| What it is | The SEM filter's own high-pass output | A second, separate filter after it |
+| Its frequency | Cutoff, with the envelope, Keytrack, Vintage and the sequencer on it | Its own knob, which stands still |
+| Resonance | Yes: it rings and whistles at the cutoff | None |
+| Saturation, Drive, Character | Yes | None |
+| Together with low-pass, notch or BP | No: it takes their place, or is mixed with them | Yes, with any of them |
+| Use it | As a sound: sweeps, thin and ringing colors | As cleaning: make room for the bass and the kick |
+
+Low Cut is what the separate HPF slider is on a Jupiter or a Juno: a simple filter beside the one with the character, to
+take the bottom out of a pad or a chord while the real filter does its work. (There it stands before the main filter; here it
+comes after it, so the filter still gets the whole sound to saturate on.)
+
+With Mix below 100 % the dry signal keeps its bass: Low Cut is only in the wet one.
+
+### Tone and Slope
+
+A second low-pass, a simple one, after the filter and its Mode / BP mix, and only in the wet signal. It takes the
+sharpness off the top, without a color of its own: no resonance and no bump, only a fall that starts softly and is
+3 dB down at **Tone**, whichever **Slope** you choose. 12 dB per octave is the softer one, 24 dB the darker.
+
+- **At 20 kHz**, where the knob is in a new instance, it isn't there at all: the sound passes untouched, to the last
+  bit. One step down there is a filter; the way in and out fades over 20 ms.
+- **It saturates mildly**, as the OTA model does and with either model: a sine at Tone's own frequency gets 0.3 %
+  distortion at −6 dBFS and 0.8 % at 0 dBFS, quieter sounds and sounds far below Tone about none. Drive and Character
+  don't change that: Tone gets the sound at the level you hear it at.
+- **Nothing but its knob moves it** (and your host's automation and modulators): not the envelope, Keytrack, Vintage or
+  the sequencer. So it can hold the top down while the filter sweeps under it.
+
+What it is good for: [Warm notch pad](#warm-notch-pad), and to round off a high-pass, a loud Noise or a hard Drive.
 
 ### Noise
 
@@ -349,6 +456,19 @@ analog envelope: fast at first, then slower.
   up it is, to the ear, there. Most of it happens early: half of the way in the first tenth.
 - **Release** is the same, from where the envelope is to 0.
 
+**The trigger and Keytrack are two separate things.** The **Trigger** (Note, Audio or Seq) says only what
+*starts the envelope*. **Keytrack** moves the cutoff with the notes whichever of them you choose, and needs no envelope
+at all:
+
+| Trigger | What starts the envelope | Velocity, Env Legato | Keytrack, Note Priority, Glide |
+|---|---|---|---|
+| **Note** | the notes | yes | follow the notes |
+| **Audio** | hits in the sound | – | follow the notes |
+| **Seq** | the sequencer's Gate row | – | follow the notes |
+
+So the sequencer can pluck the filter in time while the pitch you play decides how bright the plucks are. Where
+no notes come, as on an audio track, Keytrack stands still at C3 and changes nothing.
+
 **The trigger Note.** Semla must get the notes: put it **on an instrument track, after the
 synth**. On an audio track there are no notes, and the envelope never starts.
 
@@ -373,7 +493,7 @@ Drive.
 
 ### Keytrack, Note Priority and Glide
 
-**Keytrack** lets the cutoff follow the pitch you play, so that high notes are as bright, for their pitch,
+**Keytrack** lets the cutoff follow the pitch you play, whatever the [trigger](#the-filter-envelope) is, so that high notes are as bright, for their pitch,
 as low ones. At 100 % it moves as the pitch does, an octave for an octave: C4 gives twice the cutoff of C3 (C3 is
 MIDI note 60, Bitwig's name for it), C2 half. At 50 % it moves half as far. At C3 the cutoff is the knob's.
 
@@ -455,8 +575,8 @@ the steps move the cutoff under it.
 draw a line; double-click a step to take it back (0, –). **Clear** empties a row, **Random** fills all 16
 of its steps: half of the gates, the cutoff within ±2 octaves, any Mode. Neither can be undone.
 
-**The trigger Seq.** Now only the Gate row starts the envelope: notes and the sound don't, and Keytrack,
-Velocity and Env Legato do nothing. A gate opens only at its step's start, so when you start in the middle of a
+**The trigger Seq.** Now only the Gate row starts the envelope: notes and the sound don't, and
+Velocity and Env Legato do nothing. Keytrack, Note Priority and Glide go on following the notes. A gate opens only at its step's start, so when you start in the middle of a
 lit step, the envelope waits for the next one.
 
 **Swing** makes every second step late, and the one before it as much longer. **Smooth** lets the Cutoff
@@ -642,7 +762,7 @@ Bitwig) without clicks.
 
 ## 7 Levels: Drive, Output and the protection
 
-The signal goes: input → **Drive** → (+ noise) → filter → (Drive taken off again) → **Mix** with
+The signal goes: input → **Drive** → (+ noise) → filter → (Drive taken off again) → **Low Cut** → **Tone** → **Mix** with
 the dry input → **Output** → protection → output.
 
 - **Drive** raises the level the filter sees, so it saturates more, then lowers it by the same
@@ -690,7 +810,7 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 
 ### The signal path
 
-![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope, Keytrack, Vintage and the sequencer, Mode and BP, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
+![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope, Keytrack, Vintage and the sequencer, Mode and BP, Low Cut and Tone, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
 
 1. **Drive** multiplies the input by 0 to +24 dB (gliding over 20 ms).
 2. **Noise** is added there: a generator per channel, scaled by the input's envelope (Follow) or
@@ -706,6 +826,9 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
    the envelope (Gate), and adds its Cutoff row's octaves.
 5. **Mode and BP** mix those three into one, still at the high rate (below). The sequencer's Mode
    row takes the knob's place there.
+   **Low Cut** comes next, at the same high rate: a plain high-pass that doesn't saturate; at 20 Hz it is a straight wire.
+   Then **Tone**: one OTA low-pass (12 dB) or two in a row (24 dB), as the OTA core below
+   but without resonance, and with Drive taken off before it and put back after. At 20 kHz it is a straight wire.
 6. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
    filters delay the sound by **0, 69 or 76 samples** (1×, 2×, 4×) at the host's sample rate,
    the same at every frequency; Semla tells the host, which compensates.
@@ -829,6 +952,9 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--drive` | 0–24 dB | 0 |
 | `--output` | −12–12 dB | 0 |
 | `--character` | 1–3 | 2 |
+| `--lowcut` | 20–1000 Hz (20: none) | 20 |
+| `--tone` | 200–20000 Hz (20000: none) | 20000 |
+| `--slope` | `12`, `24` | `12` |
 | `--mix` | 0–100 % | 100 |
 | `--noise` | 0–100 % | 0 |
 | `--noise-mode` | `follow`, `free` | `follow` |
@@ -856,7 +982,7 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--seed` | which unit, 0–4294967295 | 1 |
 | `--fs` | sample rate, Hz | 48000 |
 
-The table: the small-signal response (the filter and Mix, at the rate it runs at, measured by FFT
+The table: the small-signal response (the filter, Low Cut, Tone and Mix, at the rate it runs at, measured by FFT
 of its impulse response), next to the theory (what the RESPONSE panel draws), and the response at `--level` through everything (Drive, oversampling, Output, the
 protection), a sine per frequency. Under it the THD of a 220 Hz sine at `--level`, at Drive 0,
 6, 12 and 24 dB. With `--noise` there is also the noise's level at the filter's input, at the
@@ -944,11 +1070,22 @@ many octaves up. And with Velocity up, soft notes open it less.
 **The cutoff jumps when I play chords.** That is Keytrack, which follows the latest note: choose Note
 Priority Low, or give it some Glide.
 
+**Keytrack does nothing.** No notes come (Semla must be on an instrument track, after the instrument), or they
+are all C3. If it is dimmed, with the trigger Audio or Seq, the project or the preset is from before 0.10.1, and
+keeps Keytrack to the trigger Note so that it sounds as it did: click **Follow notes in all
+modes** ([more](#upgrading-old-projects-and-presets)).
+
 **Some notes glide and others don't.** Glide is on Legato: only notes that overlap glide. Choose Always, or
 play with more or less overlap.
 
 **Left and right sound different.** That is Vintage; at 0 % they are the same. If they are too far
 apart for you, press New unit until they aren't, or turn it down.
+
+**Slope does nothing.** Tone is at 20 kHz, where it isn't there. Turn it down.
+
+**The sound is thin although Mode is at LP.** Low Cut is turned up: double-click it.
+
+**The sound is dull although Cutoff is high.** Tone is turned down: double-click it.
 
 **I pressed New unit and Bitwig doesn't ask to save.** The host isn't told that the unit changed, as it
 is no parameter. It is saved whenever the project is: save it yourself.
@@ -968,9 +1105,10 @@ changes; set it before playing. The same at 1× when switching between Clean and
 |-------|--------|--------|
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
 | New unit | Click | Another unit for Vintage (other differences and drift; can't be undone) |
 | BP | Click | Band-pass on / off |
+| 12 dB / 24 dB | Click | How steeply Tone falls |
 | Follow / Free | Click | The noise follows the input, or is constant |
 | SEQ ▸ / ◂ SEQ | Click | Unfold the sequencer to the right, or fold it in |
 | Seq (in SEQUENCER) | Click | The sequencer on / off |
@@ -979,8 +1117,9 @@ changes; set it before playing. The same at 1× when switching between Clean and
 | Cutoff or Mode step | Drag up / down, or across the steps | Draw the row |
 | Cutoff or Mode step | Double-click | Take it back (0, –) |
 | Clear / Random | Click | Empty the row, or fill it at random (can't be undone) |
-| Note / Audio / Seq | Click | What starts the envelope |
+| Note / Audio / Seq | Click | What starts the envelope (Keytrack follows the notes with all three) |
 | Env Legato | Click | Overlapping notes don't start the envelope again |
+| Follow notes in all modes (only in old projects and presets) | Click | Keytrack, Note Priority and Glide with every trigger; then the button is gone (can't be undone: save afterwards) |
 | Glide: Always / Legato | Click | Every note glides, or only overlapping ones |
 | Last / Low / High | Click | Which of the held notes Keytrack follows |
 | Clean / OTA | Click | The model |
@@ -992,7 +1131,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 
 ## Appendix: Technical reference (for DSP developers)
 
-Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/engine.rs`,
+Everything here is taken from the source (`src/filter.rs`, `src/ota.rs`, `src/low_cut.rs`, `src/tone.rs`, `src/engine.rs`,
 `src/noise.rs`, `src/envelope.rs`, `src/vintage.rs`, `src/sequencer.rs`, `src/oversampling.rs`, `src/lib.rs`, `src/state.rs`) and the test suite. Notation: *fs* is the
 rate the filter runs at (the host's rate × 1, 2 or 4), *x* the filter's input sample, *s₁*, *s₂*
 the band-pass and low-pass integrator states.
@@ -1100,7 +1239,8 @@ Per frame at the host's rate (`Engine::process`):
 
 ```
 u   = x · D                                  D = 10^(drive_dB/20),  drive 0…+24 dB
-v   = down( filter( up(u + n) ) )            n: the noise (below), nothing added when its gain is 0
+v   = down( D · tone( lowcut( filter( up(u + n) ) ) / D ) )   n: the noise (below), nothing added when its gain is 0;
+                                             lowcut, tone: A.12; at 20 Hz and at 20 kHz not there (nor the two D's)
 w   = v · (O / D)                            O = 10^(output_dB/20), output −12…+12 dB
 d   = x[t − latency] · O                     the dry signal: the input before D, latency 0, 69 or 76
 y   = protect( (1 − m)·d + m·w )             m = Mix, 0…1
@@ -1180,6 +1320,8 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | What | Time | Shape | Clock |
 |------|------|-------|-------|
 | Cutoff | 20 ms (`CUTOFF_SMOOTHING_SECONDS`) | equal ratios per sample (log Hz), g recomputed each sample | filter rate |
+| Low Cut, Tone | 20 ms (as the cutoff) | equal ratios per sample (log Hz) | filter rate |
+| Low Cut to and from 20 Hz; Tone to and from 20 kHz; Slope | 20 ms (`FADE_SECONDS`) | smoothstep (A.12) | filter rate |
 | Drive, Output | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear in dB | host rate |
 | Mix | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | host rate |
 | Env Amount | 20 ms | linear in octaves | host rate |
@@ -1215,7 +1357,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (185 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (214 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -1260,7 +1402,7 @@ current build.
 | `without_amount_and_keytrack_it_is_0_4_exactly` | Env Amount 0, Keytrack 0, notes playing, vs 0.4's `process`, both models, 1×/2×/4×, all settings changing | bit-identical | bit-identical |
 | `the_times_are_as_documented` | Attack, Decay, Release, 5 ms–10 s, at 44.1, 48 and 96 kHz; Hold; Sustain | ±2 %; ±1 sample; exact | 0.23 %; passes; exact |
 | `the_shortest_times_are_within_a_sample` | Attack 0.5 ms, Decay 1 ms at 48 kHz | 24, 48 samples ±1 | passes |
-| `the_cutoff_is_where_the_octaves_put_it` | Response with a note held, Env Amount +1, +2, −1, +8; Keytrack C2, C3, C4; Velocity, vs the theory at that cutoff | ±0.1 dB | 0.0004 dB |
+| `the_cutoff_is_where_the_octaves_put_it` | Response with a note held, Env Amount +1, +2, −1, +8; Keytrack C2, C3, C4, also with the triggers Audio and Seq; Velocity, vs the theory at that cutoff | ±0.1 dB | 0.0004 dB |
 | `the_velocity_scales_the_amount` | Velocity 0, 50, 100 %, several velocities | exact | passes |
 | `overlapping_notes_start_and_let_go_as_they_should` | 15 steps of overlapping notes, Legato off and on: stage and keytrack | as A.9 | passes |
 | `each_hit_of_a_drum_loop_starts_the_envelope_once` | Kick, snare, hats and noise floor, 32 hits, Threshold −24, −18, −12 dB | one start per hit, on the first sample over | 32 of 32 |
@@ -1298,10 +1440,26 @@ current build.
 | `always_is_0_8_exactly` | Glide Mode Always vs 0.8's `Modulator`, as above, every priority and Glide 0–0.4 s | bit-identical | bit-identical |
 | `legato_glides_only_between_overlapping_notes` | Legato: overlapping notes and back to a held one, each priority; after a pause, also in the middle of a glide and on the same note; chords on one frame in any order | 63.2 and 99 % as with Always; there after 48 samples at 48 kHz | passes; exact |
 | `the_two_legatos_are_apart` | Env Legato on and off × Glide Mode: the envelope and the keytrack apart | each changed only by its own | identical |
+| `keytrack_is_the_same_with_every_trigger` | The octaves with Note, Audio, Seq and a trigger that changes: 10 000 random notes, hits, gates and settings, Env Amount 0; the same with `keytrack_note_only` | bit-identical; with it exactly 0 in Audio and Seq | passes |
+| `an_old_project_made_new_follows_without_a_jump` | `keytrack_note_only` turned off while notes are held and glide, Audio and Seq: before it; after it; from 1 ms on vs one that always had it off | 0; no jump; the same | passes; 10⁻¹² |
+| `the_button_gives_an_old_project_keytrack_with_every_trigger` | The window's button, each trigger: the settings, the parameters, the saved state, the button | only `keytrack_note_only` changed, and saved; gone after a click, and in a new instance | passes |
+| `without_notes_keytrack_changes_nothing` | Keytrack 100 % vs 0 % and vs `keytrack_note_only`, hits and gates but no notes, each trigger | bit-identical | bit-identical |
 | `the_glide_takes_its_time` | 63.2 % and 99 % of the way, Glide 5 ms–1 s, 1–48 semitones, Keytrack 40 and 100 %, 44.1, 48 and 96 kHz; the end | T/4.605 and T, ±2 %; exactly the note | to the sample; exact |
 | `the_glide_never_jumps` | 4000 notes close together, some after pauses, Glide 0–1 s, both modes, the knob, Glide and the trigger changing | never faster than the range in 1 ms | passes |
 | `the_glide_doesnt_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) while notes go two octaves up and down, Glide 0, 1, 5, 50, 1000 ms, vs the same with jumps | 12 dB under; < −50 dBFS | ≤ −95 dBFS (−58 to −61 with jumps); Legato's notes after a pause ≤ −95, within 0.1 dB of Glide 0 |
-| state tests (`state.rs`) | Migration to v10 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7 and 0.8 plugins (`tests/fixtures/`): Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `with_low_cut_and_tone_open_it_is_0_9_exactly` | Low Cut 20 Hz, Tone 20 kHz, either Slope, vs 0.9's `process`: both models, 1×/2×/4×, every setting, notes, gates and transport at random; also after both have been in use | bit-identical | bit-identical |
+| `it_is_3_db_down_at_low_cut_and_falls_12_db_per_octave` | Low Cut alone, 21 Hz–1 kHz, at 44.1, 96 and 192 kHz: at Low Cut; above it; the slope from 1/20 to 1/10 of it | −3 ± 0.1 dB; never over 0.001 dB; 12 ± 0.1 dB/oct | −3.01 dB; passes |
+| `it_is_linear` | Low Cut, 100 times the input | 100 times the output (10⁻⁹) | passes |
+| `low_cut_doesnt_click` | As `tone_doesnt_click` below: Low Cut thrown 20 Hz ↔ 1 kHz and 30 Hz ↔ 1 kHz, and swept over its range at 5 Hz | 12 dB under; < −50 dBFS | ≤ −77 dBFS (−22 to −28 without) |
+| `it_is_3_db_down_at_tone_and_as_steep_as_it_says` | Tone alone, 200 Hz–19 kHz, both slopes, at 44.1, 96 and 192 kHz: at Tone; below it; the slope from 8 to 16 × Tone | −3 ± 0.1 dB; never over 0.001 dB; 12, 24 ± 0.2 dB/oct | −3.01 dB; passes; 12.05–12.09, 24.10–24.17 |
+| `the_curve_with_low_cut_and_tone_is_what_the_engine_does` | Low Cut 20 Hz–1 kHz, Tone 800 Hz–19.9 kHz, both slopes, both models, 1×/2×/4×, with Mode, BP and Mix: the curve vs the engine and vs `measure`'s response | ±0.1 dB | 0.0004 dB |
+| `the_saturation_is_mild` | Tone's THD at −18 / −6 / 0 dBFS, a sine at Tone; at a tenth of it | as A.12 | 12 dB: 0.018 / 0.263 / 0.844 %, 24 dB: 0.015 / 0.223 / 0.727 %; ≤ 0.012 % |
+| `drive_doesnt_change_it` | Tone with the signal and Drive 16 times up | bit-identical, 16 times up | bit-identical |
+| `it_is_solved_at_every_sample` | White noise up to +12 dBFS at 2×, 0 dBFS at 1×, Tone to 19.9 kHz | \|F\| < 10⁻⁹ | 1.1·10⁻¹⁴ |
+| `only_their_own_knobs_move_low_cut_and_tone` | The engine with both vs without them and then the two alone, while the envelope, Keytrack, Vintage and the sequencer work | identical | identical |
+| `tone_doesnt_click` | What is over 8 kHz of a 110 Hz sine (−12 dBFS) while Tone is thrown 200 Hz ↔ 20 kHz and 300 Hz ↔ 15 kHz, swept over its range at 5 Hz, and Slope switched, vs the same without the glides and fades | 12 dB under; < −50 dBFS | ≤ −92 dBFS (−23 to −30 without) |
+| `a_wild_low_cut_and_tone_stay_finite` | Low Cut, Tone and everything else at random, a hot input | finite, ≤ C; then exactly 0 | passes |
+| state tests (`state.rs`) | Migration to v12 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7, 0.8, 0.9 and 0.10.0 plugins (`tests/fixtures/`): `keytrack_note_only`; Low Cut 20 Hz; Tone 20 kHz, 12 dB; Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
 | `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, each with the sequencer folded in and unfolded: 1× locked, the noise at 100 % and the envelope's longest texts | fits, all inside the window | passes |
 | `the_window_gets_its_size_back` | 27 000 window sizes, the sequencer unfolded and folded in | the same scale; the size it was, to the pixel | passes; exact |
 | `the_button_folds_the_sequencer`, `a_host_that_says_no_gets_a_smaller_picture` | The size asked for; a host that refuses | nothing else moves; drawn inside the window there is | passes |
@@ -1321,13 +1479,15 @@ fixtures sound the same, bit for bit, without notes and with them (`--notes`), a
 Noise, with and without notes), also with other seeds at Vintage 0 %. Against the 0.6 build (state
 version 7) all 19 fixtures sound the same, bit for bit: without notes and with them, with the host
 saying nothing of its transport and playing (`--play`). Against the 0.7 build (state version 8) the same is
-true of all 22, and against the 0.8 build (state version 9) of all 25.
+true of all 22, against the 0.8 build (state version 9) of all 25, against the 0.9 build (state version 10)
+of all 28, and against the 0.10.0 build (state version 11) of all 31.
 
 `tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
 note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
 the same samples; and note off, velocity 0, All Notes Off, All Sound Off and a stopped transport all
 end a note. With Keytrack alone, Low gives the same samples whether an A comes over a held D or not, and Last and
-High differ from the A's very sample.
+High differ from the A's very sample. With the triggers Audio and Seq Keytrack gives the same samples as with
+Note; in an old project it gives those of no notes.
 
 `tests/vintage.py` does the same for the seed: it is saved as it was loaded; the same seed, and a
 saved project opened again, give the same samples, another seed others; at 0 % left and right are the
@@ -1344,7 +1504,8 @@ the sound of Seq off. And a pattern comes back as it was saved.
 The host is asked once, for the right size, when the sequencer is unfolded and folded in; the window inside
 is as large as the host's; and all of it is drawn, with nothing over its edges. It does this at first opening, opened
 again unfolded, with presets loaded while the window is open, after the corner was dragged, with a host that
-says no, and on a screen with scale 1.5.
+says no, and on a screen with scale 1.5. The button **Follow notes in all modes** changes its field in the saved state and nothing
+else, and is gone.
 
 **The low-pass at 20 kHz is not flat:** at Resonance 0 (R = 1) it is 1/(1 + s)², 3.4 dB down at
 15 kHz at 2× and 3.8 dB at 4×, so half of it with half of the dry is 3.2 and 3.5 dB down there. That
@@ -1441,8 +1602,12 @@ close  when  e < Threshold − 6 dB, ≥ 20 ms after      → Release
 ```
 
 In 30 ms the level falls 8.7 dB, so a tone down to 30 Hz (peaks 17 ms apart, −4.8 dB) holds the gate.
-Notes still move the stack but start nothing, and the keytrack term is 0. A change of trigger releases
-the envelope.
+Notes still move the stack, and K · (p + b) with it, but start nothing. A change of trigger releases
+the envelope and leaves the keytrack term alone.
+
+**Old projects** (`keytrack_note_only`, a field of the saved state, below version 12 true): K is taken as 0 without
+the trigger Note, as every Semla before 0.10.1 did. The window's button stores false in it (an atomic, read once per block), and K goes to
+its knob in 1 ms.
 
 **The trigger Seq:** the sequencer's gates (A.11) start it with v = 1 and release it; the rest as with
 Audio.
@@ -1512,7 +1677,7 @@ Character  = knob · (1 + V · 0.03 · h)
 - A new seed: for 20 ms each of d, c, r and h goes in a straight line from what it was to the new
   unit's.
 
-**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 10, "seed": n, "pattern": …, "sequencer_panel": false}` (the pattern: A.11), n a
+**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 12, "seed": n, "pattern": …, "sequencer_panel": false, "keytrack_note_only": false}` (the pattern: A.11), n a
 whole number from 0 to 2³² − 1. It is no parameter. In the plugin it is an atomic, read by the audio
 thread once per block. A new instance and New unit take theirs from the system's random numbers (through
 the standard library's hash keys); a state without a seed (version 6 and before), or with one that can't
@@ -1582,7 +1747,7 @@ those of 0.6. While it plays, or isn't idle yet, `process` returns `KeepAlive`.
 Length is:
 
 ```
-{"version": 10, "seed": n,
+{"version": 11, "seed": n,
  "pattern": {"gate": [true, false, …], "cutoff": [0.0, 1.5, …], "mode": [null, 0.5, …]},
  "sequencer_panel": false}
 ```
@@ -1593,7 +1758,72 @@ other eight settings are parameters (`seq_on`, `seq_rate`, `seq_length`, `seq_sw
 `seq_cutoff_depth`, `seq_mode_depth`, `seq_smooth`). A state of version 7 or older gets them at their
 defaults (off) and an empty pattern.
 
-### A.12 References
+### A.12 Low Cut and Tone
+
+In the wet signal after the Mode / BP mix, at the filter's rate fs, per channel: first Low Cut, then Tone, so that the
+bass taken away doesn't load Tone's OTAs.
+
+**Low Cut** (`src/low_cut.rs`) is the linear TPT state-variable filter's high-pass output, R = 1/√2 (Q = 0.707, a second-order
+Butterworth), g = tan(π·fc/fs):
+
+```
+hp = (x − (2R + g)·s₁ − s₂) / (1 + 2R·g + g²)
+bp = g·hp + s₁;    s₁ ← g·hp + bp
+lp = g·bp + s₂;    s₂ ← g·bp + lp        out = hp
+```
+
+Small-signal and large-signal response alike: s²/(s² + √2·s + 1), s = j·tan(π·f/fs)/g. No saturation, so D (Drive) needn't be
+taken off around it. The states are flushed as in A.7. At 20 Hz (`low_cut::OPEN`, exactly the bottom of the parameter's range)
+nothing runs and the samples are 0.9's. On the way out of there the states start at 0, where hp is x itself but for a factor within
+10⁻² of 1, and the output fades from x to hp over 20 ms, a smoothstep; on the way back it fades to x, and then it stops.
+Meanwhile its frequency glides as the cutoff does.
+
+**Tone** is in `src/tone.rs`. **One stage** is the OTA model's low-pass (A.3: two trapezoidal OTA integrators, the loop solved by Newton's method)
+with a fixed damping and headroom:
+
+```
+hp  = x − 2R·bp − lp        R = 1/√2 (Q = 0.707: a second-order Butterworth, no resonance)
+bp' = ωs · H·tanh(hp / H)   H = 1 (`tone::HEADROOM`; Character doesn't move it)
+lp' = ωs · H·tanh(bp / H)   out = lp
+```
+
+**12 dB** is one stage with its corner at Tone, g = tan(π·T/fs), T held at 0.49·fs. **24 dB** is two of them in
+series. Two stages of Q 0.707 are −6.02 dB at their common corner, so both corners are moved up by k:
+
+```
+|H|² = 1 / (1 + (Ω/k)⁴)² = ½ at Ω = 1   →   k = (√2 − 1)^(−1/4) = 1.2465        g = k·tan(π·T/fs)
+```
+
+with Ω the prewarped frequency over Tone's. Both slopes are so −3.01 dB at Tone at every rate. It is not a
+fourth-order Butterworth, which needs one stage with Q 1.31, a resonance of its own; the knee here is a little rounder.
+Being bilinear, the fall gets steeper near half the rate.
+
+**The level:** the mix is divided by D (Drive, A.4) before the first stage and multiplied by it after the last, so the
+OTAs get the sound at the level it is heard at, before Output. THD of a sine, both slopes alike within 0.12 %:
+
+| Level | a tenth of Tone | at Tone | its level there |
+|-------|------|------|------|
+| −18 dBFS | 0.000 % | 0.02 % | −3.03 dB |
+| −6 dBFS | 0.003 % | 0.26 % | −3.29 dB |
+| 0 dBFS | 0.012 % | 0.84 % | −4.13 dB |
+
+**Newton's method** may take up to 12 steps here (4 in A.3), as Tone can stand near 20 kHz with Clean at 1×. At 4 it
+missed for full-scale noise at 44.1 kHz with Tone over 10 kHz. At 2× and 4× every sample is solved for anything up to +12 dBFS, at 1× up to 0 dBFS; louder than
+that at 1×, with Tone near the top, the bracket holds the states but the solution is not exact.
+
+**At 20 kHz** (`tone::OPEN`, exactly the top of the parameter's range) nothing of this runs, and D isn't taken off and put on
+again: the samples are 0.9's. On the way out of there the stages start at rest at the sound's present value, and the output
+fades from the untouched signal to theirs, for 20 ms, a smoothstep; on the way back it fades to the untouched signal and then
+they stop. Meanwhile Tone glides as the cutoff does. **Slope** moves, with a smoothstep over 20 ms, k from 1 to 1.2465 and the
+output from the first stage's to the second's; the second one runs only when it is heard.
+
+The small-signal response is 1/(s² + √2·s + 1), s = j·tan(π·f/fs)/g, squared for 24 dB; the RESPONSE panel multiplies it
+onto the filter's before Mix.
+
+**The parameters:** `low_cut` and `tone` are saved as log₁₀ of the frequency in Hz (1.30103 to 3, and 2.30103 to 4.30103), `slope` as `"12"` or `"24"`. A state
+of version 10 or older gets 1.30103, 4.30103 and `"12"`.
+
+### A.13 References
 
 - Vadim Zavalishin, *The Art of VA Filter Design*, 2012: ch. 4–5 (TPT integrators, the ZDF
   state-variable filter) and ch. 6 (nonlinear SVFs, saturators inside the integrators).

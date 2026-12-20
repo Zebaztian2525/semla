@@ -69,5 +69,18 @@ ota-low-glide (Note Priority Low, Glide 250 ms, a pattern playing), clean-legato
 ms, the envelope's Legato), and seq-high-4x (the trigger Seq, High, Glide 500 ms). They keep it all and get Glide
 Mode Always, and must sound as they did, also with `--notes` and `--play` (with `OLD` a build of b3e8d63).
 
+`state-version10-*.json` were saved by Semla 0.9.0 itself (state version 10, built from commit 0459d60):
+ota-notch-pad (Mode 0.25, Vintage, Glide Mode Legato, the sequencer panel unfolded), clean-1x-seq (at 1x, the
+sequencer playing), and bp-audio-noise-4x (BP, the trigger Audio, Mix and noise at 4x, a window of another size). They keep it
+all and get Low Cut 20 Hz, Tone 20 kHz and 12 dB, and must sound as they did, also with `--notes` and `--play` (with `OLD` a
+build of 0459d60).
+
+`state-version11-*.json` were saved by Semla 0.10.0 itself (state version 11, built from commit 0459d60 with 0.10.0's
+changes, which weren't committed yet): ota-audio-keytrack (the trigger Audio, Keytrack 100 %, Glide 250 ms, Legato) and
+clean-1x-seq-keytrack (the trigger Seq with the sequencer on, Keytrack 75 %, Low), whose Keytrack was dimmed and did
+nothing, and note-tone-4x (the trigger Note, Keytrack, Low Cut, Tone and 24 dB). They keep it all and get
+`keytrack_note_only` true, with which the first two must go on standing still: `--notes` and `--play` (with `OLD` a
+build of 0.10.0).
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.

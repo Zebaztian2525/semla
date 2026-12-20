@@ -13,7 +13,8 @@
 //!
 //! with v the velocity (0–1) of the note that started the envelope, and the pitch (note − C3) / 12
 //! octaves, on its way from the note before for the time of Glide. The envelope goes straight to
-//! the cutoff, past the Cutoff knob's 20 ms glide. With Env Amount and Keytrack at 0 the octaves
+//! the cutoff, past the Cutoff knob's 20 ms glide. Keytrack follows the notes whatever starts the
+//! envelope ([`Trigger`]), except in old projects ([`Settings::keytrack_note_only`]). With Env Amount and Keytrack at 0 the octaves
 //! are exactly 0, and the engine does what it did without all this.
 
 use crate::engine::{History, Ramp};
@@ -33,7 +34,7 @@ const NOTE_SECONDS: f64 = 0.001;
 /// What is left of a glide's way after its time: 1/100.
 pub const GLIDE_REST: f64 = 0.01;
 
-/// What starts the envelope.
+/// What starts the envelope. (Only that: the notes move Keytrack with all three.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
     Note,
@@ -87,6 +88,9 @@ pub struct Settings {
     pub threshold_db: f64,
     /// Overlapping notes don't start the envelope again.
     pub legato: bool,
+    /// Keytrack is out without the trigger Note, as it was in every Semla before 0.10.1: for the
+    /// projects saved then.
+    pub keytrack_note_only: bool,
 }
 
 impl Default for Settings {
@@ -106,7 +110,15 @@ impl Default for Settings {
             trigger: Trigger::Note,
             threshold_db: -24.0,
             legato: false,
+            keytrack_note_only: false,
         }
+    }
+}
+
+impl Settings {
+    /// Whether Keytrack (with Note Priority and Glide) does anything.
+    pub fn tracks(&self) -> bool {
+        self.trigger == Trigger::Note || !self.keytrack_note_only
     }
 }
 
@@ -502,7 +514,7 @@ pub struct Modulator {
     phrase_starts: bool,
     amount: Ramp,
     /// The velocity's part of the amount; the keytrack in octaves, where it is going; the knob (0
-    /// without the trigger Note), and how far the glide is behind, which it scales.
+    /// where it does nothing, [`Settings::tracks`]), and how far the glide is behind, which it scales.
     depth: Ramp,
     track: Ramp,
     keytrack: Ramp,
@@ -536,11 +548,10 @@ impl Modulator {
     }
 
     fn track_wanted(&self) -> f64 {
-        match self.settings.trigger {
-            Trigger::Note => {
-                self.settings.keytrack * (self.key as f64 - KEYTRACK_CENTRE as f64) / 12.0
-            }
-            Trigger::Audio | Trigger::Seq => 0.0,
+        if self.settings.tracks() {
+            self.settings.keytrack * (self.key as f64 - KEYTRACK_CENTRE as f64) / 12.0
+        } else {
+            0.0
         }
     }
 
@@ -742,9 +753,10 @@ impl Modulator {
 
 /// The Keytrack knob, where it does anything.
 fn keytrack_of(settings: &Settings) -> f64 {
-    match settings.trigger {
-        Trigger::Note => settings.keytrack,
-        Trigger::Audio | Trigger::Seq => 0.0,
+    if settings.tracks() {
+        settings.keytrack
+    } else {
+        0.0
     }
 }
 

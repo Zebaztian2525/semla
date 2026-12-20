@@ -69,6 +69,8 @@ pub struct OtaSvf {
     last_bp: f64,
     filter_type: FilterType,
     fade: Fade,
+    /// Newton steps per sample, at most ([`MAX_ITERATIONS`]).
+    max_iterations: usize,
     /// The last sample's Newton steps, and how far from solved it ended (|F|), for the tests.
     pub iterations: usize,
     pub residual: f64,
@@ -86,6 +88,7 @@ impl OtaSvf {
             last_bp: 0.0,
             filter_type: FilterType::Lowpass,
             fade: Fade::new(sample_rate),
+            max_iterations: MAX_ITERATIONS,
             iterations: 0,
             residual: 0.0,
         };
@@ -105,6 +108,11 @@ impl OtaSvf {
         self.g = (PI * hz.min(self.sample_rate * MAX_CUTOFF_RATIO) / self.sample_rate).tan();
     }
 
+    /// The cutoff as the integrators' gain, g = tan(π·fc/fs) (what [`OtaSvf::set_cutoff`] works out).
+    pub fn set_corner(&mut self, g: f64) {
+        self.g = g;
+    }
+
     /// Resonance 0–1: damping R = 1 − resonance, held at [`MIN_DAMPING`] or more.
     pub fn set_resonance(&mut self, resonance: f64) {
         self.r = (1.0 - resonance).max(MIN_DAMPING);
@@ -120,6 +128,11 @@ impl OtaSvf {
     /// The OTAs' linear range H (positive; small signals are not affected).
     pub fn set_headroom(&mut self, headroom: f64) {
         self.headroom = headroom.max(1e-3);
+    }
+
+    /// Another limit on the Newton steps than [`MAX_ITERATIONS`].
+    pub fn set_max_iterations(&mut self, steps: usize) {
+        self.max_iterations = steps;
     }
 
     /// A new type: the output fades over 20 ms (as the clean model).
@@ -197,7 +210,7 @@ impl OtaSvf {
         let (mut low, mut high) = (s1 - reach - margin, s1 + reach + margin);
         let mut bp = guess.clamp(low, high);
         let mut iterations = 0;
-        while iterations < MAX_ITERATIONS {
+        while iterations < self.max_iterations {
             iterations += 1;
             let (f, df) = solve(bp);
             if f == 0.0 {

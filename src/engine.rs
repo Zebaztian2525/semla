@@ -2,7 +2,7 @@
 //! its own):
 //!
 //! ```text
-//!   in ┬→ Drive → + noise → [up 2×/4×] → filter (clean or OTA) → [down] → ÷ Drive ─ wet ┐
+//!   in ┬→ Drive → + noise → [up 2×/4×] → filter (clean or OTA) → Low Cut → Tone → [down] → ÷ Drive ─ wet ┐
 //!      └→ delay (the oversampling's) ───────────────────────────────────────────── dry ┴→
 //!   Mix → Output → protection → out
 //! ```
@@ -26,6 +26,10 @@
 //! - **The sequencer** ([`crate::sequencer`]): its Gate row starts the envelope (with that trigger),
 //!   its Cutoff row adds octaves with the envelope's, its Mode row replaces the Mode knob; delayed
 //!   as the envelope is. Off, or with the host stopped, nothing is changed.
+//! - **Low Cut** ([`crate::low_cut`]): a plain high-pass of 12 dB after the filter, at its rate. At 20 Hz
+//!   the signal goes past it untouched.
+//! - **Tone** ([`crate::tone`]): a low-pass of 12 or 24 dB after that. At 20 kHz the
+//!   signal goes past it untouched.
 //! - **The protection** ([`protect`]): a soft limit that leaves everything up to +6 dBFS alone and
 //!   rounds off what is above, so that nothing over [`CEILING`] (+9 dBFS) can come out, whatever
 //!   the resonance does.
@@ -41,10 +45,12 @@
 
 use crate::envelope::{self, Modulator};
 use crate::filter::{mode_weights, Cutoff, FilterType, Svf, FADE_SECONDS};
+use crate::low_cut::{self, LowCut};
 use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
 use crate::oversampling::{Factor, Oversampler};
 use crate::sequencer::{self, Rows, Sequencer, Transport};
+use crate::tone::{self, Slope, Tone};
 use crate::vintage::{self, Offsets, Vintage};
 
 /// The ranges of Drive and Output, in dB.
@@ -103,6 +109,11 @@ pub struct Settings {
     pub vintage: f64,
     pub seed: u32,
     pub sequencer: sequencer::Settings,
+    /// Low Cut in Hz, [`low_cut::OPEN`] (there: no filter at all) to [`low_cut::MAX_LOW_CUT`].
+    pub low_cut: f64,
+    /// Tone in Hz, [`tone::MIN_TONE`] to [`tone::OPEN`] (there: no filter at all), and how steep.
+    pub tone: f64,
+    pub slope: Slope,
 }
 
 impl Default for Settings {
@@ -123,6 +134,9 @@ impl Default for Settings {
             vintage: 0.0,
             seed: vintage::DEFAULT_SEED,
             sequencer: sequencer::Settings::default(),
+            low_cut: low_cut::OPEN,
+            tone: tone::OPEN,
+            slope: Slope::Db12,
         }
     }
 }
@@ -586,6 +600,8 @@ pub struct Engine {
     octaves: [f64; 2],
     /// Mode and BP, on the filter's clock.
     mixer: Mixer,
+    low_cut: LowCut,
+    tone: Tone,
     drive: Level,
     output: Level,
     noise: Noise,
@@ -614,6 +630,8 @@ impl Engine {
             vintage,
             octaves: [0.0; 2],
             mixer: Mixer::new(rate, &settings),
+            low_cut: LowCut::new(rate, &settings),
+            tone: Tone::new(rate, &settings),
             drive: Level::new(sample_rate, settings.drive_db),
             output: Level::new(sample_rate, settings.output_db),
             noise: Noise::new(sample_rate, settings.noise, settings.noise_mode),
@@ -663,6 +681,8 @@ impl Engine {
         self.cutoff.set_target(self.settings.cutoff);
         self.octaves = [0.0; 2];
         self.mixer = Mixer::new(rate, &self.settings);
+        self.low_cut = self.low_cut.at_rate(rate, &self.settings);
+        self.tone = self.tone.at_rate(rate, &self.settings);
         for oversampler in &mut self.oversamplers {
             oversampler.reset();
         }
@@ -677,6 +697,8 @@ impl Engine {
         self.vintage.reset();
         self.octaves = [0.0; 2];
         self.mixer.jump();
+        self.low_cut.reset(&settings);
+        self.tone.reset(&settings);
         self.drive.jump(settings.drive_db);
         self.output.jump(settings.output_db);
         self.noise.reset();
@@ -702,6 +724,8 @@ impl Engine {
         self.modulator.set(&settings.envelope);
         self.sequencer.set(&settings.sequencer);
         self.mixer.set(&settings);
+        self.low_cut.set(&settings);
+        self.tone.set(&settings);
         self.drive.set(settings.drive_db.clamp(0.0, MAX_DRIVE_DB));
         self.output
             .set(settings.output_db.clamp(MIN_OUTPUT_DB, MAX_OUTPUT_DB));
@@ -804,6 +828,12 @@ impl Engine {
             let outputs = self.mixer.advance_with(&rows);
             for (ch, channel) in self.channels.iter_mut().enumerate() {
                 high[ch][i] = channel.process(high[ch][i], &outputs);
+            }
+            if !self.low_cut.is_open() {
+                [high[0][i], high[1][i]] = self.low_cut.process([high[0][i], high[1][i]]);
+            }
+            if !self.tone.is_open() {
+                [high[0][i], high[1][i]] = self.tone.process([high[0][i], high[1][i]], drive);
             }
         }
         let gain = output / drive;

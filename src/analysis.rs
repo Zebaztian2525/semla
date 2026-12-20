@@ -5,9 +5,11 @@
 
 use crate::engine::{Engine, Mix, Model, Settings};
 use crate::filter::{FilterType, Svf};
+use crate::low_cut::LowCut;
 use crate::ota::OtaSvf;
 use crate::oversampling::Factor;
 use crate::response::Curve;
+use crate::tone::Tone;
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::f64::consts::PI;
 
@@ -68,7 +70,7 @@ pub fn impulse_response_of(
 
 /// The small-signal impulse response the curve stands for: the model's filter alone at `rate`
 /// (the rate it runs at), its three outputs mixed as the engine mixes them for Mode and BP, and
-/// the input mixed in for Mix (the delays left out: they are the same for both), `samples` long, scaled back up by the impulse's level.
+/// Low Cut and Tone after them, the input mixed in for Mix (the delays left out: they are the same for both), `samples` long, scaled back up by the impulse's level.
 pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
     let mut clean = Svf::new(curve.rate);
     let mut ota = OtaSvf::new(curve.rate);
@@ -78,6 +80,14 @@ pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
     ota.set_cutoff(curve.cutoff);
     ota.set_resonance(resonance);
     let mix = Mix::new(curve.mode, if curve.bp { 1.0 } else { 0.0 });
+    let settings = Settings {
+        low_cut: curve.low_cut,
+        tone: curve.tone,
+        slope: curve.slope,
+        ..Settings::default()
+    };
+    let mut low_cut = LowCut::new(curve.rate, &settings);
+    let mut tone = Tone::new(curve.rate, &settings);
     (0..samples)
         .map(|i| {
             let x = if i == 0 { SMALL_IMPULSE } else { 0.0 };
@@ -85,7 +95,14 @@ pub fn impulse_response_of_curve(curve: &Curve, samples: usize) -> Vec<f64> {
                 Model::Clean => clean.taps(x),
                 Model::Ota => ota.taps(x),
             };
-            ((1.0 - curve.mix) * x + curve.mix * mix.apply(taps)) / SMALL_IMPULSE
+            let mut wet = mix.apply(taps);
+            if !low_cut.is_open() {
+                wet = low_cut.process([wet; 2])[0];
+            }
+            if !tone.is_open() {
+                wet = tone.process([wet; 2], 1.0)[0];
+            }
+            ((1.0 - curve.mix) * x + curve.mix * wet) / SMALL_IMPULSE
         })
         .collect()
 }

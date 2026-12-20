@@ -1,6 +1,7 @@
 """The window in a host: the built plugin's real window, in an X11 window of a small CLAP host, with the
 sequencer panel unfolded and folded in. Checks the sizes the host is asked for, that the window inside
-gets them, and that the panel is drawn inside it.
+gets them, and that the panel is drawn inside it. And that the button for an old project's Keytrack
+changes that in its saved state, and nothing else.
 
 The clicks are sent to the plugin's window alone: the pointer isn't moved. The test shows a window for
 some seconds; to keep it off the screen, run it in a display of its own, for example
@@ -251,7 +252,7 @@ def main():
     button = lambda scale: (round((860 - 12 - 31) * scale), round((12 + 11) * scale))
     old = session.save()
     fields = json.loads(old["fields"]["state"])
-    del fields["sequencer_panel"]
+    del fields["sequencer_panel"], fields["keytrack_note_only"]
     old["fields"]["state"] = json.dumps({**fields, "version": 9})
 
     session.load(old)
@@ -276,6 +277,28 @@ def main():
     session.load(old)
     session.settle()
     is_shown("a preset with it folded in", (860, 560), False)
+
+    # An old project, whose Keytrack needs the trigger Note, until its button is clicked.
+    field = lambda saved: json.loads(saved["fields"]["state"])
+    before = session.save()
+    check("an old project has Keytrack with the trigger Note only", field(before)["keytrack_note_only"])
+    with_button = session.picture()
+    session.click(581, 427)
+    after = session.save()
+    check("the button changes that, and nothing else",
+          after["params"] == before["params"]
+          and field(after) == {**field(before), "keytrack_note_only": False}, field(after))
+    session.pointer("move", 2, 2)
+    session.settle()
+    is_shown("after the button", (860, 560), False)
+    strip = lambda rows: [row[500:660] for row in rows[420:435]]
+    check("and it is gone", strip(session.picture()) != strip(with_button)
+          and len({pixel for row in strip(session.picture()) for pixel in row}) == 1)
+    session.load(after)
+    session.settle()
+    check("also when the project is opened again", not field(session.save())["keytrack_note_only"])
+    session.load(old)
+    session.settle()
 
     # Dragged smaller by the corner, then unfolded: at the same scale.
     session.pointer("move", 855, 555)

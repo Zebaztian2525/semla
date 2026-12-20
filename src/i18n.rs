@@ -116,6 +116,8 @@ pub struct Text {
 
     /// The BP switch, and what the response curve shows.
     pub bp: &'static str,
+    /// Tone's two slopes.
+    pub slopes: [&'static str; 2],
     pub response_legend: &'static str,
     /// The noise's mode: following the input, or free.
     pub noise_modes: [&'static str; 2],
@@ -153,6 +155,9 @@ pub struct Text {
     pub resonance_tip: &'static str,
     pub mode_tip: &'static str,
     pub bp_tip: &'static str,
+    pub low_cut_tip: &'static str,
+    pub tone_tip: &'static str,
+    pub slope_tip: &'static str,
     pub response_tip: &'static str,
     pub drive_tip: &'static str,
     pub character_tip: &'static str,
@@ -177,8 +182,13 @@ pub struct Text {
     pub trigger_tip: &'static str,
     pub threshold_tip: &'static str,
     pub legato_tip: &'static str,
-    /// What only notes have (Velocity, Keytrack, Glide …) without the trigger Note, and Threshold without Audio.
+    /// What only a note that starts the envelope has (Velocity, Env Legato) without the trigger Note;
+    /// Keytrack, Note Priority and Glide there in a project from before 0.10.1; and Threshold without Audio.
     pub only_note_tip: &'static str,
+    pub old_keytrack_tip: &'static str,
+    /// The button that gives such a project Keytrack with every trigger.
+    pub follow_notes: &'static str,
+    pub follow_notes_tip: &'static str,
     pub only_audio_tip: &'static str,
     pub envelope_tip: &'static str,
     pub sequencer_button_tip: &'static str,
@@ -220,6 +230,7 @@ pub static EN: Text = Text {
     note_fx: "Note effect",
 
     bp: "BP",
+    slopes: ["12 dB", "24 dB"],
     response_legend: "Low-level response (not the saturation)",
     noise_modes: ["Follow", "Free"],
     trigger: "Trigger",
@@ -256,8 +267,16 @@ pub static EN: Text = Text {
                shows where the sequencer has it now. Double-click: LP.",
     bp_tip: "Band-pass: on, the filter's band-pass output is heard and Mode is ignored, as on \
              the original. Switching fades over 20 ms.",
+    low_cut_tip: "Cleans out the bass after the filter: a plain high-pass, 12 dB per octave, without \
+                  resonance or saturation (for a high-pass with character, turn Mode to HP). Nothing \
+                  moves it but this knob. At 20 Hz it is not there at all. Double-click: 20 Hz.",
+    tone_tip: "A gentle low-pass after the filter, without resonance: takes the sharpness off what Mode \
+               leaves at the top. Nothing moves it but this knob. At 20 kHz it is not there at all. \
+               Double-click: 20 kHz.",
+    slope_tip: "How steeply Tone falls, per octave: 12 dB is softer, 24 dB darker. Switching fades over \
+                20 ms. Does nothing with Tone at 20 kHz.",
     response_tip: "The filter's frequency response for small signals, from Cutoff, Resonance, \
-                   Mode, BP, Mix, the model and the oversampling, 20 Hz to 20 kHz. It \
+                   Mode, BP, Low Cut, Tone, Mix, the model and the oversampling, 20 Hz to 20 kHz. It \
                    moves with the envelope and the sequencer. Louder signals saturate, which the curve doesn't \
                    show: listen, or look at the scope.",
     drive_tip: "Level into the filter, 0 to +24 dB, taken off again after it: more Drive, more \
@@ -300,7 +319,8 @@ pub static EN: Text = Text {
     velocity_tip: "How much a softly played note gets less of Env Amount: 0 % every note gets all \
                    of it, 100 % in proportion to the velocity. Double-click: 0 %.",
     keytrack_tip: "The cutoff follows the note, from C3: at 100 % an octave higher note has twice \
-                   the cutoff. It follows one note at a time: see Note Priority. Double-click: 0 %.",
+                   the cutoff. It follows one note at a time (see Note Priority), whatever the Trigger is. \
+                   Double-click: 0 %.",
     glide_tip: "How long Keytrack takes to glide to a new note, 0 to 1000 ms, whatever the \
                 interval is. 0: at once. The envelope isn't affected. Double-click: 0.",
     glide_mode_tip: "When Keytrack glides. Always: to every new note. Legato: only while another \
@@ -311,14 +331,23 @@ pub static EN: Text = Text {
                    held bass note. What starts the envelope is the same for all.",
     trigger_tip: "What starts the envelope. Note: notes to the plugin (put it after the \
                   instrument on an instrument track). Audio: hits in the sound, over Threshold. \
-                  Seq: the sequencer's Gate row.",
+                  Seq: the sequencer's Gate row. Keytrack follows the notes with all three.",
     threshold_tip: "The level that starts the envelope, −60 to 0 dBFS. It is let go when the \
                     sound has fallen 6 dB under it. Double-click: −24 dB.",
     legato_tip: "The envelope's legato. On: a note played while another is held doesn't start the \
                  envelope again. Off: every note does. (Keytrack's glide has its own: Glide, \
                  Legato.)",
     only_note_tip: "Only with the trigger Note: hits in the sound and the sequencer's steps have no \
-                    pitch or velocity, and don't overlap.",
+                    velocity, and don't overlap.",
+    old_keytrack_tip: "Only with the trigger Note in this project: it was saved by Semla 0.10.0 or \
+                       older, and keeps its sound. The button above, Follow notes in all modes, \
+                       changes that.",
+    follow_notes: "Follow notes in all modes",
+    follow_notes_tip: "This project was saved by Semla 0.10.0 or older, where Keytrack, Note Priority \
+                       and Glide only work with the trigger Note. Click: they follow the notes with \
+                       Audio and Seq too, as in a new instance. The sound may change there, if \
+                       Keytrack is up and notes come. Can't be undone. Save the project or the \
+                       preset afterwards.",
     only_audio_tip: "Only with the trigger Audio.",
     envelope_tip: "The envelope's shape. The dot is where it is now. Each part is as wide as its \
                    knob is turned up, not to a common time scale.",
@@ -380,6 +409,7 @@ pub static SV: Text = Text {
     note_fx: "Noteffekt",
 
     bp: "BP",
+    slopes: ["12 dB", "24 dB"],
     response_legend: "Lågnivåsvar (visar inte mättningen)",
     noise_modes: ["Följ", "Fritt"],
     trigger: "Trigger",
@@ -416,8 +446,16 @@ pub static SV: Text = Text {
                Dubbelklick: LP.",
     bp_tip: "Bandpass: på hörs filtrets bandpassutgång och Mode gäller inte, som på \
              originalet. Bytet tonas över på 20 ms.",
+    low_cut_tip: "Städar bort basen efter filtret: ett enkelt högpass, 12 dB per oktav, utan resonans \
+                  och mättning (för ett högpass med karaktär, vrid Mode till HP). Inget annat än \
+                  den här ratten flyttar det. Vid 20 Hz är det inte med alls. Dubbelklick: 20 Hz.",
+    tone_tip: "Ett mjukt lågpass efter filtret, utan resonans: tar bort skärpan i det som Mode lämnar \
+               kvar högst upp. Inget annat än den här ratten flyttar det. Vid 20 kHz är det inte med \
+               alls. Dubbelklick: 20 kHz.",
+    slope_tip: "Hur brant Tone faller, per oktav: 12 dB är mjukare, 24 dB mörkare. Bytet tonas över på \
+                20 ms. Gör inget med Tone på 20 kHz.",
     response_tip: "Filtrets frekvenssvar för svaga signaler, från Cutoff, Resonance, Mode, BP, \
-                   Mix, modellen och översamplingen, 20 Hz till 20 kHz. Den rör sig med envelopet och sequencern. \
+                   Low Cut, Tone, Mix, modellen och översamplingen, 20 Hz till 20 kHz. Den rör sig med envelopet och sequencern. \
                    Starkare signaler mättas, vilket kurvan inte visar: lyssna, eller titta på \
                    skopet.",
     drive_tip: "Nivån in i filtret, 0 till +24 dB, som tas bort igen efter det: mer Drive ger mer \
@@ -463,8 +501,8 @@ pub static SV: Text = Text {
     velocity_tip: "Hur mycket mindre av Env Amount en svagt spelad not får: 0 % alla noter får \
                    allt, 100 % i proportion till anslaget. Dubbelklick: 0 %.",
     keytrack_tip: "Brytfrekvensen följer noten, räknat från C3: på 100 % får en oktav högre not \
-                   dubbla brytfrekvensen. Den följer en not i taget: se Notprioritet. \
-                   Dubbelklick: 0 %.",
+                   dubbla brytfrekvensen. Den följer en not i taget (se Notprioritet), \
+                   vad Trigger än står på. Dubbelklick: 0 %.",
     glide_tip: "Hur lång tid Keytrack tar på sig att glida till en ny not, 0 till 1000 ms, hur \
                 stort intervallet än är. 0: genast. Envelopet påverkas inte. Dubbelklick: 0.",
     glide_mode_tip: "När Keytrack glider. Alltid: till varje ny not. Legato: bara medan en annan \
@@ -475,7 +513,7 @@ pub static SV: Text = Text {
                    över en hållen baston. Vad som startar envelopet är detsamma för alla.",
     trigger_tip: "Vad som startar envelopet. Not: noter till pluginet (lägg det efter \
                   instrumentet på ett instrumentspår). Ljud: slag i ljudet, över Threshold. Seq: \
-                  sequencerns Gate-rad.",
+                  sequencerns Gate-rad. Keytrack följer noterna med alla tre.",
     threshold_tip:
         "Nivån som startar envelopet, −60 till 0 dBFS. Det släpps när ljudet har fallit \
                     6 dB under den. Dubbelklick: −24 dB.",
@@ -483,7 +521,16 @@ pub static SV: Text = Text {
                  envelopet. Av: varje not gör det. (Keytracks glidning har sin egen: Glide, \
                  Legato.)",
     only_note_tip: "Bara med triggern Not: slag i ljudet och sequencerns steg har ingen \
-                    tonhöjd eller anslagsstyrka, och överlappar inte.",
+                    anslagsstyrka, och överlappar inte.",
+    old_keytrack_tip: "Bara med triggern Not i det här projektet: det sparades av Semla 0.10.0 \
+                       eller äldre, och behåller sitt ljud. Knappen ovanför, Följ noter i alla \
+                       lägen, ändrar det.",
+    follow_notes: "Följ noter i alla lägen",
+    follow_notes_tip: "Det här projektet sparades av Semla 0.10.0 eller äldre, där Keytrack, \
+                       Notprioritet och Glide bara fungerar med triggern Not. Klicka: de följer \
+                       noterna med Ljud och Seq också, som i en ny instans. Ljudet kan ändras \
+                       där, om Keytrack är uppvriden och noter kommer. Kan inte ångras. Spara \
+                       projektet eller presetet efteråt.",
     only_audio_tip: "Bara med triggern Ljud.",
     envelope_tip: "Envelopets form. Pricken är var det är just nu. Varje del är så bred som dess \
                    ratt är uppvriden, inte i en gemensam tidsskala.",
