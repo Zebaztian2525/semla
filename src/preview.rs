@@ -16,6 +16,16 @@ thread_local! {
     /// Tests: what was set through a [`NoHost`] (parameter name, normalized value).
     pub static SET: std::cell::RefCell<Vec<(String, f32)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// And the whole gestures: "begin", "set" or "end", and the parameter's name.
+    pub static GESTURES: std::cell::RefCell<Vec<(&'static str, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn gesture(what: &'static str, param: ParamPtr) {
+    // SAFETY: the tests' parameters outlive the frames they are drawn in.
+    let name = unsafe { param.name() }.to_owned();
+    GESTURES.with(|gestures| gestures.borrow_mut().push((what, name)));
 }
 
 impl GuiContext for NoHost {
@@ -25,15 +35,23 @@ impl GuiContext for NoHost {
     fn request_resize(&self) -> bool {
         false
     }
-    unsafe fn raw_begin_set_parameter(&self, _: ParamPtr) {}
+    unsafe fn raw_begin_set_parameter(&self, _param: ParamPtr) {
+        #[cfg(test)]
+        gesture("begin", _param);
+    }
     unsafe fn raw_set_parameter_normalized(&self, _param: ParamPtr, _normalized: f32) {
+        #[cfg(test)]
+        gesture("set", _param);
         #[cfg(test)]
         SET.with(|set| {
             set.borrow_mut()
                 .push((_param.name().to_owned(), _normalized))
         });
     }
-    unsafe fn raw_end_set_parameter(&self, _: ParamPtr) {}
+    unsafe fn raw_end_set_parameter(&self, _param: ParamPtr) {
+        #[cfg(test)]
+        gesture("end", _param);
+    }
     fn get_state(&self) -> PluginState {
         unimplemented!()
     }

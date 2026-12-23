@@ -108,3 +108,21 @@ pub fn tip_at(ui: &egui::Ui, rect: Rect, id: impl std::hash::Hash, text: impl In
         );
     }
 }
+
+/// The help tip of the knob `name` in `rect`: `text`, and, unless the knob is off, how to type a value
+/// in. None while one is being typed.
+pub fn knob_tip(ui: &egui::Ui, rect: Rect, name: &str, text: &str, enabled: bool) {
+    if crate::typing::is_open(ui.ctx(), crate::knob::id_of(name)) {
+        return;
+    }
+    if enabled {
+        tip_at(ui, rect, name, with_typing(text));
+    } else {
+        tip_at(ui, rect, name, text);
+    }
+}
+
+/// A knob's tip with the line on typing a value in.
+pub fn with_typing(text: &str) -> String {
+    format!("{text}\n{}", crate::i18n::t().typing_tip)
+}

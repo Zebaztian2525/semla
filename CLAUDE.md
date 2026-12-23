@@ -45,6 +45,7 @@ cargo check --target x86_64-pc-windows-gnu --lib
 cargo check --target x86_64-apple-darwin --lib
 cargo xtask bundle semla --release
 python3 tests/state_compat.py target/bundled/Semla.clap
+python3 tests/value_text.py target/bundled/Semla.clap
 python3 tests/note_input.py target/bundled/Semla.clap
 python3 tests/vintage.py target/bundled/Semla.clap
 python3 tests/sequencer.py target/bundled/Semla.clap

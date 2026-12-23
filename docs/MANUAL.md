@@ -24,6 +24,7 @@
 8. [Oversampling and latency](#8-oversampling-and-latency)
 9. [How Semla works](#9-how-semla-works)
 10. [Measuring](#10-measuring)
+    - [Measured with an independent analyzer](#measured-with-an-independent-analyzer)
 11. [Help tips and language](#11-help-tips-and-language)
 12. [Tips & troubleshooting](#12-tips--troubleshooting)
 13. [Quick reference](#13-quick-reference)
@@ -104,6 +105,22 @@ the window get wider, everything is drawn smaller in the window there is.
 
 **Knobs:** drag up or down (hold **Shift** for fine steps), scroll the mouse wheel, or
 **double-click** to reset.
+
+**Typing a value in:** **Alt+click** a knob, or **double-click the value under it** (some window managers on Linux
+keep Alt+click to themselves). A field opens over the value: type, and press **Enter**, or click anywhere else.
+**Esc** leaves the value as it was. It works on every knob in FILTER, ENVELOPE and SEQUENCER that isn't dimmed.
+
+- With the unit or without: `250`, `250 Hz`, `1.2k`, `1,2 kHz`, `-3 dB`, `50 %`, `0.7`. A dot and a comma both work.
+- Without a unit, a number is in Hz for Cutoff, Low Cut and Tone, in ms for the envelope's times and Glide, in %, dB or
+  octaves where the knob shows those. For seconds, write the unit: `1.2 s`. Mode also reads `LP`, `Notch` and `HP`.
+- A value past the end of the range becomes the end of it.
+- What isn't a value (or has another knob's unit) makes the field blink, and changes nothing. After Enter the field stays,
+  so you can try again.
+- The host sees it as a turn of the knob: it can be undone, and recorded as automation.
+- Values typed in the host, for any of Semla's parameters, are read in the same way.
+- Resonance, Tone Res, the levels in dB and Env Amount go in the steps they show (0.01, 0.1 dB, 0.01 oct), so a finer
+  value is rounded.
+- Keep the pointer over Semla's window while you type: on Linux the keys go to the window under it.
 
 ---
 
@@ -864,6 +881,9 @@ the host (Bitwig compensates it): **1×: 0, 2×: 69, 4×: 76 samples** (at 48 kH
 The CPU cost roughly doubles with each step. 2× is the default. The dry signal in Mix gets the
 same delay, whatever is chosen, so dry and wet never comb against each other.
 
+**2× or 4×?** 2× is enough for bass, pads and dark sounds; 4× is for bright sounds with a lot of Drive, and for the export: see
+[Which oversampling to choose](#which-oversampling-to-choose), with measurements.
+
 **1× is for Clean only.** It keeps 0.1's sound and has no delay. The OTA model always runs at
 2× at least: at 1× it isn't exact near the top of the range with a hot signal (its 4 steps don't
 always solve its equation fully above ~10 kHz). With OTA chosen, the 1× button is dimmed and 2×
@@ -1093,6 +1113,129 @@ wanted, octaves with their sign and `m` with a Mode. With any gate the trigger i
 cargo run --release --bin measure -- --pattern "x+1 - x-0.5m1 -m0.25" --bpm 174 --fc 500 --env-amount 2
 ```
 
+### Measured with an independent analyzer
+
+Semla's own tests measure it from the inside, with code that knows how it is built. The measurements here are
+a check from the outside, with another tool: **Examer**, an independent third-party analyzer plugin, which
+sends test signals through the finished Semla plugin and looks at what comes out. All of them: the OTA model,
+test signals at −3 dBFS, the left channel, and a host at 48 kHz (the sweeps end at 24 kHz, half of that).
+
+| Measurement | Drive | Oversampling | Result |
+|---|---|---|---|
+| THD, 1 kHz, the filter practically open | 0 dB | 2× | **−103.6 dB** (0.00066 %) |
+| Aliasing, exponential sweep | 0 dB | 2× | **−86.7 dB** |
+| Aliasing, linear sweep | 0 dB | 2× | **−67.8 dB** |
+| Aliasing, exponential sweep | 12 dB | 2× | **−38.1 dB** |
+| Aliasing, exponential sweep | 12 dB | 4× | **−72.9 dB** |
+
+The aliasing figures are what Examer sums up each sweep to. Compare them with each other, not with the ones in
+[Oversampling and latency](#8-oversampling-and-latency), which are for a single 5 kHz tone and other settings.
+
+#### Distortion (THD)
+
+**THD**, total harmonic distortion, is how strong the harmonics are that weren't in the sound going in,
+compared with its fundamental. The test sends in a pure 1 kHz tone: every other peak in the picture is
+something Semla has added.
+
+![THD at Drive 0: a tall peak at 1 kHz, a small one at 3 kHz, nothing else above the noise floor](images/measurements/thd-drive0.png)
+
+*THD at 1 kHz with Drive 0 dB and the filter practically open: −103.6 dB (0.00066 %).*
+
+Look for: the one small peak at 3 kHz, about 100 dB below the tone. That is all there is. (The settings,
+approximately: Mode 0 (LP), a high Cutoff, a low Resonance, Low Cut and Tone off, 2×.)
+
+![THD with Drive 13 dB: peaks at 1, 3, 5, 7, 9, 11 and 13 kHz, each lower than the one before](images/measurements/thd-character.png)
+
+*The same test with Drive 13 dB, Character 3 and the filter closed round the tone: −27.4 dB (4.29 %).*
+
+Look for: the harmonics at 3, 5, 7, 9, 11 and 13 kHz, falling evenly, and the empty places at 2, 4 and 6 kHz.
+
+![Semla's window with the settings of that test](images/measurements/settings-character.png)
+
+*The settings of that test: Cutoff 557 Hz, Resonance 0.49, Mode 0.09, Low Cut 1 kHz, Tone 2.6 kHz (Clean, 24
+dB), Drive 13 dB, Character 3.00, OTA, 2×.*
+
+Look for: the dip in the RESPONSE curve, just above 1 kHz, where the test tone is.
+
+> **Don't read 4.29 % as the saturation alone.** The test tone is close to the notch and at Low Cut's corner,
+> so the filter takes the fundamental down a lot: by about 20 dB for small signals and 30 dB at this level,
+> says Semla's own `measure`, and the picture agrees. The harmonics land where the filter lets more through.
+> THD compares the two, so the figure is blown up: it describes the *filter's shape and the saturation
+> together*. The same goes for every THD figure of a filter. It depends on where the test tone is, so compare
+> two only when the tone and the filter are the same.
+
+**Why only odd harmonics?** Semla saturates with a tanh curve, as an OTA does in theory, and that curve is
+symmetric: it rounds off the upper and the lower half of the wave exactly alike. A symmetric curve can only
+make odd harmonics (3, 5, 7 …). Even ones (2, 4, 6 …) need a difference between the halves, which real
+circuits always have a little of, and the model has none.
+
+**Clean until you ask for something else.** Without Drive, and with the sound far below Cutoff, Semla is
+practically transparent. The character comes with Drive, with Resonance, or when the sound is near Cutoff,
+where the filter's integrators have to work.
+
+#### Aliasing
+
+Saturation makes harmonics, and a digital system has a highest frequency it can hold: half its sample rate. A
+harmonic above that isn't lost but **folded back**, mirrored, and comes out as a tone lower down that has
+nothing to do with the note. That is **aliasing**.
+
+A sweep shows it well. A tone goes from 0 to 24 kHz, with time to the right, frequency upward and level as
+color. The strongest line is the tone, and lines that rise faster beside it are its harmonics, as they should
+be. **Lines that turn round at the top and go down again while the tone goes up are aliasing.**
+
+![Exponential sweep at Drive 0: the tone and a faint third harmonic](images/measurements/sweep-exp-drive0.png)
+
+*Exponential sweep, Drive 0 dB: aliasing −86.7 dB.*
+
+Look for: the tone and its faint third harmonic, and practically nothing that turns back.
+
+![Linear sweep at Drive 0: the tone, the third harmonic, and a barely visible V to the right](images/measurements/sweep-lin-drive0.png)
+
+*Linear sweep, Drive 0 dB: aliasing −67.8 dB, the worst case.*
+
+Look for: the barely visible V at 36–44 seconds, and the short line at the far right: the same Semla, tested
+harder.
+
+![Exponential sweep at Drive 12 dB and 2×: lines from the top down to 0 Hz and up again, to the right](images/measurements/sweep-exp-drive12-2x.png)
+
+*Exponential sweep, Drive 12 dB, 2×: aliasing −38.1 dB.*
+
+Look for: the lines to the right that fall steeply from the top to 0 Hz and rise again: folded harmonics.
+
+![Exponential sweep at Drive 12 dB and 4×: the same harmonics, without the folded lines](images/measurements/sweep-exp-drive12-4x.png)
+
+*The same sweep at 4×: aliasing −72.9 dB, about 35 dB better.*
+
+Look for: the same harmonics, which are the saturation and are meant to be there, but the folded lines are
+gone.
+
+(The settings of the sweeps besides Drive and the oversampling weren't noted: approximately the open filter of
+the first THD test.)
+
+**Only the highest notes fold.** At 2× (in a 48 kHz project) the filter runs at 96 kHz and has room for
+harmonics up to 48 kHz. The fundamental has to be very high before they come back down into what you hear: the
+clear line in the sweep is the fifth harmonic, from **about 14 kHz**, and a much weaker one is the seventh,
+from about 10 kHz. The third passes 48 kHz when the tone passes 16 kHz, but its mirror image lands above 24
+kHz, where the filter on the way down takes it away, all but a trace at the very top. Few notes have a
+fundamental up there. What can be there is the overtones of a bright sound, and they are saturated, too.
+(Apart from that there is a short, faint tail where a harmonic has just passed 24 kHz, at 2× and at 4×: the
+filter on the way down needs a little room to close.)
+
+**Why is the linear sweep worse?** It spends the same time on every kHz, so a third of it is above 16 kHz,
+where the folding is. The exponential sweep spends the same time on every octave, as music is spread, and only
+the last few seconds up there. The same Semla, but more of the measurement is in the worst place.
+
+#### Which oversampling to choose
+
+| For | Choose | Because |
+|---|---|---|
+| Bass, pads, dark sounds, little Drive | **2×** | Little or nothing is high enough to fold, and without Drive the harmonics are weak (−86.7 dB) |
+| Bright leads, a lot of treble, a lot of Drive | **4×** | Strong harmonics high up: −72.9 dB instead of −38.1 dB at Drive 12 dB |
+| The final mix, export | **4×**, if the computer can take it | The CPU use matters less there |
+
+Change it with the playback stopped: the delay changes with it (see [Oversampling and
+latency](#8-oversampling-and-latency)).
+
 ---
 
 ## 11 Help tips and language
@@ -1184,6 +1327,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 | Knob | Drag up / down | Change the value (Shift: finer) |
 | Knob | Mouse wheel | One step |
 | Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Tone Res 0, Bass Comp 0 %, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
+| Knob, or the value under it | Alt+click the knob, or double-click the value | Type a value in: `250`, `1,2 kHz`, `-3 dB`, `50 %` (Enter or a click elsewhere: set it; Esc: leave it) |
 | New unit | Click | Another unit for Vintage (other differences and drift; can't be undone) |
 | BP | Click | Band-pass on / off |
 | Clean / Ladder (under Tone) | Click | Which low-pass Tone is: gentle, or resonant |
@@ -1437,7 +1581,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (229 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (245 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -1591,12 +1735,17 @@ samples; so it does with Swing, round the host's loop, and when automation split
 and Mode rows are heard from their step's very sample. A stopped host, and one without a transport, gives
 the sound of Seq off. And a pattern comes back as it was saved.
 
+`tests/value_text.py` sends the built plugin text for each of its 41 parameters, as a host does when a value is typed in the
+host: å, emoji, nothing, spaces, 100 000 characters and more, 50 texts in all. None is taken as a value, none crashes it, and the
+saved state stays as it was; and what each parameter shows is read back.
+
 `tests/window.py` opens the built plugin's real window in an X11 window of a small host, and clicks in it.
 The host is asked once, for the right size, when the sequencer is unfolded and folded in; the window inside
 is as large as the host's; and all of it is drawn, with nothing over its edges. It does this at first opening, opened
 again unfolded, with presets loaded while the window is open, after the corner was dragged, with a host that
 says no, and on a screen with scale 1.5. The button **Follow notes in all modes** changes its field in the saved state and nothing
-else, and is gone.
+else, and is gone. Values are typed in with real key events (also with a Swedish keyboard layout): 250 Hz, 1,2k, -3 dB, one past
+the range, Esc and one that is no value; for each one set, the host gets exactly one gesture (begin, value, end).
 
 **The low-pass at 20 kHz is not flat:** at Resonance 0 (R = 1) it is 1/(1 + s)², 3.4 dB down at
 15 kHz at 2× and 3.8 dB at 4×, so half of it with half of the dry is 3.2 and 3.5 dB down there. That

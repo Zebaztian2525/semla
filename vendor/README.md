@@ -65,7 +65,7 @@ From [baseview](https://github.com/RustAudio/baseview), rev
 `9a0b42c09d712777b2edb4c5e0cb6baf21e988f0` (MIT or Apache-2.0), the one egui-baseview uses.
 
 Why: dropping files on the window on Linux, and dragging files out of it (Linux and Windows); and
-finding out why a drop does nothing on Windows. Four changes.
+finding out why a drop does nothing on Windows; and typing in the window on Linux. Five changes.
 
 ### 1. Dropping files on the window (X11)
 
@@ -175,6 +175,20 @@ does it: the files as `CF_HDROP`.
 - `src/window.rs`: `start_drag` on Windows too.
 - Test: by hand only, drag a file out of the plugin onto the host on Windows.
 
+### 5. Alt, Num Lock and the keyboard's layout (X11), a local change
+
+Why: a value typed into a text field, opened with Alt+click. On X11 baseview never reported Alt or Num Lock, and it read
+every keyboard as a US one: on a Swedish keyboard the key `-` gave `/`.
+
+- `src/x11/keyboard.rs`, `key_mods`: Alt, Num Lock and Meta come from `MOD1`, `MOD2` and `MOD4`. They came from `BUTTON1`,
+  `BUTTON2` and `BUTTON4`, which are the mouse's buttons (so Alt was reported while the left button was down).
+- `src/x11/keyboard.rs`: a key that writes something is looked up with `XLookupString`, which follows the layout in use,
+  Shift, AltGr, Num Lock and Caps Lock; the fixed US table is kept for the other keys, and as a fallback. A dead key is
+  `Key::Dead`: accents aren't composed. A change of the *set* of layouts while the plugin is loaded isn't followed (a switch
+  between those there are is).
+- `src/x11/event_loop.rs`: the display goes to the conversion.
+- Test: `cargo test -p baseview --lib`, and `python3 tests/window.py` after `setxkbmap se`.
+
 ## Using them in a plugin
 
 Nothing to do for the fonts and Cmd+click. For files:
@@ -206,5 +220,43 @@ are. So, when nih-plug is updated:
 4. Check: `cargo tree -i epaint_default_fonts` finds nothing, the glyph test
    (`open_sans_has_every_character_of_the_texts`) passes, on a Mac Cmd+click arrives as
    `modifiers.command`, a file dropped on the window arrives in `dropped_files` (Linux and
-   Windows), and a file dragged out lands in the host (Linux and Windows) if the plugin does that.
+   Windows), and a file dragged out lands in the host (Linux and Windows) if the plugin does that; `tests/window.py` passes with
+   `setxkbmap se` (typing, Linux).
 5. Regenerate `THIRD_PARTY_LICENSES` (see `about.toml`).
+
+## To report to nih-plug: a host's text can crash the plugin
+
+Not a change here: nih-plug itself isn't copied. Semla keeps clear of it in its own code (`src/text.rs`, which every
+parameter's `with_string_to_value` goes through). Not reported yet. Seen in rev
+`de421011f41a6d10fc8c7a6084e4f4dee0143683`.
+
+**`formatters::s2v_i32_note_formatter()` panics on text that isn't ASCII**, and so does `s2v_f32_hz_then_khz()`, which tries it
+first. `src/formatters.rs`:
+
+```rust
+if string.len() > 2 && &string[1..2] == "#" {
+    (&string[..2], &string[2..])
+} else {
+    (&string[..1], &string[1..])
+}
+```
+
+`len()` and the slices count bytes, so a character of more than one byte at the start (or second, with three bytes or more)
+is cut in two: `byte index 1 is not a char boundary; it is inside 'å'`.
+
+- To reproduce: a `FloatParam` with `.with_string_to_value(formatters::s2v_f32_hz_then_khz())`, and "å" typed as its value in the
+  host. Or directly: `formatters::s2v_i32_note_formatter()("å")`.
+- What happens: CLAP's `clap_plugin_params.text_to_value` calls it on the host's thread, and the panic can't leave the
+  `extern "C"` function: the process aborts, and the host, or its plugin process, with it.
+- Expected: `None`, so that `text_to_value` returns false.
+- A fix: `string.get(1..2) == Some("#")`, and `string.split_at_checked(1)?` (and `(2)`) in place of the slices.
+
+Found in the same functions, without a crash in a release build:
+
+- `s2v_i32_note_formatter`: `note_id + (12 * (octave + 1))` overflows an `i32` for "C2147483647" (a panic with overflow checks on).
+- `s2v_f32_hz_then_khz`: only the text before a comma is read, so "1,2 kHz" is 1 Hz. "1.2k" is 1.2 Hz: the k is trimmed but
+  not counted.
+- `FloatParam` without a `string_to_value`: "nan" is parsed, and `clamp` keeps it, so the host is given NaN.
+- `BoolParam` without one: any unknown text is `Some(false)`, not `None`.
+
+Test: `python3 tests/value_text.py target/bundled/Semla.clap`. When nih-plug is updated, Semla's own reading can stay.

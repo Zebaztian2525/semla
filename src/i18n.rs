@@ -223,6 +223,8 @@ pub struct Text {
     pub oversampling_ota_tip: &'static str,
     pub scope_tip: &'static str,
     pub meter_tip: &'static str,
+    /// Added to every knob's tip.
+    pub typing_tip: &'static str,
     pub language_tooltip: &'static str,
     pub help_tooltip: &'static str,
 }
@@ -414,6 +416,7 @@ pub static EN: Text = Text {
                 scope, and the level at its top edge.",
     meter_tip: "The input's fundamental (20 Hz to 4 kHz, – when it has none), and the level in \
                 and out (RMS) over the last 0.17 s.",
+    typing_tip: "Type a value in: Alt+click the knob, or double-click the value under it.",
     language_tooltip: "Language: English / Swedish (for every instance)",
     help_tooltip: "Show help tips",
 };
@@ -608,6 +611,7 @@ pub static SV: Text = Text {
                 och nivån vid dess överkant.",
     meter_tip: "Insignalens grundton (20 Hz till 4 kHz, – när den saknar en), och nivån in och \
                 ut (RMS) över de senaste 0,17 s.",
+    typing_tip: "Skriv in ett värde: Alt+klicka på ratten, eller dubbelklicka på värdet under den.",
     language_tooltip: "Språk: engelska / svenska (för alla instanser)",
     help_tooltip: "Visa hjälptips",
 };

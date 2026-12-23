@@ -40,6 +40,7 @@ notch from the same filter, with an oscilloscope of what it does in its window.
 - The filter's low-level frequency response, drawn from the settings
 - An oscilloscope: the output over the input, standing still on a steady tone; under it the
   input's pitch and the RMS levels in and out
+- Exact values typed in: Alt+click a knob, or double-click the value under it
 - English and Swedish, with help tips
 
 A private project: no releases, built from source.
@@ -69,6 +70,26 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 
 (Options in the [manual](docs/MANUAL.md#10-measuring).) The
 reference output is made with node from the package: see `tools/make_reference.mjs`.
+
+## Measured
+
+Checked from the outside with Examer, an independent third-party analyzer plugin (OTA, −3 dBFS in, 48 kHz):
+
+| | Drive | Oversampling | Result |
+|---|---|---|---|
+| THD at 1 kHz, the filter practically open | 0 dB | 2× | −103.6 dB (0.00066 %) |
+| Aliasing, exponential sweep | 0 dB | 2× | −86.7 dB |
+| Aliasing, exponential sweep | 12 dB | 2× | −38.1 dB |
+| Aliasing, exponential sweep | 12 dB | 4× | −72.9 dB |
+
+A sweep from 0 to 24 kHz at Drive 12 dB. The steep lines to the right at 2× are harmonics folded back; at 4× they are gone:
+
+| 2× | 4× |
+|---|---|
+| ![The sweep at 2×, with folded lines to the right](docs/images/measurements/sweep-exp-drive12-2x.png) | ![The sweep at 4×, without them](docs/images/measurements/sweep-exp-drive12-4x.png) |
+
+All the measurements, what they mean, and which oversampling to choose: in the
+[manual](docs/MANUAL.md#measured-with-an-independent-analyzer).
 
 ## License
 

@@ -366,7 +366,7 @@ fn filter_controls(
                 enabled: ladder || !matches!(name, "Tone Res" | "Bass Comp"),
             };
             param.draw(ui, rect, s, name, setter, look);
-            crate::help::tip_at(ui, rect, name, tip);
+            crate::help::knob_tip(ui, rect, name, tip, look.enabled);
         }
     };
     knob_row(
@@ -602,7 +602,7 @@ fn envelope_controls(
             ..Look::default()
         };
         param.draw(ui, rect, s, name, setter, look);
-        crate::help::tip_at(ui, rect, name, tip);
+        crate::help::knob_tip(ui, rect, name, tip, enabled);
         x + width
     };
     let only_note = |tip| if note { tip } else { t().only_note_tip };
@@ -1757,6 +1757,107 @@ mod tests {
         }
     }
 
+    /// Every knob opens its field on an Alt+click and on a double-click on its value, in all three
+    /// panels, with a text that fits it at the smallest size; what is off doesn't.
+    #[test]
+    fn every_knob_can_be_typed_in() {
+        let params = SemlaParams {
+            low_cut: crate::low_cut_param(999.0),
+            tone: crate::tone_param(19_960.0),
+            tone_model: EnumParam::new("Tone Model", ToneModelParam::Ladder),
+            env_attack: crate::time_param("Attack", 10.0, 0.0005),
+            env_decay: crate::time_param("Decay", 10.0, 0.001),
+            env_amount: crate::amount_param(-7.88),
+            glide: crate::glide_param(1.0),
+            seq_swing: crate::swing_param(0.688),
+            ..SemlaParams::default()
+        };
+        params.state.set_sequencer_panel(true);
+        let scope = Scope::default();
+        let mut editor_ui = EditorUi {
+            sequencer: true,
+            ..EditorUi::default()
+        };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let mut now = 0.0;
+        let mut draw = |events, pause: f64| {
+            now += pause;
+            let (size, live) = (min_size(true), at_rest());
+            let events = (events, now);
+            frame_with(
+                &ctx,
+                &params,
+                &scope,
+                KIND,
+                size,
+                events,
+                live,
+                &mut editor_ui,
+            );
+        };
+        draw(vec![], 0.0);
+        draw(vec![], 0.02);
+        let click = |pos, modifiers| {
+            [true, false].map(|pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    },
+                ]
+            })
+        };
+        let knobs = "Cutoff,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Vintage,\
+                     Mix,Output,Attack,Hold,Decay,Sustain,Release,Env Amount,Velocity,Keytrack,Glide,\
+                     Threshold,Length,Swing,Gate Length,Cutoff Depth,Mode Depth,Smooth";
+        for name in knobs.split(',') {
+            let id = knob::id_of(name);
+            for by_value in [false, true] {
+                let target = if by_value {
+                    Id::new(("knob value", name))
+                } else {
+                    id
+                };
+                let pos = ctx.read_response(target).expect(name).rect.center();
+                draw(vec![], 1.0);
+                let modifiers = match by_value {
+                    true => egui::Modifiers::NONE,
+                    false => egui::Modifiers::ALT,
+                };
+                for _ in 0..if by_value { 2 } else { 1 } {
+                    for events in click(pos, modifiers) {
+                        draw(events, 0.02);
+                    }
+                }
+                layout::take();
+                draw(vec![], 0.02);
+                // (Threshold is off with the trigger Note.)
+                let on = name != "Threshold";
+                assert_eq!(crate::typing::is_open(&ctx, id), on, "{name} {by_value}");
+                for text in layout::take() {
+                    assert!(
+                        text.drawn.min.x >= text.room.min.x - 0.5
+                            && text.drawn.max.x <= text.room.max.x + 0.5,
+                        "{name}: {text:?}"
+                    );
+                }
+                let escape = egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                draw(vec![escape], 0.02);
+                assert!(!crate::typing::is_open(&ctx, id), "{name}");
+            }
+        }
+    }
+
     #[test]
     fn the_texts_follow_the_language() {
         let scope = playing_scope(1000.0, 0.5);
@@ -2082,9 +2183,15 @@ mod tests {
                     let events = vec![egui::Event::PointerMoved(centre(id))];
                     frame(&ctx, &params, &scope, KIND, full(), events, time);
                 }
+                // (A knob that is on also says how to type a value in.)
+                let knob = tip == text.tone_res_tip || tip == text.bass_comp_tip;
+                let tip = match knob {
+                    true => crate::help::with_typing(tip),
+                    false => tip.to_owned(),
+                };
                 let shown = crate::help::take_shown();
                 assert!(
-                    !shown.is_empty() && shown.iter().all(|s| s == tip),
+                    !shown.is_empty() && shown.iter().all(|s| *s == tip),
                     "{tip}: {shown:?}"
                 );
             }
@@ -2314,7 +2421,11 @@ mod tests {
         rest(2.0, 1.0);
         let shown = crate::help::take_shown();
         assert!(
-            !shown.is_empty() && shown.iter().all(|tip| tip == t().cutoff_tip),
+            !shown.is_empty()
+                && shown
+                    .iter()
+                    .all(|tip| *tip == crate::help::with_typing(t().cutoff_tip))
+                && shown[0].contains("Alt+click"),
             "{shown:?}"
         );
         crate::help::set(false);

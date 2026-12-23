@@ -47,8 +47,10 @@ pub mod response;
 mod scope;
 pub mod sequencer;
 mod state;
+mod text;
 mod theme;
 pub mod tone;
+mod typing;
 pub mod vintage;
 mod widgets;
 
@@ -461,7 +463,7 @@ impl Default for SemlaParams {
             cutoff: cutoff_param(DEFAULT_CUTOFF),
             resonance: resonance_param("Resonance", 0.0),
             mode: mode_param(0.0),
-            bp: BoolParam::new("BP", false),
+            bp: switch_param("BP", false),
             low_cut: low_cut_param(low_cut::OPEN as f32),
             tone: tone_param(tone::OPEN as f32),
             slope: EnumParam::new("Slope", SlopeParam::Db12),
@@ -494,9 +496,9 @@ impl Default for SemlaParams {
             glide_mode: EnumParam::new("Glide Mode", GlideModeParam::Always),
             env_trigger: EnumParam::new("Trigger", TriggerParam::Note),
             env_threshold: decibel_param("Threshold", DEFAULT_THRESHOLD, -60.0, 0.0),
-            env_legato: BoolParam::new("Env Legato", false),
+            env_legato: switch_param("Env Legato", false),
             vintage: percent_param("Vintage", 0.0),
-            seq_on: BoolParam::new("Seq On", false),
+            seq_on: switch_param("Seq On", false),
             seq_rate: EnumParam::new("Seq Rate", RateParam::Sixteenth),
             seq_length: length_param(sequencer::STEPS as i32),
             seq_swing: swing_param(0.5),
@@ -513,6 +515,7 @@ impl Default for SemlaParams {
 
 /// The Cutoff parameter, starting at `hz`.
 fn cutoff_param(hz: f32) -> FloatParam {
+    let from_text = formatters::s2v_f32_hz_then_khz();
     FloatParam::new(
         "Cutoff",
         hz,
@@ -523,7 +526,7 @@ fn cutoff_param(hz: f32) -> FloatParam {
         },
     )
     .with_value_to_string(formatters::v2s_f32_hz_then_khz(1))
-    .with_string_to_value(formatters::s2v_f32_hz_then_khz())
+    .with_string_to_value(text::guarded(move |text| from_text(text)))
 }
 
 /// The Low Cut parameter, starting at `hz`: 20 Hz–1 kHz. The parameter's value is log₁₀ of it (as Tone's).
@@ -547,7 +550,7 @@ fn low_cut_param(hz: f32) -> FloatParam {
             hz_then_khz(hz)
         }
     }))
-    .with_string_to_value(Arc::new(move |text| {
+    .with_string_to_value(text::guarded(move |text| {
         from_text(text).map(|hz| hz.max(1.0).log10())
     }))
 }
@@ -583,7 +586,7 @@ fn tone_param(hz: f32) -> FloatParam {
             hz_then_khz(hz)
         }
     }))
-    .with_string_to_value(Arc::new(move |text| {
+    .with_string_to_value(text::guarded(move |text| {
         from_text(text).map(|hz| hz.max(1.0).log10())
     }))
 }
@@ -603,6 +606,7 @@ fn resonance_param(name: &str, value: f32) -> FloatParam {
     FloatParam::new(name, value, FloatRange::Linear { min: 0.0, max: 1.0 })
         .with_step_size(0.01)
         .with_value_to_string(formatters::v2s_f32_rounded(2))
+        .with_string_to_value(text::number(""))
 }
 
 /// The Mode parameter, starting at `value`: 0 LP, 0.5 Notch, 1 HP (shown so at those points).
@@ -614,11 +618,13 @@ fn mode_param(value: f32) -> FloatParam {
             v if v >= 1.0 => "HP".to_owned(),
             v => format!("{v:.2}"),
         }))
-        .with_string_to_value(Arc::new(|text| match text.trim().to_lowercase().as_str() {
-            "lp" => Some(0.0),
-            "notch" => Some(0.5),
-            "hp" => Some(1.0),
-            other => other.parse().ok(),
+        .with_string_to_value(text::guarded(|text| {
+            match text.trim().to_lowercase().as_str() {
+                "lp" => Some(0.0),
+                "notch" => Some(0.5),
+                "hp" => Some(1.0),
+                other => other.parse().ok(),
+            }
         }))
 }
 
@@ -643,6 +649,7 @@ fn character_param(value: f32) -> FloatParam {
         },
     )
     .with_value_to_string(formatters::v2s_f32_rounded(2))
+    .with_string_to_value(text::number(""))
 }
 
 /// A level in dB from `min` to `max`, starting at `db`, in steps of 0.1 dB.
@@ -651,6 +658,7 @@ fn decibel_param(name: &str, db: f32, min: f32, max: f32) -> FloatParam {
         .with_step_size(0.1)
         .with_unit(" dB")
         .with_value_to_string(formatters::v2s_f32_rounded(1))
+        .with_string_to_value(text::number(" dB"))
 }
 
 /// Where the envelope starts in new instances, and in projects from before it (where Env Amount 0
@@ -701,7 +709,7 @@ fn time_param(name: &str, seconds: f32, min: f32) -> FloatParam {
         },
     )
     .with_value_to_string(Arc::new(|value| time_text(10f32.powf(value))))
-    .with_string_to_value(Arc::new(move |text| {
+    .with_string_to_value(text::guarded(move |text| {
         parse_time(text).map(|t| t.max(min).log10())
     }))
 }
@@ -719,7 +727,7 @@ fn hold_param(seconds: f32) -> FloatParam {
         },
     )
     .with_value_to_string(Arc::new(time_text))
-    .with_string_to_value(Arc::new(parse_time))
+    .with_string_to_value(text::guarded(parse_time))
 }
 
 /// Glide, 0–1 s, starting at `seconds`: on Hold's scale (the middle is 62.5 ms).
@@ -741,7 +749,7 @@ fn glide_param(seconds: f32) -> FloatParam {
             "1000 ms".to_owned()
         }
     }))
-    .with_string_to_value(Arc::new(parse_time))
+    .with_string_to_value(text::guarded(parse_time))
 }
 
 /// Env Amount, −8 to +8 octaves.
@@ -757,6 +765,13 @@ fn amount_param(octaves: f32) -> FloatParam {
     .with_step_size(0.01)
     .with_unit(" oct")
     .with_value_to_string(formatters::v2s_f32_rounded(2))
+    .with_string_to_value(text::number(" oct"))
+}
+
+/// A percentage typed in: "50 %" and "50" are 0.5.
+fn percentage() -> text::Read<f32> {
+    let from_text = formatters::s2v_f32_percentage();
+    text::guarded(move |text| from_text(text))
 }
 
 /// A part of the whole, 0–1, shown as 0–100 %, starting at `value`.
@@ -764,7 +779,7 @@ fn percent_param(name: &str, value: f32) -> FloatParam {
     FloatParam::new(name, value, FloatRange::Linear { min: 0.0, max: 1.0 })
         .with_unit(" %")
         .with_value_to_string(formatters::v2s_f32_percentage(0))
-        .with_string_to_value(formatters::s2v_f32_percentage())
+        .with_string_to_value(percentage())
 }
 
 /// The sequencer's Length, 1–16 steps.
@@ -777,6 +792,12 @@ fn length_param(steps: i32) -> IntParam {
             max: sequencer::STEPS as i32,
         },
     )
+    .with_string_to_value(text::whole_number())
+}
+
+/// A switch, on or off.
+fn switch_param(name: &str, on: bool) -> BoolParam {
+    BoolParam::new(name, on).with_string_to_value(text::switch())
 }
 
 /// The sequencer's Swing, 50–75 %.
@@ -791,7 +812,7 @@ fn swing_param(swing: f32) -> FloatParam {
     )
     .with_unit(" %")
     .with_value_to_string(formatters::v2s_f32_percentage(1))
-    .with_string_to_value(formatters::s2v_f32_percentage())
+    .with_string_to_value(percentage())
 }
 
 /// The sequencer's Gate Length, 10–100 % of a step.
@@ -806,7 +827,7 @@ fn gate_length_param(part: f32) -> FloatParam {
     )
     .with_unit(" %")
     .with_value_to_string(formatters::v2s_f32_percentage(0))
-    .with_string_to_value(formatters::s2v_f32_percentage())
+    .with_string_to_value(percentage())
 }
 
 #[cfg(test)]

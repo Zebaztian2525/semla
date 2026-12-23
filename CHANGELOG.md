@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.1 – Unreleased
+
+- Type a knob's value in: Alt+click the knob, or double-click the value under it. Enter or a click elsewhere sets it, Esc
+  leaves it. With units or without, with a dot or a comma (250, 1,2 kHz, -3 dB, 50 %); past the range is its end, and what
+  isn't a value makes the field blink. The host gets it as one gesture, to undo or record. Every knob's help tip says so.
+- Linux: the window sees Alt and Num Lock, which it didn't before, and reads the keyboard in the layout in use, not always
+  as a US one (`-` on a Swedish keyboard was `/`).
+- Text that the host sends for a parameter can't crash the plugin any more, whatever it is: "å" for Cutoff, Low Cut or Tone
+  did (nih-plug's own reading of note names; described in `vendor/README.md`). For every parameter, text that isn't a value now
+  changes nothing: it turned BP, Env Legato and Seq On off, and "nan" was taken as a value. Values typed in the host are read
+  as in Semla's window, so 1,2 kHz and 1.2k are 1200 Hz there too.
+- The sound is the same, bit for bit.
+
 ## 0.11.0 – Unreleased
 
 - Tone Model: Clean (the Tone there was, unchanged) or Ladder, a resonant low-pass of 24 dB per octave after the transistor

@@ -1,7 +1,9 @@
 """The window in a host: the built plugin's real window, in an X11 window of a small CLAP host, with the
 sequencer panel unfolded and folded in. Checks the sizes the host is asked for, that the window inside
 gets them, and that the panel is drawn inside it. And that the button for an old project's Keytrack
-changes that in its saved state, and nothing else; and that the buttons for Tone's model do.
+changes that in its saved state, and nothing else; and that the buttons for Tone's model do. And typing
+a knob's value in, after an Alt+click on it or a double-click on its value: which gestures the host gets,
+and with which keys of the display's own keyboard layout (`setxkbmap se` before it: the Swedish one).
 
 The clicks are sent to the plugin's window alone: the pointer isn't moved. The test shows a window for
 some seconds; to keep it off the screen, run it in a display of its own, for example
@@ -27,6 +29,8 @@ from state_compat import (
 X = C.CDLL("libX11.so.6")
 X.XOpenDisplay.restype = X.XDefaultRootWindow.restype = C.c_void_p
 X.XGetImage.restype = C.c_void_p
+X.XkbKeycodeToKeysym.restype = C.c_ulong
+SHIFT, ALT = 1 << 0, 1 << 3
 WINDOW = C.c_ulong
 
 
@@ -44,6 +48,14 @@ class PointerEvent(C.Structure):
                 ("x", C.c_int), ("y", C.c_int), ("x_root", C.c_int), ("y_root", C.c_int),
                 ("state", C.c_uint), ("button", C.c_uint), ("same_screen", C.c_int),
                 ("padding", C.c_long * 24)]
+
+
+class ParamEvent(C.Structure):
+    """clap_event_param_value; a gesture's begins with the same fields, up to the parameter's id."""
+    _fields_ = [("size", C.c_uint32), ("time", C.c_uint32), ("space", C.c_uint16), ("type", C.c_uint16),
+                ("flags", C.c_uint32), ("param", C.c_uint32), ("cookie", C.c_void_p),
+                ("note", C.c_int32), ("port", C.c_int16), ("channel", C.c_int16), ("key", C.c_int16),
+                ("value", C.c_double)]
 
 
 class ClapWindow(C.Structure):
@@ -174,11 +186,11 @@ class Session:
         X.XGetGeometry(self.display, window, *map(C.byref, (root, x, y, width, height, border, depth)))
         return (x.value, y.value), (width.value, height.value)
 
-    def pointer(self, kind, x, y, held=False):
+    def pointer(self, kind, x, y, held=False, keys=0):
         types = {"press": (4, 1 << 2), "release": (5, 1 << 3), "move": (6, 1 << 6)}
         number, mask = types[kind]
         event = PointerEvent(type=number, display=self.display, window=self.inner(), root=self.root,
-                             x=x, y=y, state=1 << 8 if held else 0, same_screen=1,
+                             x=x, y=y, state=(1 << 8 if held else 0) | keys, same_screen=1,
                              button=0 if kind == "move" else 1)
         X.XSendEvent(self.display, self.inner(), False, C.c_long(mask), C.byref(event))
         X.XSync(self.display, False)
@@ -189,6 +201,53 @@ class Session:
         self.pointer("press", x, y)
         self.pointer("release", x, y, held=True)
         self.settle()
+
+    def key(self, name):
+        """One key: a character as the display's layout has it, or "Return" or "Escape"."""
+        wanted = {"Return": 0xff0d, "Escape": 0xff1b}.get(name) or ord(name)
+        level, code = next((level, code) for level in (0, 1) for code in range(9, 120)
+                           if X.XkbKeycodeToKeysym(self.display, code, 0, level) == wanted)
+        for number, mask in ((2, 1 << 0), (3, 1 << 1)):
+            event = PointerEvent(type=number, display=self.display, window=self.inner(), root=self.root,
+                                 state=SHIFT if level else 0, button=code, same_screen=1)
+            X.XSendEvent(self.display, self.inner(), False, C.c_long(mask), C.byref(event))
+            X.XSync(self.display, False)
+            time.sleep(0.04)
+
+    def type(self, text, end=None):
+        for character in text:
+            self.key(character)
+        if end:
+            self.key(end)
+        self.settle(0.3)
+
+    def alt_click(self, x, y):
+        self.pointer("move", x, y, keys=ALT)
+        self.pointer("press", x, y, keys=ALT)
+        self.pointer("release", x, y, held=True, keys=ALT)
+        self.settle(0.6)
+
+    def double_click(self, x, y):
+        self.pointer("move", x, y)
+        for _ in range(2):
+            self.pointer("press", x, y)
+            self.pointer("release", x, y, held=True)
+        self.settle(0.6)
+
+    def heard(self):
+        """What the host gets with a flush: ("begin" / "value" / "end", the parameter's id, the value)."""
+        events = []
+
+        def push(_list, header):
+            event = C.cast(header, C.POINTER(ParamEvent)).contents
+            kind = {5: "value", 7: "begin", 8: "end"}.get(event.type, event.type)
+            events.append((kind, event.param, event.value if kind == "value" else None))
+            return True
+
+        none = InEvents(None, Size(lambda l: 0), Get(lambda l, i: None))
+        self.params.flush(self.plugin, C.byref(none), C.byref(OutEvents(None, Push(push))))
+        self.settle(0.3)
+        return events
 
     def set_by_clicks(self, *places):
         """The parameters after clicks, which a host that isn't processing takes with a flush."""
@@ -328,6 +387,56 @@ def main():
     check("back to Clean", session.set_by_clicks((248, 191)) == before)
     check("where they are on again",
           session.set_by_clicks((383, 191)) == {**before, "slope": {"string": "24"}})
+    session.load(old)
+    session.settle()
+
+    # Typing values in: Cutoff's knob and the value under it, and Output's.
+    cutoff, cutoff_value, output = (47, 131), (47, 171), (370, 257)
+    session.heard()
+    before = session.save()["params"]
+
+    def typed(what, name, value, tolerance):
+        events = session.heard()
+        after = session.save()["params"]
+        got = after[name]["f32"]
+        check(f"{what}: {name} is {value}, and nothing else changes",
+              abs(got - value) <= tolerance and {**after, name: None} == {**before, name: None}, got)
+        check(f"{what}: the host gets begin, value, end, once, for one parameter",
+              [event[0] for event in events] == ["begin", "value", "end"]
+              and len({event[1] for event in events}) == 1, events)
+        before.update(after)
+
+    def nothing(what):
+        events = session.heard()
+        check(f"{what}: nothing is changed", events == [] and session.save()["params"] == before, events)
+
+    untouched = session.picture()
+    session.alt_click(*cutoff)
+    check("Alt+click opens a field over the value", session.picture() != untouched)
+    if pictures:
+        is_shown("typing", (860, 560), False)
+    session.type("250 Hz", "Return")
+    typed("Alt+click, 250 Hz, Enter", "cutoff", 250, 0.05)
+    session.double_click(*cutoff_value)
+    session.type("1,2k", "Return")
+    typed("double-click on the value, 1,2k, Enter", "cutoff", 1200, 0.2)
+    session.alt_click(*output)
+    session.type("-3 dB")
+    session.click(430, 5)
+    typed("Alt+click, -3 dB, a click elsewhere", "output", -3, 0.001)
+    session.alt_click(*cutoff)
+    session.type("99999", "Return")
+    typed("over the range", "cutoff", 20000, 1)
+    session.alt_click(*cutoff)
+    session.type("300", "Escape")
+    nothing("Esc")
+    session.alt_click(*cutoff)
+    session.type("abc", "Return")
+    nothing("a text that is no value")
+    session.type("440", "Return")
+    typed("and typed again", "cutoff", 440, 0.1)
+    session.double_click(*cutoff)
+    typed("a double-click on the knob resets it", "cutoff", 1000, 0.1)
     session.load(old)
     session.settle()
 

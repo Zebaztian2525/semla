@@ -18,6 +18,9 @@
 
 //! X11 keyboard handling
 
+use std::os::raw::{c_int, c_uint};
+
+use x11::xlib;
 use x11rb::protocol::xproto::{KeyButMask, KeyPressEvent, KeyReleaseEvent};
 
 use keyboard_types::*;
@@ -370,9 +373,11 @@ pub(super) fn key_mods(mods: KeyButMask) -> Modifiers {
         // X11's mod keys are configurable, but this seems
         // like a reasonable default for US keyboards, at least,
         // where the "windows" key seems to be MOD_MASK_4.
-        (KeyButMask::BUTTON1, Modifiers::ALT),
-        (KeyButMask::BUTTON2, Modifiers::NUM_LOCK),
-        (KeyButMask::BUTTON4, Modifiers::META),
+        // Local change: these were BUTTON1, BUTTON2 and BUTTON4, the mouse's buttons, so Alt and
+        // Num Lock were never seen (and Alt always, while the left button was down).
+        (KeyButMask::MOD1, Modifiers::ALT),
+        (KeyButMask::MOD2, Modifiers::NUM_LOCK),
+        (KeyButMask::MOD4, Modifiers::META),
         (KeyButMask::LOCK, Modifiers::CAPS_LOCK),
     ];
     for (mask, modifiers) in &key_masks {
@@ -383,24 +388,112 @@ pub(super) fn key_mods(mods: KeyButMask) -> Modifiers {
     ret
 }
 
-pub(super) fn convert_key_press_event(key_press: &KeyPressEvent) -> KeyboardEvent {
+/// Local change: the key that a keysym stands for, if it is a character or a dead key.
+fn keysym_to_key(keysym: u32) -> Option<Key> {
+    let character = match keysym {
+        // Latin-1 keysyms are their characters.
+        0x20..=0x7e | 0xa0..=0xff => keysym,
+        // The numeric keypad's digits and signs (its comma or point is the layout's).
+        0xffaa..=0xffb9 | 0xffbd => keysym & 0x7f,
+        // Dead keys, as ^ and ~ on many layouts: nothing by themselves.
+        0xfe50..=0xfe93 => return Some(Key::Dead),
+        // Any other Unicode character.
+        0x0100_0100..=0x0110_ffff => keysym - 0x0100_0000,
+        _ => return None,
+    };
+    std::char::from_u32(character).map(|c| Key::Character(c.to_string()))
+}
+
+/// Local change: `key`, from the fixed US layout of [`code_to_key`], as the user's own layout has it.
+/// Only for keys that write something; the others are the same in every layout.
+///
+/// `dpy` must be the open display that `event` came from.
+unsafe fn in_users_layout(key: Key, event: &KeyPressEvent, dpy: *mut xlib::Display) -> Key {
+    if !matches!(key, Key::Character(_) | Key::Unidentified) {
+        return key;
+    }
+    let mut x_event = xlib::XKeyEvent {
+        type_: xlib::KeyPress,
+        serial: 0,
+        send_event: 0,
+        display: dpy,
+        window: event.event.into(),
+        root: event.root.into(),
+        subwindow: event.child.into(),
+        time: event.time.into(),
+        x: event.event_x as c_int,
+        y: event.event_y as c_int,
+        x_root: event.root_x as c_int,
+        y_root: event.root_y as c_int,
+        // (With the layout in use, in its top bits.)
+        state: u16::from(event.state) as c_uint,
+        keycode: event.detail as c_uint,
+        same_screen: event.same_screen as c_int,
+    };
+    let mut keysym = 0;
+    let none = std::ptr::null_mut();
+    xlib::XLookupString(&mut x_event, none, 0, &mut keysym, std::ptr::null_mut());
+    keysym_to_key(keysym as u32).unwrap_or(key)
+}
+
+pub(super) fn convert_key_press_event(
+    key_press: &KeyPressEvent, dpy: *mut xlib::Display,
+) -> KeyboardEvent {
     let hw_keycode = key_press.detail;
     let code = hardware_keycode_to_code(hw_keycode.into());
     let modifiers = key_mods(key_press.state);
-    let key = code_to_key(code, modifiers);
+    // SAFETY: the display is the window's own, open as long as its events come.
+    let key = unsafe { in_users_layout(code_to_key(code, modifiers), key_press, dpy) };
     let location = code_to_location(code);
     let state = KeyState::Down;
 
     KeyboardEvent { code, key, modifiers, location, state, repeat: false, is_composing: false }
 }
 
-pub(super) fn convert_key_release_event(key_release: &KeyReleaseEvent) -> KeyboardEvent {
+// (x11rb's `KeyReleaseEvent` is the same type as its `KeyPressEvent`.)
+pub(super) fn convert_key_release_event(
+    key_release: &KeyReleaseEvent, dpy: *mut xlib::Display,
+) -> KeyboardEvent {
     let hw_keycode = key_release.detail;
     let code = hardware_keycode_to_code(hw_keycode.into());
     let modifiers = key_mods(key_release.state);
-    let key = code_to_key(code, modifiers);
+    // SAFETY: as above.
+    let key = unsafe { in_users_layout(code_to_key(code, modifiers), key_release, dpy) };
     let location = code_to_location(code);
     let state = KeyState::Up;
 
     KeyboardEvent { code, key, modifiers, location, state, repeat: false, is_composing: false }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modifiers_are_the_keyboards_and_not_the_mouse_buttons() {
+        assert_eq!(key_mods(KeyButMask::MOD1), Modifiers::ALT);
+        assert_eq!(key_mods(KeyButMask::MOD2), Modifiers::NUM_LOCK);
+        assert_eq!(key_mods(KeyButMask::MOD4), Modifiers::META);
+        assert_eq!(key_mods(KeyButMask::BUTTON1), Modifiers::empty());
+        assert_eq!(key_mods(KeyButMask::BUTTON1 | KeyButMask::MOD1), Modifiers::ALT);
+    }
+
+    #[test]
+    fn keysyms_are_characters() {
+        let key = |keysym| keysym_to_key(keysym);
+        let character = |c: &str| Some(Key::Character(c.to_owned()));
+        assert_eq!(key(0x2d), character("-"));
+        assert_eq!(key(0xe5), character("å"));
+        // The keypad: 0, 9, its comma, point and minus.
+        assert_eq!(key(0xffb0), character("0"));
+        assert_eq!(key(0xffb9), character("9"));
+        assert_eq!(key(0xffac), character(","));
+        assert_eq!(key(0xffae), character("."));
+        assert_eq!(key(0xffad), character("-"));
+        assert_eq!(key(0x0100_2212), character("−"));
+        // A dead ^, and keys that write nothing: Home on the keypad, Return.
+        assert_eq!(key(0xfe52), Some(Key::Dead));
+        assert_eq!(key(0xff95), None);
+        assert_eq!(key(0xff0d), None);
+    }
 }

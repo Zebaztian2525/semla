@@ -333,14 +333,20 @@ impl EventLoop {
             XEvent::KeyPress(event) => {
                 self.handler.on_event(
                     &mut crate::Window::new(Window { inner: &self.window }),
-                    Event::Keyboard(convert_key_press_event(&event)),
+                    Event::Keyboard(convert_key_press_event(
+                        &event,
+                        self.window.xcb_connection.dpy,
+                    )),
                 );
             }
 
             XEvent::KeyRelease(event) => {
                 self.handler.on_event(
                     &mut crate::Window::new(Window { inner: &self.window }),
-                    Event::Keyboard(convert_key_release_event(&event)),
+                    Event::Keyboard(convert_key_release_event(
+                        &event,
+                        self.window.xcb_connection.dpy,
+                    )),
                 );
             }
 

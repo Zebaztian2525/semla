@@ -215,7 +215,7 @@ pub(super) fn sequencer_controls(
             Vec2::new(width / all * room.width(), knob::HEIGHT * s),
         );
         param.draw(ui, rect, s, name, setter, Look::default());
-        crate::help::tip_at(ui, rect, name, tip);
+        crate::help::knob_tip(ui, rect, name, tip, true);
         left = rect.right();
     }
 
