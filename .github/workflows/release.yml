@@ -1,5 +1,5 @@
-# Builds the plugin for Linux, Windows and macOS (universal) when a version tag (v*) is pushed,
-# and publishes them as zips on the Releases page. The tag must match the version in Cargo.toml.
+# Builds the plugin for Linux when a version tag (v*) is pushed, and publishes it as a zip on the
+# Releases page. The tag must match the version in Cargo.toml.
 name: Release
 
 on:
@@ -46,45 +46,23 @@ jobs:
       - run: cargo test --locked
 
   build:
-    name: Build (${{ matrix.platform }})
+    name: Build (linux)
     needs: test
-    strategy:
-      matrix:
-        include:
-          # 22.04 so the plugin also runs on distributions with an older glibc.
-          - { platform: linux, os: ubuntu-22.04 }
-          - { platform: windows, os: windows-latest }
-          - { platform: macos, os: macos-latest }
-    runs-on: ${{ matrix.os }}
+    # 22.04 so the plugin also runs on distributions with an older glibc.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
-        if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.platform }}
 
       - name: Build
-        if: matrix.platform != 'macos'
         run: cargo xtask bundle "$PACKAGE" --release
-      - name: Build (universal) and sign ad hoc
-        if: matrix.platform == 'macos'
-        env:
-          MACOSX_DEPLOYMENT_TARGET: '10.13'
-        run: |
-          cargo xtask bundle-universal "$PACKAGE" --release
-          # Not a developer signature (see the manual for allowing the plugin), but Apple Silicon
-          # only loads signed code at all.
-          codesign --force --deep --sign - "target/bundled/$BUNDLE.clap"
-          codesign --verify --verbose "target/bundled/$BUNDLE.clap"
 
       - name: Collect the release files
         run: |
-          dir="$BUNDLE-$GITHUB_REF_NAME-${{ matrix.platform }}"
+          dir="$BUNDLE-$GITHUB_REF_NAME-linux"
           mkdir -p "package/$dir"
           cp -R "target/bundled/$BUNDLE.clap" "package/$dir/"
           cp README.md LICENSE THIRD_PARTY_LICENSES THIRD_PARTY_NOTICES.md "package/$dir/"
@@ -105,7 +83,7 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Zip each platform
+      - name: Zip the release files
         run: |
           mkdir release
           cd artifacts
@@ -118,7 +96,7 @@ jobs:
           files: release/*.zip
           # Put before the generated notes.
           body: |
-            Download the zip for your system: ${{ env.BUNDLE }}-${{ github.ref_name }}-linux.zip, -windows.zip or -macos.zip. The 'Source code' files are only the code, not the plugin.
+            Download ${{ env.BUNDLE }}-${{ github.ref_name }}-linux.zip. The 'Source code' files are only the code, not the plugin.
           generate_release_notes: true
           # A pre-release while the version is 0.x (or the tag has a suffix such as -beta.1).
           prerelease: ${{ startsWith(github.ref_name, 'v0.') || contains(github.ref_name, '-') }}

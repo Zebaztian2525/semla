@@ -7,8 +7,8 @@ Rules for Claude (and anyone else) working in this repository.
 - **A public project**, under the MIT License. The owner alone pushes, tags and publishes: don't push, don't add or
   change remotes, don't use `gh` to change anything. Everything in the repository, commit messages too, can be read by anyone.
 - **Checked locally first** (below). On GitHub `.github/workflows/` then runs the tests for every push to `main` and every
-  pull request (`test.yml`), and builds the release for all three systems when a version tag is pushed (`release.yml`).
-- **CLAP only.** No VST3 or other formats; `README.md` says what is supported.
+  pull request (`test.yml`), and builds the release for Linux when a version tag is pushed (`release.yml`).
+- **CLAP for Linux only.** No other platforms, no VST3 or other formats; `README.md` says what is supported.
 - **One thing at a time.** Each request is one change: finish it and check it before the next.
 - **Commit only when the owner asks.** Never tag.
 - Answer in the language the owner writes in. Code, comments, commit messages, issues and
@@ -44,8 +44,6 @@ Rules for Claude (and anyone else) working in this repository.
 cargo fmt --check
 cargo clippy --all-targets            # no warnings
 cargo test --locked
-cargo check --target x86_64-pc-windows-gnu --lib
-cargo check --target x86_64-apple-darwin --lib
 cargo xtask bundle semla --release
 python3 tests/state_compat.py target/bundled/Semla.clap
 python3 tests/value_text.py target/bundled/Semla.clap

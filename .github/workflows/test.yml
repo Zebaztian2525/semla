@@ -1,5 +1,5 @@
 # Checks every push to main and every pull request: formatting, Clippy (no warnings) and the
-# tests, on Linux; and that the plugin compiles for Windows and macOS.
+# tests, on Linux.
 name: Test
 
 on:
@@ -33,19 +33,3 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
-
-  compile:
-    name: Compile (${{ matrix.platform }})
-    strategy:
-      matrix:
-        include:
-          - { platform: windows, os: windows-latest }
-          - { platform: macos, os: macos-latest }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.platform }}
-      - run: cargo check --locked --lib

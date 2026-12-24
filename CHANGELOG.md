@@ -10,7 +10,7 @@ The first public release. What Semla can do is in the [README](README.md) and th
 - The host gets each parameter that changes as a gesture, to undo. Settings copied in an older version are brought up to date as
   its projects are.
 - Text that isn't settings, or isn't whole, changes nothing, and the window says so.
-- The README and the manual describe installing on Linux, Windows and macOS, and what is supported. The release zips include
+- The README and the manual describe installing on Linux, and what is supported. The release zip includes
   `THIRD_PARTY_NOTICES.md`.
 - The sound is the same, bit for bit.
 

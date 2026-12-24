@@ -1,7 +1,6 @@
 # Semla manual
 
 1. [Installation](#1-installation)
-   - [macOS: allowing an unsigned plugin](#macos-allowing-an-unsigned-plugin)
    - [Building from source](#building-from-source)
 2. [The window](#2-the-window)
 3. [Getting started: listen to this](#3-getting-started-listen-to-this)
@@ -39,50 +38,28 @@ Appendix: [Technical reference (for DSP developers)](#appendix-technical-referen
 
 ## 1 Installation
 
-Semla is a CLAP plugin: one file (on macOS, a bundle that looks like a file) called `Semla.clap`. Download the zip for
-your system from the Releases page of its GitHub repository and unpack it, or build it from source (below). Copy
-`Semla.clap` to the CLAP folder for your system:
+Semla is a CLAP plugin for Linux: one file called `Semla.clap`. Download the zip from the Releases page of its GitHub
+repository and unpack it, or build it from source (below). Copy `Semla.clap` to `~/.clap/` (a folder named `.clap` in your
+home folder).
 
-| System  | Folder |
-|---------|--------|
-| Linux   | `~/.clap/` (a folder named `.clap` in your home folder) |
-| Windows | `C:\Program Files\Common Files\CLAP\` |
-| macOS   | `~/Library/Audio/Plug-Ins/CLAP/` |
-
-Semla is built and tested in Bitwig Studio on Linux. The Windows and macOS versions are not tested on real machines, and other
-plugin formats and other DAWs are not supported.
+Semla is built, tested and released for Linux. Other platforms are not supported, but the code is MIT-licensed, so anyone is
+welcome to build or fork it for other systems. It is tested in Bitwig Studio; other plugin formats and other DAWs are not supported
+either.
 
 Then restart Bitwig, or rescan plugins under *Settings → Locations*, and add Semla to a track or after an instrument: it
 is an audio effect, tagged as a filter. To play its envelope with notes, put it on an instrument
 track, after the instrument (see [The filter envelope](#the-filter-envelope)). How to set up the synth before it:
 [Pairing Semla with a synth](#5-pairing-semla-with-a-synth).
 
-### macOS: allowing an unsigned plugin
-
-Semla is not signed with an Apple developer certificate or notarized, so macOS blocks it the first time: Bitwig doesn't
-list it, or macOS says that it "can't be opened" or that Apple "could not verify" it. macOS marks everything downloaded
-from the internet, and only runs it if Apple knows the developer. You can tell macOS that you trust this plugin in one of
-two ways:
-
-- **System Settings**: after the warning, open *System Settings → Privacy & Security*, scroll down to the message about
-  "Semla.clap" and click **Open Anyway**. Then restart Bitwig.
-- **Terminal**: remove the download mark from the plugin, then restart Bitwig:
-
-  ```
-  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/Semla.clap
-  ```
-
-Do the same once for each new version.
-
 ### Building from source
 
-With a recent stable Rust (the README lists the packages Linux needs):
+With a recent stable Rust (the README lists the packages it needs):
 
 ```
 cargo xtask bundle semla --release
 ```
 
-The plugin ends up in `target/bundled/Semla.clap`. On Linux, install it with `cp -r target/bundled/Semla.clap ~/.clap/`.
+The plugin ends up in `target/bundled/Semla.clap`. Install it with `cp -r target/bundled/Semla.clap ~/.clap/`.
 
 ---
 
@@ -1470,11 +1447,7 @@ With **?** lit, resting the pointer on a control for a moment shows what it does
 used. Click **?** to turn the tips off or on.
 
 **EN / SV** switches between English and Swedish. Both settings are for every instance, and are
-kept for the next time in the settings file:
-
-- Linux: `~/.config/semla/config.json`
-- Windows: `%APPDATA%\semla\config.json`
-- macOS: `~/Library/Application Support/semla/config.json`
+kept for the next time in the settings file, `~/.config/semla/config.json`.
 
 Parameter names stay in English, as the host shows them (the model Clean is "Ren" in the
 Swedish window).

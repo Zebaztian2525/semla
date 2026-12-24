@@ -1,7 +1,7 @@
 # Semla
 
-A 12 dB/octave state-variable filter inspired by the Oberheim SEM, as a CLAP plugin for Linux, Windows and
-macOS: low-pass, band-pass, high-pass and notch from the same filter, with an envelope, a step sequencer and an
+A 12 dB/octave state-variable filter inspired by the Oberheim SEM, as a CLAP plugin for Linux:
+low-pass, band-pass, high-pass and notch from the same filter, with an envelope, a step sequencer and an
 oscilloscope of what it does in its window.
 
 ![Semla](docs/images/overview.png)
@@ -46,33 +46,20 @@ oscilloscope of what it does in its window.
 
 ## Installation
 
-Semla is a CLAP plugin: `Semla.clap`. Download the zip for your system from the [Releases page](../../releases)
-(Semla-vX.Y.Z-linux.zip, -windows.zip or -macos.zip; the 'Source code' files are only the code, not the plugin), or
+Semla is a CLAP plugin: `Semla.clap`. Download the zip from the [Releases page](../../releases)
+(Semla-vX.Y.Z-linux.zip; the 'Source code' files are only the code, not the plugin), or
 [build it](#building-from-source). Then:
 
-1. Copy `Semla.clap` to your CLAP folder:
-   - Linux: `~/.clap/`
-   - Windows: `C:\Program Files\Common Files\CLAP\`
-   - macOS: `~/Library/Audio/Plug-Ins/CLAP/`
+1. Copy `Semla.clap` to `~/.clap/`.
 2. Restart Bitwig, or rescan plugins under *Settings → Locations*.
-
-**macOS:** the plugin isn't signed with an Apple developer certificate or notarized, so macOS blocks it the first time. To
-allow it, open *System Settings → Privacy & Security* after the warning, scroll down to the message about "Semla.clap"
-and click **Open Anyway**; or remove the download mark in the Terminal:
-
-```
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/Semla.clap
-```
-
-Then restart Bitwig. Do the same once for each new version.
 
 How to use it, with recipes and a quick reference: the [manual](docs/MANUAL.md).
 
 ## Support
 
-Semla is built and tested in Bitwig Studio on Linux. It is a CLAP plugin for Linux, Windows and macOS; the Windows and macOS
-versions are not tested on real machines. Other plugin formats (VST3, AU, LV2) and troubleshooting in other DAWs are not
-supported, but forks are welcome under the MIT License.
+Semla is built, tested and released for Linux. Other platforms are not supported, but the code is MIT-licensed, so anyone is
+welcome to build or fork it for other systems. It is tested in Bitwig Studio; other plugin formats (VST3, LV2) and
+troubleshooting in other DAWs are not supported either.
 
 ## Building from source
 
@@ -82,7 +69,7 @@ With a recent stable Rust:
 cargo xtask bundle semla --release
 ```
 
-The plugin ends up in `target/bundled/Semla.clap`. On Linux some development packages are needed; on Debian and Ubuntu:
+The plugin ends up in `target/bundled/Semla.clap`. Some development packages are needed; on Debian and Ubuntu:
 
 ```
 sudo apt install libasound2-dev libgl-dev libjack-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev \
