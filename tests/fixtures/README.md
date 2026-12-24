@@ -87,5 +87,10 @@ worktree): ota-tone-24 (Tone 1.8 kHz at 24 dB, Low Cut, Vintage), clean-1x-seq (
 its panel unfolded), and audio-old-keytrack-4x (BP, Tone open, `keytrack_note_only` true). They keep it all and get Tone Model
 Clean, Tone Res 0 and Bass Comp 0, and must sound as they did, also with `--notes` and `--play` (with `OLD` a build of d28c48d).
 
+`state-version13-*.json` were saved by Semla 0.11.2 itself (state version 13, built from commit cc71a93, v0.11.2): ota-ladder (Tone Model
+Ladder with Tone Res and Bass Comp, the sequencer panel unfolded), clean-1x-seq (at 1x, the sequencer playing), and
+bp-audio-noise-4x (BP, the trigger Audio, noise, Ladder at 4x). They keep it all and get `fine_drag` false and
+Cutoff Fine 0, and must sound as they did, also with `--notes` and `--play` (with `OLD` a build of cc71a93).
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.

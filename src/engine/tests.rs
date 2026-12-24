@@ -2798,6 +2798,7 @@ fn process_of_0_9(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
 fn wild_settings(rng: &mut Lcg, model: Model) -> Settings {
     use crate::envelope::{GlideMode, Priority, Trigger};
     Settings {
+        cutoff_fine: 0.0,
         bp: rng.next() < 0.3,
         model: if rng.next() < 0.8 {
             model
@@ -3459,5 +3460,294 @@ fn ladder_at_its_worst_stays_in_hand() {
                 );
             }
         }
+    }
+}
+
+/// `Engine::process` as Semla 0.11.2 had it (commit cc71a93), word for word: no Cutoff Fine.
+fn process_of_0_11_2(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
+    let drive = engine.drive.advance();
+    let output = engine.output.advance();
+    let mix = engine.mix.advance();
+    let noise = engine.noise.next([left, right]);
+    if let Some(open) = engine.sequencer.advance() {
+        engine.modulator.gate(open);
+    }
+    engine.modulator.advance([left, right]);
+    if engine.vintage.advance() {
+        engine.set_channels();
+    }
+    let [left_offset, right_offset] = engine.vintage.offsets().map(|o| o.octaves);
+    let latency = engine.latency() as usize;
+    let times = engine.factor.times();
+    // The way into the filter: half the latency, in samples at the filter's rate.
+    let way_in = latency * times / 2;
+    let mut high = [[0.0; 4]; 2];
+    let mut dry = [0.0; 2];
+    for (ch, x) in [left, right].into_iter().enumerate() {
+        dry[ch] = engine.dry[ch].next(x, latency);
+        let mut filtered = x * drive;
+        if let Some(noise) = noise {
+            filtered += noise[ch];
+        }
+        engine.oversamplers[ch].up(engine.factor, filtered, &mut high[ch]);
+    }
+    // (Sample by sample across both channels: the cutoff's glide is shared.)
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..times {
+        // (The envelope's are the sound's, so they wait for it; the drift is too slow to matter.)
+        let back = way_in - i.min(way_in);
+        let rows = engine.sequencer.before(back, times);
+        let octaves = engine.modulator.octaves_before(back, times) + rows.octaves;
+        let octaves = [octaves + left_offset, octaves + right_offset];
+        if engine.cutoff.is_moving() || octaves != engine.octaves {
+            engine.octaves = octaves;
+            let hz = engine.cutoff.advance();
+            for (channel, octaves) in engine.channels.iter_mut().zip(octaves) {
+                channel.set_cutoff(modulated_cutoff(hz, octaves));
+            }
+        }
+        let outputs = engine.mixer.advance_with(&rows);
+        for (ch, channel) in engine.channels.iter_mut().enumerate() {
+            high[ch][i] = channel.process(high[ch][i], &outputs);
+        }
+        if !engine.low_cut.is_open() {
+            [high[0][i], high[1][i]] = engine.low_cut.process([high[0][i], high[1][i]]);
+        }
+        if !engine.tone.is_open() {
+            [high[0][i], high[1][i]] = engine.tone.process([high[0][i], high[1][i]], drive);
+        }
+    }
+    let gain = output / drive;
+    let mut out = [0.0; 2];
+    for (ch, y) in out.iter_mut().enumerate() {
+        // (Output is in both terms, which is the same as after the sum: so that at Mix 1 this is
+        // the wet signal alone, and at Mix 0 the dry one, to the last bit.)
+        let wet = engine.oversamplers[ch].down(engine.factor, &high[ch]) * gain;
+        *y = protect(if mix == 1.0 {
+            wet
+        } else if mix == 0.0 {
+            dry[ch] * output
+        } else {
+            (1.0 - mix) * (dry[ch] * output) + mix * wet
+        });
+    }
+    (out[0], out[1])
+}
+
+/// Cutoff Fine at 0: 0.11.2's samples, bit for bit, whatever the other settings are.
+#[test]
+fn at_cutoff_fine_0_it_is_0_11_2_exactly() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(113);
+        let mut settings = wild_settings(&mut rng, model);
+        let mut new = Engine::new(FS, factor, settings);
+        let mut old = new.clone();
+        let mut beats = 0.0;
+        for block in 0..600 {
+            if block % 8 == 0 {
+                settings = wild_settings(&mut rng, model);
+            }
+            let transport = (block % 50 < 40).then_some(crate::sequencer::Transport {
+                beats,
+                tempo: 140.0,
+                loop_range: None,
+            });
+            beats += 64.0 * 140.0 / 60.0 / FS;
+            let (note, velocity) = ((128.0 * rng.next()) as u8, rng.next());
+            for engine in [&mut new, &mut old] {
+                engine.set(settings);
+                engine.transport(transport);
+                if block % 3 == 0 {
+                    engine.note_on(0, note, velocity);
+                } else if block % 10 == 0 {
+                    engine.all_notes_off();
+                }
+            }
+            for _ in 0..64 {
+                let (l, r) = (rng.next() - 0.5, rng.next() - 0.5);
+                let (a, b) = (process_of_0_11_2(&mut old, l, r), new.process(l, r));
+                assert_eq!(
+                    (a.0.to_bits(), a.1.to_bits()),
+                    (b.0.to_bits(), b.1.to_bits()),
+                    "{model:?} {factor:?} block {block}"
+                );
+            }
+        }
+    }
+}
+
+/// The cutoff is where the cents put it, 1200 to the octave: exactly in the coefficients, together with
+/// the envelope's octaves too, and in the response, which is the theory's at that cutoff.
+#[test]
+fn cutoff_fine_moves_the_cutoff_by_cents() {
+    assert_eq!(fine_octaves(0.0).to_bits(), 0.0_f64.to_bits());
+    assert_eq!(fine_octaves(100.0), 1.0 / 12.0);
+    assert_eq!(fine_octaves(-100.0), -1.0 / 12.0);
+    assert_eq!(fine_octaves(250.0), 1.0 / 12.0, "no further");
+    let semitone = 2f64.powf(1.0 / 12.0);
+    assert!((modulated_cutoff(1000.0, fine_octaves(100.0)) / 1000.0 - semitone).abs() < 1e-12);
+    // A4 up a semitone is A#4.
+    assert!((modulated_cutoff(440.0, fine_octaves(100.0)) - 466.163_761_518).abs() < 1e-6);
+    let mut worst = 0.0_f64;
+    for (model, factor) in models_and_factors() {
+        for cents in [-100.0, -37.5, 25.0, 100.0] {
+            let settings = Settings {
+                cutoff: 1000.0,
+                cutoff_fine: cents,
+                resonance: 0.9,
+                model,
+                ..Settings::default()
+            };
+            let moved = Settings {
+                cutoff: 1000.0 * (cents / 1200.0).exp2(),
+                cutoff_fine: 0.0,
+                ..settings
+            };
+            let (mut fine, mut knob) = (
+                Engine::new(FS, factor, settings),
+                Engine::new(FS, factor, moved),
+            );
+            let mut rng = Lcg(3);
+            for _ in 0..20_000 {
+                let x = 0.2 * (rng.next() - 0.5);
+                worst = worst.max((fine.process(x, x).0 - knob.process(x, x).0).abs());
+            }
+        }
+    }
+    eprintln!("Cutoff Fine against the Cutoff knob at the same place: {worst:.1e} at most");
+    assert!(worst < 1e-12, "{worst}");
+}
+
+/// The sum is held to 20 Hz–20 kHz after Cutoff Fine is added, not before: at the ends of the range it
+/// goes no further, and it still counts when something else has moved the cutoff past an end.
+#[test]
+fn cutoff_fine_comes_before_the_clamp() {
+    assert_eq!(modulated_cutoff(20.0, fine_octaves(-100.0)), MIN_CUTOFF);
+    assert_eq!(modulated_cutoff(20_000.0, fine_octaves(100.0)), MAX_CUTOFF);
+    assert!(modulated_cutoff(20_000.0, fine_octaves(-100.0)) < 18_900.0);
+    // Env Amount and Keytrack at most, notes at random, Cutoff at both ends: never out of the range, so
+    // finite; and the same as the knob where nothing is held.
+    let mut rng = Lcg(29);
+    for (model, factor) in models_and_factors() {
+        let mut engine = Engine::new(FS, factor, Settings::default());
+        for block in 0..1500 {
+            if block % 5 == 0 {
+                engine.set(Settings {
+                    cutoff: [20.0, 1000.0, 20_000.0][(3.0 * rng.next()) as usize],
+                    cutoff_fine: 200.0 * rng.next() - 100.0,
+                    ..wild_settings(&mut rng, model)
+                });
+                engine.note_on(0, (128.0 * rng.next()) as u8, rng.next());
+            }
+            for _ in 0..64 {
+                let x = 2.0 * (rng.next() - 0.5);
+                let (l, r) = engine.process(x, -x);
+                assert!(l.is_finite() && r.is_finite());
+                assert!(l.abs() <= CEILING && r.abs() <= CEILING);
+            }
+        }
+    }
+    // With 0.5 octaves of envelope at the top, −100 cents reaches the ceiling still; 1 cent under a
+    // cutoff that is just at it doesn't.
+    let hz = |cutoff: f64, octaves: f64, cents: f64| {
+        modulated_cutoff(cutoff, octaves + fine_octaves(cents))
+    };
+    assert_eq!(hz(20_000.0, 0.5, -100.0), MAX_CUTOFF);
+    assert!(hz(10_000.0, 1.0, -1.0) < MAX_CUTOFF);
+}
+
+/// It glides as Cutoff does, 20 ms at every oversampling, whatever the host's blocks are; no steps.
+#[test]
+fn cutoff_fine_glides_as_the_cutoff_does() {
+    for (model, factor) in models_and_factors() {
+        let settings = Settings {
+            model,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, factor, settings);
+        engine.process(0.0, 0.0);
+        engine.set(Settings {
+            cutoff: 2000.0,
+            cutoff_fine: 100.0,
+            ..settings
+        });
+        let frames = (CUTOFF_SMOOTHING_SECONDS * FS) as usize;
+        let mut last = 0.0;
+        for i in 1..=frames {
+            assert!(engine.cutoff.is_moving() && engine.fine.is_moving(), "{i}");
+            engine.process(0.0, 0.0);
+            let step = engine.fine() - last;
+            let want = 1.0 / 12.0 / frames as f64;
+            assert!((step - want).abs() < 1e-9, "{i}: {step} {want}");
+            last = engine.fine();
+        }
+        assert!(!engine.cutoff.is_moving() && !engine.fine.is_moving());
+        assert_eq!(engine.fine(), 1.0 / 12.0);
+        // Another oversampling in the middle of a glide goes on from where it is; a reset is there.
+        engine.set(settings);
+        for _ in 0..frames / 2 {
+            engine.process(0.0, 0.0);
+        }
+        let half = engine.fine();
+        engine.set_factor(if factor == Factor::X4 {
+            Factor::X2
+        } else {
+            Factor::X4
+        });
+        assert_eq!(engine.fine(), half);
+        engine.reset();
+        assert_eq!(engine.fine(), 0.0);
+    }
+}
+
+/// No clicks from it: what jumps between −100 and +100 cents add above 8 kHz to a 110 Hz sine is far
+/// under what the same jumps give without the glide.
+#[test]
+fn cutoff_fine_doesnt_click() {
+    for (model, factor) in models_and_factors() {
+        let highs = |jumps: bool, steps: bool| {
+            let mut settings = Settings {
+                cutoff: 400.0,
+                cutoff_fine: 100.0,
+                resonance: 0.5,
+                model,
+                ..Settings::default()
+            };
+            let mut engine = Engine::new(FS, factor, settings);
+            let mut filters = [(); 2].map(|_| {
+                let mut filter = crate::filter::Svf::new(FS);
+                filter.set_cutoff(8000.0);
+                filter.set_type(FilterType::Highpass);
+                filter.reset();
+                filter
+            });
+            let mut largest = 0.0_f64;
+            for i in 0..48_000 {
+                if jumps && i % 1237 == 0 {
+                    settings.cutoff_fine = -settings.cutoff_fine;
+                    engine.set(settings);
+                    if steps {
+                        engine.fine.jump(fine_octaves(settings.cutoff_fine));
+                    }
+                }
+                let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                let mut y = engine.process(x, x).0;
+                for filter in &mut filters {
+                    y = filter.process(y);
+                }
+                if i > 6000 {
+                    largest = largest.max(y.abs());
+                }
+            }
+            db(largest)
+        };
+        let (still, glides, steps) = (highs(false, false), highs(true, false), highs(true, true));
+        eprintln!(
+            "{model:?} {factor:?}: over 8 kHz {glides:.1} dBFS, {steps:.1} without the glide, {still:.1} with no jumps"
+        );
+        assert!(
+            glides < steps - 12.0 && glides < -80.0,
+            "{model:?}: {glides} {steps}"
+        );
     }
 }

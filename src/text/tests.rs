@@ -83,7 +83,7 @@ fn all() -> (Box<SemlaParams>, Vec<(String, ParamPtr)>) {
 #[test]
 fn nonsense_is_no_value_for_any_parameter() {
     let (_params, all) = all();
-    assert_eq!(all.len(), 41);
+    assert_eq!(all.len(), 42);
     for (id, param) in all {
         for text in nonsense() {
             // SAFETY: the parameters live to the end of the test.
@@ -128,5 +128,42 @@ fn a_switch_reads_on_and_off() {
         ("0", 0.0),
     ] {
         assert_eq!(bp.string_to_normalized_value(text), Some(on), "{text}");
+    }
+}
+
+/// Cutoff Fine: cents, with any of their names or none, and no other unit; and what it shows.
+#[test]
+fn cutoff_fine_reads_cents() {
+    let fine = SemlaParams::default().cutoff_fine;
+    for (text, cents, shown) in [
+        ("25", 25.0, "+25 cent"),
+        ("+25 cent", 25.0, "+25 cent"),
+        ("-10 c", -10.0, "-10 cent"),
+        ("−10 c", -10.0, "-10 cent"),
+        ("0", 0.0, "0 cent"),
+        ("-0", 0.0, "0 cent"),
+        ("-0.04", 0.0, "0 cent"),
+        ("7,5 Cents", 7.5, "+7.5 cent"),
+        ("-0.5ct", -0.5, "-0.5 cent"),
+        ("12.34", 12.3, "+12.3 cent"),
+        ("+100 cent", 100.0, "+100 cent"),
+        ("400", 100.0, "+100 cent"),
+        ("-1200 cent", -100.0, "-100 cent"),
+    ] {
+        let read = fine.string_to_normalized_value(text).expect(text);
+        assert!((fine.preview_plain(read) - cents).abs() < 1e-4, "{text}");
+        assert_eq!(fine.normalized_value_to_string(read, true), shown, "{text}");
+    }
+    for text in [
+        "25 Hz", "25 dB", "25 %", "1 oct", "cent", "c", "C4", "25 cc", "+-5",
+    ] {
+        assert_eq!(fine.string_to_normalized_value(text), None, "{text}");
+    }
+    // And its unit is no one else's.
+    let (_params, all) = all();
+    for (id, param) in all {
+        // SAFETY: as above.
+        let read = unsafe { param.string_to_normalized_value("25 cent") };
+        assert_eq!(read.is_some(), id == "cutoff_fine", "{id}");
     }
 }

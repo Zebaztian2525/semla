@@ -9,7 +9,9 @@
 //! glyph test that Open Sans has its letters.
 //!
 //! Not here, on purpose: parameter names and units ("Cutoff", "Hz", "dB"). They are what the host shows,
-//! English in both languages, with unchanged IDs; the knobs use the same names.
+//! English in both languages, with unchanged IDs; the knobs use the same names. (All but Cutoff Fine's, which
+//! is Cutoff fin on its knob in Swedish.) (All but Cutoff Fine's, which
+//! is Cutoff fin on its knob in Swedish.)
 //!
 //! Texts made at a moment (status lines) stay in the language they were made in until the next
 //! one.
@@ -165,6 +167,11 @@ pub struct Text {
     // Help tips.
     pub kind_tip: &'static str,
     pub cutoff_tip: &'static str,
+    pub fine: &'static str,
+    pub fine_tip: &'static str,
+    /// (A parameter's name, but one the owner wants in Swedish on the knob. The host's is English.)
+    pub cutoff_fine: &'static str,
+    pub cutoff_fine_tip: &'static str,
     pub resonance_tip: &'static str,
     pub mode_tip: &'static str,
     pub bp_tip: &'static str,
@@ -250,12 +257,12 @@ pub static EN: Text = Text {
     copy_settings: "Copy settings",
     paste_settings: "Paste settings",
     copy_settings_tip: "Puts all of Semla's settings in the clipboard as text: every parameter, the \
-                        sequencer's steps, the unit (Vintage) and whether the sequencer is unfolded. Paste \
-                        them in another instance, or in Semla in another program; keep this window open \
+                        sequencer's steps, the unit (Vintage), Fine and whether the sequencer is unfolded. \
+                        Paste them in another instance, or in Semla in another program; keep this window open \
                         until you have.",
     paste_settings_tip: "Sets everything as in the settings copied from another Semla, also an older one. The \
-                         host can undo the parameters, but not the sequencer's steps, the unit or the \
-                         unfolded panel. If the clipboard has anything else, nothing is changed.",
+                         host can undo the parameters, but not the sequencer's steps, the unit, Fine \
+                         or the unfolded panel. If the clipboard has anything else, nothing is changed.",
     settings_copied: "Settings copied",
     settings_pasted: "Settings pasted",
     no_settings: "No Semla settings in the clipboard",
@@ -295,8 +302,16 @@ pub static EN: Text = Text {
     kind_tip: "What this plugin is: an audio effect, an instrument or a note effect. Set when \
                the plugin is built (src/kind.rs).",
     cutoff_tip: "The cutoff frequency, 20 Hz to 20 kHz; a change glides there in 20 ms. Drag up \
-                 or down (Shift: finer), or use the mouse wheel. Double-click: 1 kHz. The blue ring \
-                 shows where the envelope, Keytrack, the sequencer and Vintage have it now.",
+                 or down, or use the mouse wheel. Double-click: 1 kHz. The blue ring \
+                 shows where Cutoff Fine, the envelope, Keytrack, the sequencer and Vintage have it now.",
+    fine: "Fine",
+    fine_tip: "On, dragging Cutoff and Cutoff Fine is 10 times less sensitive, to find the exact place by ear. The \
+               knobs still have their whole range. The same as holding Shift while you drag, which works on every knob; \
+               both together are no finer. Saved with the project; not a parameter.",
+    cutoff_fine: "Cutoff Fine",
+    cutoff_fine_tip: "Tunes the cutoff by up to 100 cents (a semitone) down or up, whatever Cutoff is at. It adds to \
+                      the envelope, Keytrack, the sequencer and Vintage, glides as Cutoff does, and can be \
+                      automated. Double-click: 0.",
     resonance_tip: "How much the filter rings at the cutoff: from none (0) to the most (1, a \
                     gain of 25, +28 dB, at the cutoff). Double-click: 0.",
     mode_tip: "From low-pass (0) through notch (0.5) to high-pass (1), as on the SEM: a mix of \
@@ -442,7 +457,8 @@ pub static EN: Text = Text {
                 scope, and the level at its top edge.",
     meter_tip: "The input's fundamental (20 Hz to 4 kHz, – when it has none), and the level in \
                 and out (RMS) over the last 0.17 s.",
-    typing_tip: "Type a value in: Alt+click the knob, or double-click the value under it.",
+    typing_tip: "Finer: hold Shift while you drag. Type a value in: Alt+click the knob, or double-click the \
+                 value under it.",
     language_tooltip: "Language: English / Swedish (for every instance)",
     help_tooltip: "Show help tips",
 };
@@ -457,11 +473,11 @@ pub static SV: Text = Text {
     copy_settings: "Kopiera inställningar",
     paste_settings: "Klistra in inställningar",
     copy_settings_tip: "Lägger alla Semlas inställningar i urklipp som text: varje parameter, sequencerns \
-                        steg, exemplaret (Vintage) och om sequencern är utfälld. Klistra in dem i en annan \
+                        steg, exemplaret (Vintage), Fin och om sequencern är utfälld. Klistra in dem i en annan \
                         instans, eller i Semla i ett annat program; ha det här fönstret öppet tills du har \
                         gjort det.",
     paste_settings_tip: "Ställer in allt som i inställningarna som kopierats från en annan Semla, även en \
-                         äldre. Värden kan ångra parametrarna, men inte sequencerns steg, exemplaret eller \
+                         äldre. Värden kan ångra parametrarna, men inte sequencerns steg, exemplaret, Fin eller \
                          den utfällda panelen. Finns något annat i urklipp ändras ingenting.",
     settings_copied: "Inställningarna är kopierade",
     settings_pasted: "Inställningarna är inklistrade",
@@ -502,8 +518,16 @@ pub static SV: Text = Text {
     kind_tip: "Vad pluginet är: en ljudeffekt, ett instrument eller en noteffekt. Bestäms när \
                pluginet byggs (src/kind.rs).",
     cutoff_tip: "Brytfrekvensen, 20 Hz till 20 kHz; en ändring glider dit på 20 ms. Dra uppåt \
-                 eller nedåt (Shift: finare), eller använd mushjulet. Dubbelklick: 1 kHz. \
-                 Den blå ringen visar var envelopet, Keytrack, sequencern och Vintage har den just nu.",
+                 eller nedåt, eller använd mushjulet. Dubbelklick: 1 kHz. \
+                 Den blå ringen visar var Cutoff fin, envelopet, Keytrack, sequencern och Vintage har den just nu.",
+    fine: "Fin",
+    fine_tip: "På är Cutoff och Cutoff fin 10 gånger mindre känsliga när man drar, så att man kan lyssna sig fram \
+               till exakt rätt läge. Rattarna har kvar hela sitt område. Samma sak som att hålla Shift medan man \
+               drar, vilket går på alla rattar; båda tillsammans blir inte finare. Sparas med projektet; ingen parameter.",
+    cutoff_fine: "Cutoff fin",
+    cutoff_fine_tip: "Stämmer brytfrekvensen upp till 100 cent (en halvton) nedåt eller uppåt, var Cutoff än står. Läggs \
+                      till envelopet, Keytrack, sequencern och Vintage, glider som Cutoff och går att \
+                      automatisera. Dubbelklick: 0.",
     resonance_tip: "Hur mycket filtret ringar vid brytfrekvensen: från inget (0) till mest (1, \
                     25 gångers förstärkning, +28 dB, vid brytfrekvensen). Dubbelklick: 0.",
     mode_tip: "Från lågpass (0) via notch (0,5) till högpass (1), som på SEM: en blandning av \
@@ -652,7 +676,8 @@ pub static SV: Text = Text {
                 och nivån vid dess överkant.",
     meter_tip: "Insignalens grundton (20 Hz till 4 kHz, – när den saknar en), och nivån in och \
                 ut (RMS) över de senaste 0,17 s.",
-    typing_tip: "Skriv in ett värde: Alt+klicka på ratten, eller dubbelklicka på värdet under den.",
+    typing_tip: "Finare: håll Shift medan du drar. Skriv in ett värde: Alt+klicka på ratten, eller dubbelklicka \
+                 på värdet under den.",
     language_tooltip: "Språk: engelska / svenska (för alla instanser)",
     help_tooltip: "Visa hjälptips",
 };

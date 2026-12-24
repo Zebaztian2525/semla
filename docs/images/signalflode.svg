@@ -18,7 +18,7 @@
 </defs>
 <rect class="l" x="300" y="-52" width="240" height="42" rx="6"/>
 <text x="420" y="-35" text-anchor="middle" class="h">Envelope, Keytrack, Vintage, Seq</text>
-<text x="420" y="-18" text-anchor="middle" class="s">octaves on the cutoff</text>
+<text x="420" y="-18" text-anchor="middle" class="s">and Cutoff Fine: octaves on the cutoff</text>
 <polyline class="l" points="402,-10 402,58" marker-end="url(#arrow)"/>
 <text x="274" y="-26" text-anchor="end" class="s">Notes, hits in the input, or the song's position</text>
 <polyline class="l" points="280,-31 298,-31" marker-end="url(#arrow)"/>

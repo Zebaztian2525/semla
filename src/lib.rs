@@ -327,6 +327,9 @@ pub struct SemlaParams {
     /// The cutoff in Hz. Not smoothed by nih-plug: the engine glides it over 20 ms itself.
     #[id = "cutoff"]
     pub cutoff: FloatParam,
+    /// Cents on the cutoff, ±100, in steps of 0.1 ([`fine_param`]). Glides in the engine, as the cutoff.
+    #[id = "cutoff_fine"]
+    pub cutoff_fine: FloatParam,
     /// 0–1, the package's resonance (R = 1 − resonance), each model with its least damping.
     #[id = "resonance"]
     pub resonance: FloatParam,
@@ -462,6 +465,7 @@ impl Default for SemlaParams {
     fn default() -> Self {
         SemlaParams {
             cutoff: cutoff_param(DEFAULT_CUTOFF),
+            cutoff_fine: fine_param(0.0),
             resonance: resonance_param("Resonance", 0.0),
             mode: mode_param(0.0),
             bp: switch_param("BP", false),
@@ -529,6 +533,26 @@ fn cutoff_param(hz: f32) -> FloatParam {
     .with_value_to_string(formatters::v2s_f32_hz_then_khz(1))
     .with_string_to_value(text::guarded(move |text| from_text(text)))
 }
+
+/// The Cutoff Fine parameter, starting at `cents`: +25 cent, -2.5 cent, 0 cent.
+fn fine_param(cents: f32) -> FloatParam {
+    let max = engine::MAX_FINE_CENTS as f32;
+    FloatParam::new("Cutoff Fine", cents, FloatRange::Linear { min: -max, max })
+        .with_step_size(0.1)
+        .with_unit(CENT)
+        .with_value_to_string(Arc::new(|cents| {
+            let tenths = (cents * 10.0).round() as i32;
+            match (tenths, tenths % 10) {
+                (0, _) => "0".to_owned(),
+                (_, 0) => format!("{:+}", tenths / 10),
+                _ => format!("{:+.1}", tenths as f32 / 10.0),
+            }
+        }))
+        .with_string_to_value(text::cents())
+}
+
+/// Cutoff Fine's unit.
+pub(crate) const CENT: &str = " cent";
 
 /// The Low Cut parameter, starting at `hz`: 20 Hz–1 kHz. The parameter's value is log₁₀ of it (as Tone's).
 fn low_cut_param(hz: f32) -> FloatParam {
@@ -849,6 +873,7 @@ impl SemlaParams {
     fn settings(&self) -> Settings {
         Settings {
             cutoff: self.cutoff.value() as f64,
+            cutoff_fine: self.cutoff_fine.value() as f64,
             resonance: self.resonance.value() as f64,
             mode: self.mode.value() as f64,
             bp: self.bp.value(),
@@ -1187,6 +1212,24 @@ mod tests {
             .oversampling
             .flags()
             .contains(ParamFlags::NON_AUTOMATABLE));
+    }
+
+    /// Cutoff Fine: ±100 cents, 0 exactly in the middle and in new instances, and automatable.
+    #[test]
+    fn cutoff_fines_parameter() {
+        let params = SemlaParams::default();
+        let fine = &params.cutoff_fine;
+        assert_eq!(params.settings().cutoff_fine.to_bits(), 0.0_f64.to_bits());
+        assert_eq!(fine.default_plain_value(), 0.0);
+        assert_eq!(fine.preview_plain(0.0), -100.0);
+        assert_eq!(fine.preview_plain(0.5), 0.0);
+        assert_eq!(fine.preview_plain(1.0), 100.0);
+        assert!(!fine.flags().contains(ParamFlags::NON_AUTOMATABLE));
+        // The host's name is English; the id is saved in projects.
+        let map = params.param_map();
+        let (_, param, _) = map.iter().find(|(id, ..)| id == "cutoff_fine").unwrap();
+        // SAFETY: a parameter of `params`.
+        assert_eq!(unsafe { param.name() }, "Cutoff Fine");
     }
 
     /// Low Cut: out of the way in new instances, 20 Hz exactly at the bottom, exactly logarithmic, and its

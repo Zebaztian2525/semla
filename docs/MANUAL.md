@@ -71,7 +71,7 @@ The plugin ends up in `target/bundled/Semla.clap`. Install it with `cp -r target
   ([more](#copying-settings-between-instances-and-programs)), which say beside the name what came of it; and at the right **?** (help tips), **EN / SV** (the
   language) and **SEQ ▸**, which unfolds the SEQUENCER panel (below). A dot on the button says that the sequencer is on
   (Seq), also while the panel is folded in.
-- **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
+- **FILTER**: the filter's knobs **Cutoff** (with the switch **Fine** and the small knob **Cutoff Fine** under it), **Resonance** and **Mode**, with the **BP** switch
   under Mode, **Low Cut**, and **Tone** with **Tone Res** and **Bass Comp**, and under those Tone's model (**Clean /
   Ladder**) and slope (**12 dB / 24 dB**): what the model doesn't use is dimmed; below them **Drive**,
   **Noise** with **Follow / Free** under it,
@@ -79,7 +79,7 @@ The plugin ends up in `target/bundled/Semla.clap`. Install it with `cp -r target
   or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×** (1× only for Clean: in OTA it
   is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
-  lines at +20, 0 and −20 dB), drawn from Cutoff, Resonance, Mode, BP, Low Cut, Tone with its model, Slope, Tone Res and Bass Comp, Mix, the model
+  lines at +20, 0 and −20 dB), drawn from Cutoff, Cutoff Fine, Resonance, Mode, BP, Low Cut, Tone with its model, Slope, Tone Res and Bass Comp, Mix, the model
   and the oversampling, and redrawn as they change (Noise is not in it). It follows the cutoff as
   the envelope, Keytrack, Vintage and the sequencer move it (the mean of left and right). It is the theory, which the tests check against the
   filter to within 0.1 dB, *at low levels*: it doesn't show the saturation. A loud signal, or
@@ -110,30 +110,41 @@ The plugin ends up in `target/bundled/Semla.clap`. Install it with `cp -r target
   **Env Legato**; the **Note Priority**, **Last**, **Low** or **High**; **Glide: Always** or **Legato**; and
   **Threshold**. What the trigger chosen doesn't use is dimmed (Threshold with Note; Velocity and
   Env Legato with Audio and Seq). Keytrack, Note Priority and Glide work with all three.
-- While the envelope, Keytrack, Vintage or the sequencer moves the cutoff, a **blue ring** around the
-  Cutoff knob goes from the knob's value to where the cutoff is. (Vintage's part is small: a few degrees
+- While Cutoff Fine, the envelope, Keytrack, Vintage or the sequencer moves the cutoff, a **blue ring** around the
+  Cutoff knob goes from the knob's value to where the cutoff is. (Cutoff Fine's part and Vintage's are small: a few degrees
   at most.) The sequencer's Mode row does the same on the Mode knob.
 
 The window can be resized from its bottom-right corner; everything grows with it, and the sequencer unfolds
 at the same scale. The smallest is 645 × 420, or 972 × 420 with the sequencer unfolded. Should a host not let
 the window get wider, everything is drawn smaller in the window there is.
 
-**Knobs:** drag up or down (hold **Shift** for fine steps), scroll the mouse wheel, or
-**double-click** to reset.
+**Knobs:** drag up or down, scroll the mouse wheel, or **double-click** to reset.
+
+**Finer:** three ways to an exact value.
+
+- **Shift+drag**, on any knob: 10 times less sensitive while Shift is held. You can press it or let go of it in the
+  middle of a drag; the knob doesn't jump.
+- **Fine**, the switch under **Cutoff**: the same for every drag on Cutoff and Cutoff Fine, without holding a key, to find the place by ear.
+  The knob goes from where it is and still has its whole range; it only takes a longer drag. Shift does nothing more while
+  Fine is on (10 times is the most). The mouse wheel, a double-click and typing work as before. Fine is saved with the project and
+  with presets, for each instance; it is no parameter, so it can't be automated, and it doesn't change the sound.
+- **Alt+click**, to type the value in, when you know it (below).
+
+The host sees every drag as one turn of the knob, so it can be undone, and recorded as automation.
 
 **Typing a value in:** **Alt+click** a knob, or **double-click the value under it** (some window managers on Linux
 keep Alt+click to themselves). A field opens over the value: type, and press **Enter**, or click anywhere else.
 **Esc** leaves the value as it was. It works on every knob in FILTER, ENVELOPE and SEQUENCER that isn't dimmed.
 
 - With the unit or without: `250`, `250 Hz`, `1.2k`, `1,2 kHz`, `-3 dB`, `50 %`, `0.7`. A dot and a comma both work.
-- Without a unit, a number is in Hz for Cutoff, Low Cut and Tone, in ms for the envelope's times and Glide, in %, dB or
+- Without a unit, a number is in Hz for Cutoff, Low Cut and Tone, in cents for Cutoff Fine (`25`, `+25 cent`, `-10 c`), in ms for the envelope's times and Glide, in %, dB or
   octaves where the knob shows those. For seconds, write the unit: `1.2 s`. Mode also reads `LP`, `Notch` and `HP`.
 - A value past the end of the range becomes the end of it.
 - What isn't a value (or has another knob's unit) makes the field blink, and changes nothing. After Enter the field stays,
   so you can try again.
 - The host sees it as a turn of the knob: it can be undone, and recorded as automation.
 - Values typed in the host, for any of Semla's parameters, are read in the same way.
-- Resonance, Tone Res, the levels in dB and Env Amount go in the steps they show (0.01, 0.1 dB, 0.01 oct), so a finer
+- Cutoff Fine, Resonance, Tone Res, the levels in dB and Env Amount go in the steps they show (0.1 cent, 0.01, 0.1 dB, 0.01 oct), so a finer
   value is rounded.
 - Keep the pointer over Semla's window while you type: on Linux the keys go to the window under it.
 
@@ -318,6 +329,7 @@ Oversampling, see below). Which modulator for what: see
 | Parameter | Range | What it does |
 |-----------|-------|--------------|
 | **Cutoff** | 20 Hz–20 kHz (default 1 kHz) | The filter's frequency. A change glides there over 20 ms, evenly in pitch. Held at 0.49 × the (oversampled) sample rate. |
+| **Cutoff Fine** | −100 to +100 cents (default 0) | Tunes the cutoff: 100 cents is a semitone, 1/12 octave, wherever Cutoff is. It adds to what the envelope, Keytrack, the sequencer and Vintage do, and the sum stays between 20 Hz and 20 kHz. Glides over 20 ms, evenly in pitch, as Cutoff does. At 0 it does nothing. |
 | **Resonance** | 0–1 (default 0) | How much the filter rings at the cutoff. For small signals the gain there is 1/(2R), with R = 1 − Resonance: 0.5 (−6 dB) at 0. At 1: R = 0.02 in Clean (25, +28 dB), R = 0.005 in OTA (100, +40 dB, held down by the saturation at any real level). |
 | **Mode** | 0–1 (default 0, LP) | Low-pass (0, shown LP), notch (0.5, Notch), high-pass (1, HP), and everything between: see [Mode and BP](#mode-and-bp). Glides per sample over 1 ms, so an LFO on it doesn't click. |
 | **BP** | off / on (default off) | The band-pass; Mode is ignored while it is on. Switching crossfades over 20 ms. |
@@ -410,7 +422,7 @@ click, nothing changes.
 ### Copying settings between instances and programs
 
 **Copy settings**, at the top of the window, puts all of Semla in the clipboard as text: every knob and button, the
-sequencer's steps, the unit (Vintage's seed) and whether the sequencer is unfolded. **Paste settings** sets another Semla
+sequencer's steps, the unit (Vintage's seed), Fine and whether the sequencer is unfolded. **Paste settings** sets another Semla
 to exactly the same, in the same project or in another program. The sound is then the same, bit for bit, when both play
 the same thing from the start.
 
@@ -430,13 +442,13 @@ What to know:
 - **On Linux** the text is Semla's window's to give out: when that window closes, the text is gone, unless the desktop has a
   clipboard manager that keeps it. Or paste it in a text file, and copy it from there later.
 - **Undo:** the host gets each parameter that changes as a turn of its knob, so it can undo them (perhaps one at a time).
-  The sequencer's steps, the unit and the unfolded panel are no parameters: they can't be undone, and the host doesn't
+  The sequencer's steps, the unit, Fine and the unfolded panel are no parameters: they can't be undone, and the host doesn't
   notice if only they changed. Save the project first if you may want the old settings back, and afterwards to keep the new.
 - **From an older Semla**, settings are brought up to date as an old project is. From a newer one they are refused.
 - **All or nothing:** if the clipboard has something else in it, or a part of the settings is missing or wrong, nothing is
   changed, and the window says so.
 
-The text begins with `SEMLA-SETTINGS state-version 13`; the rest is what the host saves in a project (JSON).
+The text begins with `SEMLA-SETTINGS state-version 14`; the rest is what the host saves in a project (JSON).
 
 ### Low Cut
 
@@ -574,7 +586,7 @@ An AHDSR envelope that moves the cutoff, started by notes or by the sound itself
 
 > Env Amount × the envelope (0 to 1) × the velocity's part + Keytrack × the octaves from C3
 
-(and by Vintage's few hundredths of an octave, if it is on)
+(and by Cutoff Fine, up to 1/12 octave, and Vintage's few hundredths of an octave, if they are on)
 
 +1 octave is twice the frequency, −1 half. It stays between 20 Hz and 20 kHz. The Cutoff knob itself
 glides over 20 ms, but the envelope goes past that: an Attack of 0.5 ms is 0.5 ms.
@@ -962,7 +974,7 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 
 ### The signal path
 
-![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by the envelope, Keytrack, Vintage and the sequencer, Mode and BP, Low Cut and Tone, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
+![Semla's signal flow: In, Drive, noise added, oversampling up, the filter core with its cutoff moved by Cutoff Fine, the envelope, Keytrack, Vintage and the sequencer, Mode and BP, Low Cut and Tone, oversampling down, Drive taken off, Mix with the delayed dry signal, Output, protection, Out](images/signalflode.svg)
 
 1. **Drive** multiplies the input by 0 to +24 dB (gliding over 20 ms).
 2. **Noise** is added there: a generator per channel, scaled by the input's envelope (Follow) or
@@ -973,7 +985,7 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 4. **The filter core** (below), Clean or OTA, runs at that higher rate and gives three outputs
    at once: high-pass, band-pass and low-pass. **The envelope and Keytrack** move its cutoff, by
    octaves, at every sample, delayed as much as the sound is on its way there, so a note opens the
-   filter for the very sample it came with. **Vintage** adds its octaves there too, different left and
+   filter for the very sample it came with. **Cutoff Fine** adds its cents, and **Vintage** its octaves there too, different left and
    right, and makes each side's resonance and Character a little other than the knobs say. **The sequencer** can start
    the envelope (Gate), and adds its Cutoff row's octaves.
 5. **Mode and BP** mix those three into one, still at the high rate (below). The sequencer's Mode
@@ -1100,6 +1112,7 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--bp` | `on`, `off` | `off` |
 | `--type` | `lp`, `bp`, `hp`, `notch`: short for a Mode and BP (0, BP on, 1, 0.5) | |
 | `--fc` | Hz | 1000 |
+| `--fine` | −100–100 cents (Cutoff Fine) | 0 |
 | `--resonance` | 0–1 (the knob's) | 0 |
 | `--model` | `clean`, `ota` | `ota` |
 | `--drive` | 0–24 dB | 0 |
@@ -1527,9 +1540,12 @@ changes; set it before playing. The same at 1× when switching between Clean and
 
 | Where | Action | Effect |
 |-------|--------|--------|
-| Knob | Drag up / down | Change the value (Shift: finer) |
+| Knob | Drag up / down | Change the value |
+| Knob | Shift+drag | The same, 10 times finer |
+| Cutoff Fine (the small knob) | Drag, or as any knob | Tune the cutoff by up to ±100 cents |
+| Fine (under Cutoff) | Click | Every drag on Cutoff and Cutoff Fine 10 times finer, on / off (no more with Shift) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Tone Res 0, Bass Comp 0 %, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Cutoff Fine 0, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Tone Res 0, Bass Comp 0 %, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
 | Knob, or the value under it | Alt+click the knob, or double-click the value | Type a value in: `250`, `1,2 kHz`, `-3 dB`, `50 %` (Enter or a click elsewhere: set it; Esc: leave it) |
 | Copy settings | Click | All the settings to the clipboard, as text (keep the window open until you have pasted) |
 | Paste settings | Click | Everything as in the copied settings, also from another program or an older Semla |
@@ -1748,6 +1764,7 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | What | Time | Shape | Clock |
 |------|------|-------|-------|
 | Cutoff | 20 ms (`CUTOFF_SMOOTHING_SECONDS`) | equal ratios per sample (log Hz), g recomputed each sample | filter rate |
+| Cutoff Fine | 20 ms (`CUTOFF_SMOOTHING_SECONDS`) | linear in octaves (the same equal ratios) | filter rate |
 | Low Cut, Tone | 20 ms (as the cutoff) | equal ratios per sample (log Hz) | filter rate |
 | Tone Res (as k), Bass Comp | 20 ms (`LEVEL_SMOOTHING_SECONDS`) | linear | filter rate |
 | Low Cut to and from 20 Hz; Tone to and from 20 kHz; Slope; Tone Model | 20 ms (`FADE_SECONDS`) | smoothstep (A.12) | filter rate |
@@ -1786,7 +1803,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (255 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (272 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -1899,7 +1916,16 @@ current build.
 | `ladder_at_its_worst_stays_in_hand` | Tone Res 1, Resonance 1, Drive +24 dB, Output +12 dB, Vintage 100 %, the envelope and the sequencer, Tone at random and a hot input: both models, 1×/2×/4× | finite, ≤ C; then under half as much every second, to exactly 0; no subnormal samples | passes |
 | `tones_controls_follow_its_model` | The window: the model's buttons, what is dimmed in each model and its tips, the curve | as 4 says | passes |
 | `a_wild_low_cut_and_tone_stay_finite` | Low Cut, Tone and everything else at random, a hot input | finite, ≤ C; then exactly 0 | passes |
-| state tests (`state.rs`) | Migration to v13 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10.0 and 0.10.1 plugins (`tests/fixtures/`): Tone Model Clean, Tone Res 0, Bass Comp 0; `keytrack_note_only`; Low Cut 20 Hz; Tone 20 kHz, 12 dB; Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| state tests (`state.rs`) | Migration to v14 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10.0, 0.10.1 and 0.11.2 plugins (`tests/fixtures/`): Cutoff Fine 0; Fine off; Tone Model Clean, Tone Res 0, Bass Comp 0; `keytrack_note_only`; Low Cut 20 Hz; Tone 20 kHz, 12 dB; Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `at_cutoff_fine_0_it_is_0_11_2_exactly` | Every setting at random with notes and a song, Cutoff Fine 0, vs 0.11.2's `Engine::process` | bit-identical | passes |
+| `cutoff_fine_moves_the_cutoff_by_cents` | Noise with −100, −37.5, 25 and 100 cents, vs the Cutoff knob at that frequency | < 10⁻¹² | identical |
+| `cutoff_fine_comes_before_the_clamp` | Cutoff at 20 Hz and 20 kHz, with octaves past the ends; all at random | 20 Hz–20 kHz; finite, ≤ C | passes |
+| `cutoff_fine_glides_as_the_cutoff_does` | A jump of both, at every oversampling; another oversampling in the middle | there together after 20 ms, in equal steps | passes |
+| `cutoff_fine_doesnt_click` | Over 8 kHz of a 110 Hz sine (−12 dBFS) while it jumps between ±100 cents, vs the same without the glide | 12 dB under; < −80 dBFS | ≤ −130 dBFS (−84 to −86 without) |
+| `cutoff_fine_reads_cents` | `25`, `+25 cent`, `-10 c`, `0`, and texts with other units | the value, or none | passes |
+| `fine_and_shift_are_each_ten_times_finer_and_both_are_no_more` | A drag on a knob with and without Fine and Shift, at three window sizes | 200 or 2000 pixels for the range, one gesture | passes |
+| `fine_is_for_cutoff_and_shift_for_every_knob` | A drag on each knob in the window, with and without Fine and Shift | Fine: only Cutoff and Cutoff Fine; Shift: all | passes |
+| `a_plain_drag_is_as_it_was` | A drag without either | the same values as before Fine | identical |
 | `every_text_fits_at_the_smallest_size_in_both_languages` | Layout, EN and SV, each with the sequencer folded in and unfolded: 1× locked, the noise at 100 % and the envelope's longest texts | fits, all inside the window | passes |
 | `the_window_gets_its_size_back` | 27 000 window sizes, the sequencer unfolded and folded in | the same scale; the size it was, to the pixel | passes; exact |
 | `the_button_folds_the_sequencer`, `a_host_that_says_no_gets_a_smaller_picture` | The size asked for; a host that refuses | nothing else moves; drawn inside the window there is | passes |
@@ -1920,7 +1946,7 @@ Noise, with and without notes), also with other seeds at Vintage 0 %. Against th
 version 7) all 19 fixtures sound the same, bit for bit: without notes and with them, with the host
 saying nothing of its transport and playing (`--play`). Against the 0.7 build (state version 8) the same is
 true of all 22, against the 0.8 build (state version 9) of all 25, against the 0.9 build (state version 10)
-of all 28, against the 0.10.0 build (state version 11) of all 31, and against the 0.10.1 build (state version 12) of all 34.
+of all 28, against the 0.10.0 build (state version 11) of all 31, against the 0.10.1 build (state version 12) of all 34, and against the 0.11.2 build (state version 13) of all 37.
 
 `tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
 note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
@@ -1940,7 +1966,7 @@ samples; so it does with Swing, round the host's loop, and when automation split
 and Mode rows are heard from their step's very sample. A stopped host, and one without a transport, gives
 the sound of Seq off. And a pattern comes back as it was saved.
 
-`tests/value_text.py` sends the built plugin text for each of its 41 parameters, as a host does when a value is typed in the
+`tests/value_text.py` sends the built plugin text for each of its 42 parameters, as a host does when a value is typed in the
 host: å, emoji, nothing, spaces, 100 000 characters and more, 50 texts in all. None is taken as a value, none crashes it, and the
 saved state stays as it was; and what each parameter shows is read back.
 
@@ -1951,11 +1977,13 @@ again unfolded, with presets loaded while the window is open, after the corner w
 says no, and on a screen with scale 1.5. The button **Follow notes in all modes** changes its field in the saved state and nothing
 else, and is gone. Values are typed in with real key events (also with a Swedish keyboard layout): 250 Hz, 1,2k, -3 dB, one past
 the range, Esc and one that is no value; for each one set, the host gets exactly one gesture (begin, value, end).
+And knobs are dragged, with and without **Fine** and Shift: as far as they should go, in one gesture each; Fine changes no parameter,
+and is saved.
 
 `tests/clipboard.py` copies and pastes settings with the buttons in real windows and the display's real clipboard. From an
 instance with every parameter set, they are pasted in a new one in the same host and in one in another process: the
 parameters and the state are the same, all three give the same sound bit for bit, and the host gets one gesture for each
-parameter that changed. Settings from six older versions become what the same project becomes. With anything else in the clipboard
+parameter that changed. Settings from seven older versions become what the same project becomes. With anything else in the clipboard
 (nothing, other text, half of the settings, a value out of its range, a newer version, 5 MB, bytes that are no text, a picture)
 nothing is changed. The Rust tests add every length the text can be cut off at, wrong bytes at every place in it, and all
 the saved states in `tests/fixtures/`. A value goes to the host as a normalized 32-bit number: every value that a knob or a host
@@ -1996,14 +2024,15 @@ p (the parameter's value is log₁₀ T). Hold has to reach 0: T = 2 s · p⁴.
 that started the envelope, K = Keytrack:
 
 ```
-o  = A · (1 − V·(1 − v)) · L  +  K · (p + b)              (and the sequencer's row, A.11)
+o  = A · (1 − V·(1 − v)) · L  +  K · (p + b)              (and the sequencer's row, A.11; Vintage, A.10; Cutoff Fine, F/1200)
 fc = clamp( fc_knob · 2^o, 20 Hz, 20 kHz )           o = 0: fc = fc_knob, untouched
 ```
 
 p = (note − 60) / 12 for the note Keytrack follows, and b is how far the glide is behind it (0 at Glide 0);
-both below. fc_knob is the Cutoff knob with its 20 ms glide; o is not smoothed by it. The velocity's factor jumps
+both below. F is Cutoff Fine in cents, with its own glide of 20 ms at the filter's rate (`Engine::fine`); it belongs to the knob, not
+to a note, so it isn't delayed as the rest of o is. fc_knob is the Cutoff knob with its 20 ms glide; o is not smoothed by it. The velocity's factor jumps
 when the envelope starts from 0, and else goes to its new value in 1 ms, as the keytrack term always
-does: a step in either would click. With A = K = 0, o is exactly 0, the filter's coefficient is never
+does: a step in either would click. With A = K = F = 0, o is exactly 0, the filter's coefficient is never
 touched, and the samples are 0.4's.
 
 **Timing:** the filter runs inside the oversampling, so a sample reaches it half the latency after it came
@@ -2132,7 +2161,7 @@ Character  = knob · (1 + V · 0.03 · h)
 - A new seed: for 20 ms each of d, c, r and h goes in a straight line from what it was to the new
   unit's.
 
-**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 12, "seed": n, "pattern": …, "sequencer_panel": false, "keytrack_note_only": false}` (the pattern: A.11), n a
+**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 14, "seed": n, "pattern": …, "sequencer_panel": false, "keytrack_note_only": false, "fine_drag": false}` (the pattern: A.11), n a
 whole number from 0 to 2³² − 1. It is no parameter. In the plugin it is an atomic, read by the audio
 thread once per block. A new instance and New unit take theirs from the system's random numbers (through
 the standard library's hash keys); a state without a seed (version 6 and before), or with one that can't
@@ -2202,9 +2231,9 @@ those of 0.6. While it plays, or isn't idle yet, `process` returns `KeepAlive`.
 Length is:
 
 ```
-{"version": 11, "seed": n,
+{"version": 14, "seed": n,
  "pattern": {"gate": [true, false, …], "cutoff": [0.0, 1.5, …], "mode": [null, 0.5, …]},
- "sequencer_panel": false}
+ "sequencer_panel": false, "keytrack_note_only": false, "fine_drag": false}
 ```
 
 Cutoff in octaves, Mode 0–1 or `null` for –. Values out of range are clamped, and what can't be read is

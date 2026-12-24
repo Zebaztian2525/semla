@@ -26,14 +26,8 @@ const LONGEST_NAME: usize = 8;
 /// `text` in the one way the conversions expect: a number with a dot and, after a space, a unit they
 /// know, or a short ASCII name. `None` for anything else.
 fn canonical(text: &str) -> Option<String> {
-    if text.len() > LONGEST {
-        return None;
-    }
-    let text = text.replace('−', "-").replace(['\u{a0}', '\u{202f}'], " ");
+    let text = in_ascii(text)?;
     let text = text.trim();
-    if !text.is_ascii() {
-        return None;
-    }
     if let Some((number, unit)) = split_number(text) {
         let unit = match unit.to_ascii_lowercase().as_str() {
             "" => "",
@@ -54,6 +48,15 @@ fn canonical(text: &str) -> Option<String> {
         && !name.starts_with("inf")
         && !name.starts_with("nan");
     (is_name && text.len() <= LONGEST_NAME).then(|| text.to_owned())
+}
+
+/// `text` with a plain minus sign and plain spaces, unless it is too long or has anything but ASCII left.
+fn in_ascii(text: &str) -> Option<String> {
+    if text.len() > LONGEST {
+        return None;
+    }
+    let text = text.replace('−', "-").replace(['\u{a0}', '\u{202f}'], " ");
+    text.trim().is_ascii().then_some(text)
 }
 
 /// The number that `text` begins with, with a dot as its decimal sign, and what comes after it.
@@ -78,6 +81,19 @@ pub fn guarded(read: impl Fn(&str) -> Option<f32> + Send + Sync + 'static) -> Re
 /// A number, with `unit` (as the parameter shows it, " dB") or without.
 pub fn number(unit: &'static str) -> Read<f32> {
     guarded(move |text| text.strip_suffix(unit).unwrap_or(text).parse().ok())
+}
+
+/// Cents, with their unit (cent, cents, ct or c) or without. (Not [`canonical`]'s unit: "25 c" is no
+/// value for any other parameter.)
+pub fn cents() -> Read<f32> {
+    Arc::new(|text| {
+        let text = in_ascii(text)?;
+        let (number, unit) = split_number(text.trim())?;
+        let is_cents = ["", "c", "ct", "cent", "cents"]
+            .iter()
+            .any(|known| unit.eq_ignore_ascii_case(known));
+        is_cents.then(|| number.parse().ok()).flatten()
+    })
 }
 
 /// A whole number: the nearest, if there are decimals.

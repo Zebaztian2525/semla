@@ -118,7 +118,8 @@ def main():
     # From an instance with a pattern, a unit and an unfolded panel of its own, and every parameter set.
     project = json.loads((HERE / "fixtures/state-version12-ota-tone-24.json").read_text())
     field = json.loads(project["fields"]["state"])
-    project["fields"]["state"] = json.dumps({**field, "seed": 4000000001, "sequencer_panel": True})
+    project["fields"]["state"] = json.dumps({**field, "seed": 4000000001, "sequencer_panel": True,
+                                                "fine_drag": True})
     project["fields"]["editor-state"] = json.dumps({"size": [1296, 560]})
     first, second = Session(path), Session(path)
     first.load(project)
@@ -131,7 +132,7 @@ def main():
     check("Copy settings says so", picture(first, "copied") != quiet)
     check("and changes nothing", first.heard() == [] and settings(first) == copied)
     text = in_clipboard()
-    check("the clipboard has them, under their heading", text.startswith("SEMLA-SETTINGS state-version 13\n"), text)
+    check("the clipboard has them, under their heading", text.startswith("SEMLA-SETTINGS state-version 14\n"), text)
 
     second.open()
     second.heard()
@@ -166,9 +167,9 @@ def main():
         ("empty", ""), ("some text", "Hej då, å ä ö 🎛"), ("settings without the heading", body),
         ("half of them", text[:len(text) // 2]), ("a broken value", text.replace('"mix":{"f32":', '"mix":{"f32":å')),
         ("a value out of the range", text.replace('"mix":{"f32":', '"mix":{"f32":99')),
-        ("a newer version", text.replace("state-version 13", "state-version 14")),
+        ("a newer version", text.replace("state-version 14", "state-version 15")),
         ("5 MB of text", "å" * 2_500_000), ("5 MB after the heading", text + "x" * 5_000_000),
-        ("1 MB of brackets", "SEMLA-SETTINGS state-version 13\n" + "[{" * 500_000),
+        ("1 MB of brackets", "SEMLA-SETTINGS state-version 14\n" + "[{" * 500_000),
         ("no UTF-8", b"SEMLA-SETTINGS \xff\xfe\x00\xc3"),
     ]:
         clipboard(content)
@@ -190,7 +191,7 @@ def main():
     opened, pasted = Session(path), Session(path)
     pasted.open()
     for name in ["version1", "version2-bandpass", "version6-ota", "version9-ota-low-glide", "version10-clean-1x-seq",
-                 "version12-audio-old-keytrack-4x"]:
+                 "version12-audio-old-keytrack-4x", "version13-ota-ladder"]:
         json_text = (HERE / f"fixtures/state-{name}.json").read_text()
         old = json.loads(json_text)
         version = json.loads(old["fields"]["state"]).get("version", 1)

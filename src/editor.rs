@@ -12,7 +12,7 @@
 //! [`WIDTH`] × [`HEIGHT`] (and [`UNFOLDED_WIDTH`] more with the sequencer) and scaled with the window: sizes, gaps and text follow the smaller of
 //! the width and height ratios, `s`. A new panel: [`panel`] gives the room inside it.
 
-use crate::engine::{effective_factor, modulated_cutoff};
+use crate::engine::{effective_factor, fine_octaves, modulated_cutoff};
 use crate::envelope::{attack_level, fall_level, Stage};
 use crate::i18n::{self, t, Lang};
 use crate::kind::{Kind, KIND};
@@ -69,6 +69,11 @@ const BUTTON_HEIGHT: f32 = 20.0;
 const BUTTON_GAP_IN_ROW: f32 = 6.0;
 /// The BP switch under the Mode knob: its width, and the gaps above and below it.
 const BP_WIDTH: f32 = 44.0;
+/// The switch Fine, in the same row under the Cutoff knob.
+const FINE_WIDTH: f32 = 44.0;
+/// Cutoff Fine's small knob between that and BP: its width, and the gap under it.
+const CUTOFF_FINE_WIDTH: f32 = 64.0;
+const CUTOFF_FINE_TO_KNOBS: f32 = 4.0;
 /// The noise's Follow and Free, in the same row under the Noise knob.
 const NOISE_MODE_WIDTH: f32 = 90.0;
 /// Tone's two models and its 12 and 24 dB, in the same row under its three knobs.
@@ -81,7 +86,6 @@ const SECOND_ROW: [f32; 6] = [1.0; 6];
 const KNOB_TO_BP: f32 = 2.0;
 /// The New unit button under the Vintage knob.
 const NEW_UNIT_WIDTH: f32 = 92.0;
-const BP_TO_KNOBS: f32 = 10.0;
 const KNOBS_TO_BUTTONS: f32 = 14.0;
 const CAPTION_HEIGHT: f32 = 16.0;
 /// Between the model's buttons and the oversampling's.
@@ -313,7 +317,7 @@ pub(crate) fn draw_editor(
 }
 
 /// The filter's knobs (Cutoff, Resonance, Mode), Low Cut and Tone's (Tone, Tone Res, Bass Comp) in a row,
-/// the BP switch under Mode, and Tone's model and slope under its knobs (what the model doesn't use is
+/// the switch Fine, the small Cutoff Fine and the BP switch under Cutoff, Resonance and Mode, and Tone's model and slope under its knobs (what the model doesn't use is
 /// dimmed, and its tip says so); under them Drive, Noise (Follow / Free under it), Character, Vintage (New unit under it), Mix
 /// and Output;
 /// then the model and the oversampling, each under a caption. `live`: what moves the cutoff and Mode now.
@@ -327,8 +331,8 @@ fn filter_controls(
 ) {
     let height = 2.0 * knob::HEIGHT
         + KNOB_TO_BP
-        + BUTTON_HEIGHT
-        + BP_TO_KNOBS
+        + knob::SMALL_HEIGHT
+        + CUTOFF_FINE_TO_KNOBS
         + KNOB_TO_BP
         + BUTTON_HEIGHT
         + KNOBS_TO_BUTTONS
@@ -369,6 +373,8 @@ fn filter_controls(
                     _ => None,
                 },
                 enabled: ladder || !matches!(name, "Tone Res" | "Bass Comp"),
+                fine: name == "Cutoff" && params.state.fine_drag(),
+                ..Look::default()
             };
             param.draw(ui, rect, s, name, setter, look);
             crate::help::knob_tip(ui, rect, name, tip, look.enabled);
@@ -414,6 +420,30 @@ fn filter_controls(
             Vec2::new(width * s, BUTTON_HEIGHT * s),
         )
     };
+    // Fine, under Cutoff. Not a parameter: it is saved with the project (`state`).
+    let fine = under(first[0], bp.center().y, FINE_WIDTH);
+    let on = params.state.fine_drag();
+    if crate::widgets::text_button(ui, s, "fine-drag", fine, t().fine, on, true) {
+        params.state.set_fine_drag(!on);
+    }
+    crate::help::tip_at(ui, fine, "fine-drag", t().fine_tip);
+    // Cutoff Fine, between Fine and BP.
+    let small = Rect::from_min_size(
+        Pos2::new(
+            (fine.right() + bp.left() - CUTOFF_FINE_WIDTH * s) / 2.0,
+            bp.top(),
+        ),
+        Vec2::new(CUTOFF_FINE_WIDTH, knob::SMALL_HEIGHT) * s,
+    );
+    let look = Look {
+        fine: on,
+        small: true,
+        label: Some(t().cutoff_fine),
+        ..Look::default()
+    };
+    let name = "Cutoff Fine";
+    knob::knob(ui, small, s, name, &params.cutoff_fine, setter, look);
+    crate::help::knob_tip(ui, small, name, t().cutoff_fine_tip, true);
     // Tone's model and slope, under its knobs, the slope at the panel's edge.
     let slope = bp
         .with_max_x(room.right())
@@ -450,7 +480,7 @@ fn filter_controls(
         None,
         !ladder,
     );
-    let second = bp.bottom() + BP_TO_KNOBS * s;
+    let second = small.bottom() + CUTOFF_FINE_TO_KNOBS * s;
     knob_row(
         ui,
         second,
@@ -859,9 +889,10 @@ fn draw_envelope(ui: &egui::Ui, rect: Rect, s: f32, params: &SemlaParams, live: 
     crate::help::tip_at(ui, rect, "envelope", t().envelope_tip);
 }
 
-/// The cutoff in effect: the knob's, moved by `octaves`.
+/// The cutoff in effect: the knob's, moved by Cutoff Fine and `octaves`.
 fn effective_cutoff(params: &SemlaParams, octaves: f32) -> f64 {
-    modulated_cutoff(params.cutoff.value() as f64, octaves as f64)
+    let fine = fine_octaves(params.cutoff_fine.value() as f64);
+    modulated_cutoff(params.cutoff.value() as f64, octaves as f64 + fine)
 }
 
 /// The curve the RESPONSE panel shows for the parameters as they are, the cutoff and Mode
@@ -1825,7 +1856,7 @@ mod tests {
                 ]
             })
         };
-        let knobs = "Cutoff,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Vintage,\
+        let knobs = "Cutoff,Cutoff Fine,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Vintage,\
                      Mix,Output,Attack,Hold,Decay,Sustain,Release,Env Amount,Velocity,Keytrack,Glide,\
                      Threshold,Length,Swing,Gate Length,Cutoff Depth,Mode Depth,Smooth";
         for name in knobs.split(',') {
@@ -2116,6 +2147,112 @@ mod tests {
         click(&ctx, &params, &scope, Id::new("bp"));
         let set = crate::preview::SET.with(|set| set.borrow().clone());
         assert_eq!(set, [("BP".to_owned(), 1.0)]);
+    }
+
+    /// Fine makes a drag on Cutoff and Cutoff Fine ten times finer, and on no other; Shift does it on every knob
+    /// in the window, and no more with Fine. The button is no parameter, and has its tip.
+    #[test]
+    fn fine_is_for_cutoff_and_shift_for_every_knob() {
+        use nih_plug::prelude::Params;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let (host, scope) = (crate::preview::NoHost, Scope::default());
+        let setter = ParamSetter::new(&host);
+        let params = SemlaParams {
+            tone_model: EnumParam::new("Tone Model", ToneModelParam::Ladder),
+            ..SemlaParams::default()
+        };
+        params.state.set_sequencer_panel(true);
+        let mut editor_ui = EditorUi {
+            sequencer: true,
+            ..EditorUi::default()
+        };
+        let (width, height) = size_for(true);
+        let mut time = 0.0;
+        let mut frame = |modifiers, events| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(width as f32, height as f32),
+                )),
+                modifiers,
+                events,
+                time: Some(time),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let ui_state = &mut editor_ui;
+                        draw_editor(ui, &params, &scope, at_rest(), &setter, KIND, ui_state)
+                    });
+            });
+        };
+        // Press at the widget `id`, move by `by` pixels, and let go. What was set, last.
+        let mut drag = |id: Id, by: f32, shift: bool| {
+            let modifiers = egui::Modifiers {
+                shift,
+                ..egui::Modifiers::NONE
+            };
+            frame(modifiers, vec![]);
+            let start = ctx.read_response(id).expect("drawn").rect.center();
+            let end = start + Vec2::new(0.0, by);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            };
+            crate::preview::SET.with(|set| set.borrow_mut().clear());
+            let moved = egui::Event::PointerMoved;
+            frame(modifiers, vec![moved(start), button(start, true)]);
+            frame(modifiers, vec![moved(end)]);
+            frame(modifiers, vec![button(end, false)]);
+            crate::preview::SET.with(|set| set.borrow().last().cloned())
+        };
+        let knobs = "Cutoff,Cutoff Fine,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Vintage,\
+                     Mix,Output,Attack,Hold,Decay,Sustain,Release,Env Amount,Velocity,Keytrack,Glide,\
+                     Length,Swing,Gate Length,Cutoff Depth,Mode Depth,Smooth";
+        for fine in [false, true] {
+            if fine {
+                assert_eq!(drag(Id::new("fine-drag"), 0.0, false), None);
+            }
+            assert_eq!(params.state.fine_drag(), fine);
+            for name in knobs.split(',') {
+                for shift in [false, true] {
+                    // 40 pixels, down, or up from the lower half.
+                    let id = knob::id_of(name);
+                    let mut by = 40.0;
+                    let mut set = drag(id, by, shift).expect(name);
+                    let map = params.param_map();
+                    // SAFETY: the pointers are to `params`' own parameters.
+                    let its =
+                        |param: &nih_plug::prelude::ParamPtr| unsafe { param.name() } == set.0;
+                    let (_, param, _) = map.iter().find(|(_, param, _)| its(param)).unwrap();
+                    // SAFETY: as above.
+                    let from = unsafe { param.unmodulated_normalized_value() };
+                    if from < 0.5 {
+                        by = -by;
+                        set = drag(id, by, shift).expect(name);
+                    }
+                    let ten =
+                        shift || (fine && name.starts_with("Cutoff") && name != "Cutoff Depth");
+                    let position = from - by / if ten { 2000.0 } else { 200.0 };
+                    // SAFETY: as above.
+                    let want = unsafe { param.preview_normalized(param.preview_plain(position)) };
+                    assert!(
+                        (set.1 - want).abs() < 2e-5,
+                        "{name}, Fine {fine}, Shift {shift}: {} is not {want}",
+                        set.1
+                    );
+                }
+            }
+        }
+        assert!(ctx.read_response(Id::new(("help", "fine-drag"))).is_some());
+        drag(Id::new("fine-drag"), 0.0, false);
+        assert!(!params.state.fine_drag(), "and off again");
     }
 
     /// New unit changes the seed and no parameter; the Vintage knob has its tip.
@@ -2478,6 +2615,17 @@ mod tests {
         assert_eq!(curve_of(&params, 48_000.0, moved(2.0)).cutoff, 4000.0);
         assert_eq!(curve_of(&params, 48_000.0, moved(8.0)).cutoff, 20_000.0);
         assert_eq!(curve_of(&params, 48_000.0, moved(-8.0)).cutoff, 20.0);
+        // Cutoff Fine adds to it, before the clamp; alone too.
+        let fine = SemlaParams {
+            cutoff_fine: crate::fine_param(100.0),
+            ..SemlaParams::default()
+        };
+        for octaves in [0.0, 2.0] {
+            let cutoff = curve_of(&fine, 48_000.0, moved(octaves)).cutoff;
+            let want = 1000.0 * (octaves as f64 + 1.0 / 12.0).exp2();
+            assert!((cutoff / want - 1.0).abs() < 1e-9, "{octaves}: {cutoff}");
+        }
+        assert_eq!(curve_of(&fine, 48_000.0, moved(8.0)).cutoff, 20_000.0);
     }
 
     /// In the OTA model 1× is locked: its button does nothing and says why; 2× still sets the

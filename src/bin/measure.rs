@@ -1,7 +1,7 @@
 //! The filter's frequency response and distortion as tables in the terminal.
 //!
 //!   cargo run --release --bin measure -- [--mode 0–1] [--bp on|off] [--type lp|bp|hp|notch]
-//!       [--fc HZ] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
+//!       [--fc HZ] [--fine CENTS] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
 //!       [--character 1–3] [--lowcut HZ] [--tone HZ] [--slope 12|24]
 //!       [--tone-model clean|ladder] [--tone-res 0–1] [--bass-comp 0–100] [--mix 0–100] [--noise 0–100] [--noise-mode follow|free]
 //!       [--oversample 1|2|4] [--level DBFS] [--fs HZ]
@@ -13,7 +13,7 @@
 //!       [--swing 50–75] [--gate-length 10–100] [--cutoff-depth 0–100] [--mode-depth 0–100]
 //!       [--smooth 0–100]]
 //!
-//! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, resonance 0, OTA, Drive 0 dB, Output 0 dB,
+//! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, Cutoff Fine 0 cents, resonance 0, OTA, Drive 0 dB, Output 0 dB,
 //! Character 2, Low Cut 20 Hz (none), Tone 20000 Hz (none), Clean, 12 dB, Tone Res 0, Bass Comp 0 %, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
 //! 0.5, hp 1, bp BP on.
 //!
@@ -53,7 +53,9 @@
 use semla::analysis::{
     db, harmonics, measured_curve_db, rms, sine_through_engine, sines_through_db, thd,
 };
-use semla::engine::{effective_factor, modulated_cutoff, Engine, Model, Settings};
+use semla::engine::{
+    effective_factor, fine_octaves, modulated_cutoff, Engine, Model, Settings, MAX_FINE_CENTS,
+};
 use semla::envelope::{GlideMode, Priority, Stage, Trigger};
 use semla::filter::FilterType;
 use semla::low_cut;
@@ -72,7 +74,7 @@ const FREQUENCIES: [f64; 22] = [
 fn usage() -> ! {
     eprintln!(
         "usage: measure [--mode 0-1] [--bp on|off] [--type lp|hp|bp|notch] [--fc HZ]\n\
-         \x20              [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
+         \x20              [--fine -100-100] [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
          \x20              [--character 1-3] [--lowcut HZ] [--tone HZ] [--slope 12|24]\n\
          \x20              [--tone-model clean|ladder] [--tone-res 0-1] [--bass-comp 0-100]\n\
          \x20              [--mix 0-100] [--noise 0-100]\n\
@@ -155,7 +157,8 @@ fn show_unit(settings: &Settings, fs: f64) {
         }
         if i % (every * fs as usize) == 0 {
             let show = |ch: usize| {
-                let hz = modulated_cutoff(settings.cutoff, octaves[ch]);
+                let fine = fine_octaves(settings.cutoff_fine);
+                let hz = modulated_cutoff(settings.cutoff, octaves[ch] + fine);
                 format!("{:+.4}  {hz:>8.1} Hz", drift[ch])
             };
             println!("{:>14}  {}  {}", i / fs as usize, show(0), show(1));
@@ -264,7 +267,8 @@ fn play_pattern(settings: Settings, factor: Factor, fs: f64, bpm: f64, start: f6
 
 /// All the octaves on the left channel's cutoff.
 fn octaves_left(engine: &Engine) -> f64 {
-    engine.sequencer().rows().octaves
+    engine.fine()
+        + engine.sequencer().rows().octaves
         + engine.modulator().octaves()
         + engine.vintage().offsets()[0].octaves
 }
@@ -378,7 +382,7 @@ fn play_notes(
 fn curve_of(settings: &Settings, factor: Factor, fs: f64) -> Curve {
     Curve {
         model: settings.model,
-        cutoff: settings.cutoff,
+        cutoff: modulated_cutoff(settings.cutoff, fine_octaves(settings.cutoff_fine)),
         resonance: settings.resonance,
         mode: settings.mode,
         bp: settings.bp,
@@ -450,6 +454,7 @@ fn main() {
             }
             "--tone-res" => settings.tone_res = number(),
             "--bass-comp" => settings.bass_comp = number() / 100.0,
+            "--fine" => settings.cutoff_fine = number(),
             "--mix" => settings.mix = number() / 100.0,
             "--noise" => settings.noise = number() / 100.0,
             "--noise-mode" => {
@@ -541,6 +546,7 @@ fn main() {
     let envelope = settings.envelope;
     let seq = settings.sequencer;
     if !(settings.cutoff > 0.0
+        && settings.cutoff_fine.abs() <= MAX_FINE_CENTS
         && (0.0005..=10.0).contains(&envelope.attack)
         && (0.0..=2.0).contains(&envelope.hold)
         && (0.001..=10.0).contains(&envelope.decay)
@@ -592,7 +598,7 @@ fn main() {
         Model::Ota => "OTA",
     };
     println!(
-        "{model}, {}, fc {} Hz, resonance {} (R = {:.3}), Drive {} dB, Output {} dB, \
+        "{model}, {}, fc {} Hz {:+} cents, resonance {} (R = {:.3}), Drive {} dB, Output {} dB, \
          Character {}, Mix {} %, Noise {} % ({:?}), {}×, fs {fs} Hz",
         if settings.bp {
             "BP".to_owned()
@@ -600,6 +606,7 @@ fn main() {
             format!("Mode {}", settings.mode)
         },
         settings.cutoff,
+        settings.cutoff_fine,
         settings.resonance,
         curve.damping(),
         settings.drive_db,

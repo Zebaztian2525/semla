@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.3 – 2026-12-24
+
+- Cutoff Fine, a new parameter: ±100 cents on the cutoff, for tuning it exactly. It adds to the envelope, Keytrack, the
+  sequencer and Vintage, glides over 20 ms as Cutoff does, and can be automated and modulated. A small knob beside Fine; Cutoff's blue
+  ring and the response show the cutoff with it. Older projects open with it at 0.
+- Fine, a switch under Cutoff: dragging Cutoff or Cutoff Fine is 10 times less sensitive, to find the exact place by ear. The knobs still
+  have their whole range. It is saved with the project and with Copy settings, and is no parameter; older projects open with it off.
+- Shift+drag, 10 times finer, was there on every knob, but only Cutoff's help tip said so: now every knob's does. With Fine on it is no
+  finer still.
+- With Cutoff Fine at 0 the sound is the same, bit for bit.
+
 ## 0.11.2 – 2026-12-24
 
 The first public release. What Semla can do is in the [README](README.md) and the [manual](docs/MANUAL.md); new since 0.11.1:

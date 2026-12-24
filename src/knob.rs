@@ -1,6 +1,7 @@
 //! Rotary knob for a nih-plug parameter, drawn with the egui painter.
 //!
-//! - drag up/down changes the value (sideways does nothing), Shift + drag for fine control
+//! - drag up/down changes the value (sideways does nothing); with Shift held, or in a knob that is fine
+//!   ([`Look::fine`]), it takes [`FINE_FACTOR`] times as far. (Not more with both.)
 //! - mouse wheel moves one step (the parameter's own stepping, if it has one)
 //! - double click resets to the default
 //! - Alt+click, or a double click on the value under it, opens a field to type a value in
@@ -41,12 +42,20 @@ const LABEL_FONT_SIZE: f32 = 12.0;
 const LABEL_HEIGHT: f32 = 16.0;
 /// Space between the labels and the tick ring.
 const LABEL_GAP: f32 = 2.0;
-/// Pixels of vertical drag for the full range; Shift makes it this many times finer.
+/// Pixels of vertical drag for the full range; a fine drag makes it this many times finer.
 const DRAG_PIXELS_FULL_RANGE: f32 = 200.0;
 const FINE_FACTOR: f32 = 10.0;
 
 /// Height of a knob with its name and value, at scale 1.
 pub const HEIGHT: f32 = 2.0 * (LABEL_HEIGHT + LABEL_GAP + TICK_OUTER);
+
+/// A small knob ([`Look::small`]): its dial to a whole one's, its texts' size and height, and the space
+/// between them and the tick ring; and its height with its name and value.
+const SMALL_DIAL: f32 = 0.55;
+const SMALL_FONT_SIZE: f32 = 11.0;
+const SMALL_LABEL_HEIGHT: f32 = 14.0;
+const SMALL_GAP: f32 = 0.0;
+pub const SMALL_HEIGHT: f32 = 2.0 * (SMALL_LABEL_HEIGHT + SMALL_GAP + SMALL_DIAL * TICK_OUTER);
 
 /// The effective value's ring, over the ticks.
 const RING_RADIUS: f32 = DIAMETER / 2.0 + 6.0;
@@ -58,6 +67,32 @@ pub struct Look {
     pub enabled: bool,
     /// The value in effect (normalized), where it isn't the knob's own.
     pub effective: Option<f32>,
+    /// Every drag is a fine one, as with Shift.
+    pub fine: bool,
+    /// A small one, [`SMALL_HEIGHT`] high. (A drag is as long as on the others.)
+    pub small: bool,
+    /// The name to show, if not the one it is known by.
+    pub label: Option<&'static str>,
+}
+
+impl Look {
+    /// The scale of the dial, in a window at `scale`.
+    fn dial(&self, scale: f32) -> f32 {
+        if self.small {
+            SMALL_DIAL * scale
+        } else {
+            scale
+        }
+    }
+
+    /// The font size and height of the texts, and the space between them and the tick ring.
+    fn texts(&self) -> (f32, f32, f32) {
+        if self.small {
+            (SMALL_FONT_SIZE, SMALL_LABEL_HEIGHT, SMALL_GAP)
+        } else {
+            (LABEL_FONT_SIZE, LABEL_HEIGHT, LABEL_GAP)
+        }
+    }
 }
 
 impl Default for Look {
@@ -65,6 +100,9 @@ impl Default for Look {
         Look {
             enabled: true,
             effective: None,
+            fine: false,
+            small: false,
+            label: None,
         }
     }
 }
@@ -85,11 +123,13 @@ pub fn knob<P: Param>(
     setter: &ParamSetter,
     look: Look,
 ) {
+    let (font_size, label_height, gap) = look.texts();
+    let radius = TICK_OUTER * look.dial(scale);
     let center = Pos2::new(
         rect.center().x,
-        rect.top() + (LABEL_HEIGHT + LABEL_GAP + TICK_OUTER) * scale,
+        rect.top() + (label_height + gap) * scale + radius,
     );
-    let hit = Rect::from_center_size(center, Vec2::splat(2.0 * TICK_OUTER * scale));
+    let hit = Rect::from_center_size(center, Vec2::splat(2.0 * radius));
     let id = id_of(name);
     let response = ui.interact(
         hit,
@@ -102,8 +142,8 @@ pub fn knob<P: Param>(
     );
 
     let value_rect = Rect::from_min_size(
-        Pos2::new(rect.left(), center.y + (TICK_OUTER + LABEL_GAP) * scale),
-        Vec2::new(rect.width(), LABEL_HEIGHT * scale),
+        Pos2::new(rect.left(), center.y + radius + gap * scale),
+        Vec2::new(rect.width(), label_height * scale),
     );
     let on_value = ui.interact(
         value_rect,
@@ -134,7 +174,7 @@ pub fn knob<P: Param>(
 
     if look.enabled {
         // (Before the rest: a press on the knob keeps what is typed, and may then turn it.)
-        if let Some(value) = typing::field(ui, value_rect, scale, LABEL_FONT_SIZE, id, param) {
+        if let Some(value) = typing::field(ui, value_rect, scale, font_size, id, param) {
             setter.begin_set_parameter(param);
             setter.set_parameter(param, param.preview_plain(value));
             setter.end_set_parameter(param);
@@ -166,7 +206,7 @@ pub fn knob<P: Param>(
             ui.memory_mut(|m| m.data.insert_temp(id, start));
         }
         if response.dragged() {
-            let fine = ui.input(|i| i.modifiers.shift);
+            let fine = look.fine || ui.input(|i| i.modifiers.shift);
             let pixels = DRAG_PIXELS_FULL_RANGE * scale * if fine { FINE_FACTOR } else { 1.0 };
             let delta = -response.drag_delta().y / pixels;
             let position: f32 = ui.memory(|m| m.data.get_temp(id)).unwrap_or(0.0);
@@ -211,7 +251,7 @@ fn label(ui: &egui::Ui, rect: Rect, top: f32, scale: f32, text: &str, look: Look
         Pos2::new(rect.center().x, top),
         Align2::CENTER_TOP,
         text,
-        FontId::proportional(LABEL_FONT_SIZE * scale),
+        FontId::proportional(look.texts().0 * scale),
         if look.enabled { TEXT } else { DIM_TEXT },
     );
     crate::widgets::log_text(text, rect, drawn, false);
@@ -231,8 +271,9 @@ fn paint<P: Param>(
     } else {
         (RING, RING)
     };
+    let dial = look.dial(scale);
     let painter = ui.painter();
-    let radius = DIAMETER / 2.0 * scale;
+    let radius = DIAMETER / 2.0 * dial;
     // Angle measured clockwise from 12 o'clock.
     let point =
         |angle: f32, distance: f32| center + Vec2::new(angle.sin(), -angle.cos()) * distance;
@@ -246,10 +287,10 @@ fn paint<P: Param>(
         let angle = angle_of(i as f32 / (ticks - 1) as f32);
         painter.line_segment(
             [
-                point(angle, TICK_INNER * scale),
-                point(angle, TICK_OUTER * scale),
+                point(angle, TICK_INNER * dial),
+                point(angle, TICK_OUTER * dial),
             ],
-            Stroke::new(1.5 * scale, TRACK),
+            Stroke::new(1.5 * dial, TRACK),
         );
     }
 
@@ -260,10 +301,10 @@ fn paint<P: Param>(
         let points: Vec<Pos2> = (0..=segments)
             .map(|i| {
                 let t = from + (to - from) * i as f32 / segments as f32;
-                point(angle_of(t), radius * scale)
+                point(angle_of(t), radius * dial)
             })
             .collect();
-        painter.add(Shape::line(points, Stroke::new(width * scale, color)));
+        painter.add(Shape::line(points, Stroke::new(width * dial, color)));
     };
     arc(0.0, 1.0, ARC_RADIUS, ARC_WIDTH, TRACK);
     if value > 0.0 {
@@ -274,20 +315,24 @@ fn paint<P: Param>(
         let (from, to) = (value.min(effective), value.max(effective));
         arc(from, to, RING_RADIUS, RING_WIDTH, BLUE);
         painter.circle_filled(
-            point(angle_of(effective), RING_RADIUS * scale),
-            RING_WIDTH * scale,
+            point(angle_of(effective), RING_RADIUS * dial),
+            RING_WIDTH * dial,
             BLUE,
         );
     }
 
-    painter.circle(center, radius, BODY, Stroke::new(scale, RING));
+    painter.circle(center, radius, BODY, Stroke::new(dial, RING));
     painter.line_segment(
         [
             point(angle_of(value), radius * 0.3),
-            point(angle_of(value), radius - 4.0 * scale),
+            point(angle_of(value), radius - 4.0 * dial),
         ],
-        Stroke::new(2.5 * scale, pointer),
+        Stroke::new(2.5 * dial, pointer),
     );
 
+    let name = look.label.unwrap_or(name);
     label(ui, rect, rect.top(), scale, name, look);
 }
+
+#[cfg(test)]
+mod tests;

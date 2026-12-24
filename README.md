@@ -40,6 +40,8 @@ oscilloscope of what it does in its window.
 - The filter's low-level frequency response, drawn from the settings
 - An oscilloscope: the output over the input, standing still on a steady tone; under it the
   input's pitch and the RMS levels in and out
+- Fine adjustment: Shift+drag on every knob, or the switch Fine under Cutoff, 10 times less sensitive
+- Cutoff Fine: ±100 cents on the cutoff, to tune the filter exactly; automatable
 - Exact values typed in: Alt+click a knob, or double-click the value under it
 - Copy and paste all the settings as text, to another instance or another program
 - English and Swedish, with help tips

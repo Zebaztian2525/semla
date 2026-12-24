@@ -2,8 +2,8 @@
 //! instance, or in another program that runs Semla.
 //!
 //! ```text
-//! SEMLA-SETTINGS state-version 13
-//! {"version":"0.11.2","params":{"bass_comp":{"f32":0.0},…},"fields":{"state":"…"}}
+//! SEMLA-SETTINGS state-version 14
+//! {"version":"0.11.3","params":{"bass_comp":{"f32":0.0},…},"fields":{"state":"…"}}
 //! ```
 //!
 //! The first line says what it is and the version of the saved format ([`STATE_VERSION`]); the rest is
@@ -209,7 +209,7 @@ impl Settings {
         }
     }
 
-    /// The unit, the sequencer's steps and what Keytrack follows, at once. The sequencer's panel is left
+    /// The unit, the sequencer's steps, Fine and what Keytrack follows, at once. The sequencer's panel is left
     /// as it is: the window folds it, as its size goes with it.
     pub fn set_state(&self, params: &SemlaParams) {
         params.state.set(State {

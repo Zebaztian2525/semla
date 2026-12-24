@@ -3,7 +3,8 @@ sequencer panel unfolded and folded in. Checks the sizes the host is asked for, 
 gets them, and that the panel is drawn inside it. And that the button for an old project's Keytrack
 changes that in its saved state, and nothing else; and that the buttons for Tone's model do. And typing
 a knob's value in, after an Alt+click on it or a double-click on its value: which gestures the host gets,
-and with which keys of the display's own keyboard layout (`setxkbmap se` before it: the Swedish one).
+and with which keys of the display's own keyboard layout (`setxkbmap se` before it: the Swedish one). And
+dragging knobs, with the switch Fine under Cutoff and with Shift.
 
 The clicks are sent to the plugin's window alone: the pointer isn't moved. The test shows a window for
 some seconds; to keep it off the screen, run it in a display of its own, for example
@@ -227,6 +228,15 @@ class Session:
         self.pointer("release", x, y, held=True, keys=ALT)
         self.settle(0.6)
 
+    def drag(self, x, y, up, keys=0):
+        """From (x, y) up by `up` pixels, 10 at a time."""
+        self.pointer("move", x, y, keys=keys)
+        self.pointer("press", x, y, keys=keys)
+        for step in range(1, abs(up) // 10 + 1):
+            self.pointer("move", x, y - step * 10 * (1 if up > 0 else -1), held=True, keys=keys)
+        self.pointer("release", x, y - up, held=True, keys=keys)
+        self.settle(0.6)
+
     def double_click(self, x, y):
         self.pointer("move", x, y)
         for _ in range(2):
@@ -329,7 +339,7 @@ def main():
     button = lambda scale: (round((860 - 12 - 31) * scale), round((12 + 11) * scale))
     old = session.save()
     fields = json.loads(old["fields"]["state"])
-    del fields["sequencer_panel"], fields["keytrack_note_only"]
+    del fields["sequencer_panel"], fields["keytrack_note_only"], fields["fine_drag"]
     old["fields"]["state"] = json.dumps({**fields, "version": 9})
 
     session.load(old)
@@ -379,19 +389,19 @@ def main():
 
     # Tone's model: Ladder, with the slope's buttons off, and back.
     before = session.save()["params"]
-    ladder = session.set_by_clicks((296, 191))
+    ladder = session.set_by_clicks((296, 174))
     check("the button Ladder changes Tone's model, and nothing else",
           ladder == {**before, "tone_model": {"string": "ladder"}}, ladder)
     is_shown("with Ladder", (860, 560), False)
-    check("and the slope's buttons are off", session.set_by_clicks((383, 191)) == ladder)
-    check("back to Clean", session.set_by_clicks((248, 191)) == before)
+    check("and the slope's buttons are off", session.set_by_clicks((383, 174)) == ladder)
+    check("back to Clean", session.set_by_clicks((248, 174)) == before)
     check("where they are on again",
-          session.set_by_clicks((383, 191)) == {**before, "slope": {"string": "24"}})
+          session.set_by_clicks((383, 174)) == {**before, "slope": {"string": "24"}})
     session.load(old)
     session.settle()
 
     # Typing values in: Cutoff's knob and the value under it, and Output's.
-    cutoff, cutoff_value, output = (47, 131), (47, 171), (370, 257)
+    cutoff, cutoff_value, output = (47, 114), (47, 154), (370, 274)
     session.heard()
     before = session.save()["params"]
 
@@ -424,6 +434,17 @@ def main():
     session.type("-3 dB")
     session.click(430, 5)
     typed("Alt+click, -3 dB, a click elsewhere", "output", -3, 0.001)
+    cutoff_fine = (102, 194)
+    for text, cents in (("25", 25), ("-10 c", -10), ("0", 0), ("+25 cent", 25)):
+        session.alt_click(*cutoff_fine)
+        session.type(text, "Return")
+        typed(f"Alt+click, {text}, Enter", "cutoff_fine", cents, 0.001)
+    session.alt_click(*cutoff_fine)
+    session.type("25 Hz", "Return")
+    nothing("Hz for Cutoff Fine")
+    session.type("", "Escape")
+    session.double_click(*cutoff_fine)
+    typed("a double-click on Cutoff Fine resets it", "cutoff_fine", 0, 0)
     session.alt_click(*cutoff)
     session.type("99999", "Return")
     typed("over the range", "cutoff", 20000, 1)
@@ -437,6 +458,65 @@ def main():
     typed("and typed again", "cutoff", 440, 0.1)
     session.double_click(*cutoff)
     typed("a double-click on the knob resets it", "cutoff", 1000, 0.1)
+    session.load(old)
+    session.settle()
+
+    # Dragging, with Fine and with Shift: how far 40 pixels take a knob, as a part of its range.
+    session.pointer("move", 2, 2)
+    session.settle(0.5)
+    fine, resonance = (47, 174), (101, 114)
+    field_before = field(session.save())
+    check("an old project has Fine off", field_before["fine_drag"] is False)
+    session.heard()
+
+    def dragged(what, name, place, part, keys=0):
+        start = session.save()["params"]
+        where = {"cutoff": lambda p: ((p["cutoff"]["f32"] - 20) / 19980) ** 0.25,  # (cutoff_param's skew)
+                 "cutoff_fine": lambda p: (p["cutoff_fine"]["f32"] + 100) / 200,
+                 "resonance": lambda p: p["resonance"]["f32"]}[name]
+        up = 40 if where(start) < 0.5 else -40
+        session.drag(*place, up, keys)
+        events = session.heard()
+        after = session.save()["params"]
+        moved = (where(after) - where(start)) * (1 if up > 0 else -1)
+        check(f"{what}: 40 pixels are {part:.0%} of {name}'s range, and nothing else changes",
+              abs(moved - part) < 0.0011 and {**after, name: None} == {**start, name: None}, moved)
+        kinds = [event[0] for event in events]
+        check(f"{what}: the host gets begin, values, end, once, for one parameter",
+              kinds[0] == "begin" and kinds[-1] == "end" and set(kinds[1:-1]) == {"value"}
+              and len({event[1] for event in events}) == 1, events)
+
+    dragged("a drag", "cutoff", cutoff, 0.2)
+    dragged("Shift", "cutoff", cutoff, 0.02, SHIFT)
+    dragged("Shift on another knob", "resonance", resonance, 0.02, SHIFT)
+    dragged("a drag", "cutoff_fine", cutoff_fine, 0.2)
+    dragged("Shift", "cutoff_fine", cutoff_fine, 0.02, SHIFT)
+    without = session.picture()
+    params_now = session.save()["params"]
+    session.click(*fine)
+    session.pointer("move", 2, 2)
+    session.settle(0.5)
+    check("the button Fine turns it on, and changes no parameter and nothing else",
+          field(session.save()) == {**field_before, "fine_drag": True}
+          and session.save()["params"] == params_now and session.heard() == [], field(session.save()))
+    lit = lambda rows: rows[168][32]
+    check("and is lit", lit(session.picture()) != lit(without), lit(without))
+    is_shown("with Fine", (860, 560), False)
+    dragged("Fine", "cutoff", cutoff, 0.02)
+    dragged("Fine and Shift", "cutoff", cutoff, 0.02, SHIFT)
+    dragged("Fine", "cutoff_fine", cutoff_fine, 0.02)
+    dragged("Fine, another knob", "resonance", resonance, 0.2)
+    saved = session.save()
+    session.close()
+    session.load(old)
+    session.load(saved)
+    session.open()
+    check("Fine is saved with the project", field(session.save())["fine_drag"] is True)
+    dragged("Fine, opened again", "cutoff", cutoff, 0.02)
+    session.click(*fine)
+    check("and off again", field(session.save())["fine_drag"] is False)
+    session.heard()
+    dragged("Fine off", "cutoff", cutoff, 0.2)
     session.load(old)
     session.settle()
 

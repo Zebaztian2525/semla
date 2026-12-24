@@ -71,7 +71,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 ///   turns it off.
 /// - 13 (Semla 0.11.0): the same fields. The parameters Tone Model, Tone Res and Bass Comp are new; in an
 ///   older project Tone is what it was: Clean, with the others at 0 ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 13;
+/// - 14 (Semla 0.11.3): the field `fine_drag`, whether the window's Fine under Cutoff is on (true or false);
+///   an older project's is off. The parameter Cutoff Fine is new; in an older project it is 0, where it does
+///   nothing ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 14;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 pub(crate) fn saved_version(field: &str) -> u32 {
@@ -120,6 +123,8 @@ pub(crate) fn saved_version(field: &str) -> u32 {
 ///
 /// - Version 12 → 13: Tone Model Clean, Tone Res 0 and Bass Comp 0, with which the engine gives exactly
 ///   0.10's samples (`engine` tests).
+///
+/// - Version 13 → 14: Cutoff Fine 0, with which the engine gives exactly 0.11.2's samples (`engine` tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -261,6 +266,12 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
             state.params.entry(id.into()).or_insert(value);
         }
     }
+    if version < 14 {
+        state
+            .params
+            .entry("cutoff_fine".into())
+            .or_insert(ParamValue::F32(0.0));
+    }
 }
 
 /// A window size saved before the ENVELOPE panel (then 860 × 420 at scale 1, or 800 × 420), at the
@@ -284,6 +295,8 @@ pub struct State {
     pub pattern: Pattern,
     /// The window's sequencer panel is unfolded.
     pub sequencer_panel: bool,
+    /// The Cutoff knob is a fine one: the window's switch Fine.
+    pub fine_drag: bool,
     /// Keytrack only with the trigger Note ([`crate::envelope::Settings::keytrack_note_only`]).
     pub keytrack_note_only: bool,
 }
@@ -295,6 +308,7 @@ impl Default for State {
             seed: DEFAULT_SEED,
             pattern: Pattern::default(),
             sequencer_panel: false,
+            fine_drag: false,
             keytrack_note_only: true,
         }
     }
@@ -306,6 +320,7 @@ pub struct Saved {
     seed: AtomicU32,
     pattern: SharedPattern,
     sequencer_panel: AtomicBool,
+    fine_drag: AtomicBool,
     keytrack_note_only: AtomicBool,
 }
 
@@ -366,6 +381,7 @@ impl Saved {
             seed: AtomicU32::new(random_seed()),
             pattern: SharedPattern::new(&Pattern::default()),
             sequencer_panel: AtomicBool::new(false),
+            fine_drag: AtomicBool::new(false),
             keytrack_note_only: AtomicBool::new(false),
         }
     }
@@ -382,6 +398,15 @@ impl Saved {
 
     pub fn set_sequencer_panel(&self, unfolded: bool) {
         self.sequencer_panel.store(unfolded, Ordering::Relaxed);
+    }
+
+    /// Whether the Cutoff knob is a fine one (saved, but no parameter).
+    pub fn fine_drag(&self) -> bool {
+        self.fine_drag.load(Ordering::Relaxed)
+    }
+
+    pub fn set_fine_drag(&self, fine: bool) {
+        self.fine_drag.store(fine, Ordering::Relaxed);
     }
 
     /// Whether this is a project from before 0.10.1, with Keytrack only with the trigger Note.
@@ -411,6 +436,7 @@ impl<'a> PersistentField<'a, State> for Saved {
         self.seed.store(new.seed, Ordering::Relaxed);
         self.pattern.set(&new.pattern);
         self.set_sequencer_panel(new.sequencer_panel);
+        self.set_fine_drag(new.fine_drag);
         self.keytrack_note_only
             .store(new.keytrack_note_only, Ordering::Relaxed);
     }
@@ -420,6 +446,7 @@ impl<'a> PersistentField<'a, State> for Saved {
             seed: self.seed(),
             pattern: self.pattern.get(),
             sequencer_panel: self.sequencer_panel(),
+            fine_drag: self.fine_drag(),
             keytrack_note_only: self.keytrack_note_only(),
         })
     }
@@ -446,6 +473,7 @@ impl Serialize for State {
             pattern: Steps<'a>,
             sequencer_panel: bool,
             keytrack_note_only: bool,
+            fine_drag: bool,
         }
         Saved {
             version: STATE_VERSION,
@@ -457,6 +485,7 @@ impl Serialize for State {
             },
             sequencer_panel: self.sequencer_panel,
             keytrack_note_only: self.keytrack_note_only,
+            fine_drag: self.fine_drag,
         }
         .serialize(serializer)
     }
@@ -515,6 +544,7 @@ impl State {
             &mut state.keytrack_note_only,
             Value::as_bool,
         );
+        read(&map, "fine_drag", &mut state.fine_drag, Value::as_bool);
         if let Some(Value::Object(pattern)) = map.get("pattern") {
             read_steps(pattern, "gate", &mut state.pattern.gates, Value::as_bool);
             read_steps(pattern, "cutoff", &mut state.pattern.cutoff, |v| {
@@ -546,9 +576,9 @@ fn read_steps<T>(
 
 /// Convert an older saved state to the current field layout. Fields are then read leniently, so a
 /// migration only has to deal with fields whose name or meaning changed. Versions 1 to 6 have no
-/// fields, and the seed (version 7), the pattern (8), the panel (10) and `keytrack_note_only` (12) are read with
+/// fields, and the seed (version 7), the pattern (8), the panel (10), `keytrack_note_only` (12) and `fine_drag` (14) are read with
 /// their defaults, an older project's, when they are missing: nothing to convert yet (the parameters are [`migrate_plugin_state`]'s). A change goes
-/// here as `if version < 14 { … }`.
+/// here as `if version < 15 { … }`.
 fn migrate(map: Map<String, Value>, _version: u32) -> Map<String, Value> {
     map
 }
@@ -595,6 +625,28 @@ mod tests {
         }
     }
 
+    /// Fine under Cutoff: saved, loaded into a plugin in use, and off where it isn't said.
+    #[test]
+    fn fine_is_saved_and_loaded() {
+        let saved = Saved::new_unit();
+        assert!(!saved.fine_drag());
+        for fine in [true, false] {
+            saved.set_fine_drag(fine);
+            let json = saved.map(|state| serde_json::to_string(state).unwrap());
+            let other = Saved::new_unit();
+            other.set_fine_drag(!fine);
+            other.set(load(&json));
+            assert_eq!(other.fine_drag(), fine);
+        }
+        for old in [
+            r#"{"version":13,"seed":5}"#,
+            r#"{"version":14,"seed":5,"fine_drag":"x"}"#,
+        ] {
+            let state = load(old);
+            assert!(!state.fine_drag && state.seed == 5);
+        }
+    }
+
     #[test]
     fn a_state_round_trips_with_its_version() {
         let json = serde_json::to_string(&State::default()).unwrap();
@@ -602,7 +654,7 @@ mod tests {
         let (gate, cutoff, mode) = (steps("false"), steps("0.0"), steps("null"));
         let pattern = format!(r#"{{"gate":{gate},"cutoff":{cutoff},"mode":{mode}}}"#);
         let want = format!(
-            r#"{{"version":13,"seed":1,"pattern":{pattern},"sequencer_panel":false,"keytrack_note_only":true}}"#
+            r#"{{"version":14,"seed":1,"pattern":{pattern},"sequencer_panel":false,"keytrack_note_only":true,"fine_drag":false}}"#
         );
         assert_eq!(json, want);
         assert_eq!(load(&json), State::default());
@@ -755,6 +807,15 @@ mod tests {
         12
     );
 
+    // Semla 0.11.2 (version 13): everything kept, and Fine is off.
+    fixture_test!(version_13_ladder_is_kept, "version13-ota-ladder", 13);
+    fixture_test!(version_13_clean_is_kept, "version13-clean-1x-seq", 13);
+    fixture_test!(
+        version_13_bp_at_4x_is_kept,
+        "version13-bp-audio-noise-4x",
+        13
+    );
+
     /// Only a state that says so has Keytrack with every trigger: an older one, or one that can't be
     /// read, doesn't.
     #[test]
@@ -874,7 +935,7 @@ mod tests {
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
             "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true},
             "glide_mode":{"string":"legato"},"tone":{"f32":3.5},
-            "tone_model":{"string":"ladder"}},"fields":{"state":"{\"version\":13,\"seed\":99}"}}"#;
+            "tone_model":{"string":"ladder"}},"fields":{"state":"{\"version\":14,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();

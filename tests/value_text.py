@@ -25,6 +25,7 @@ NONSENSE = [text.encode() for text in (
 # (Values, with what is shown for them.)
 VALUES = {
     "Cutoff": {"250": "250.0 Hz", "1,2 kHz": "1.2 kHz", "1.2k": "1.2 kHz", "A4": "440.0 Hz", "99 kHz": "20.0 kHz"},
+    "Cutoff Fine": {"25": "+25 cent", "+25 cent": "+25 cent", "-10 c": "-10 cent", "0": "0 cent", "2,5": "+2.5 cent"},
     "Low Cut": {"100 Hz": "100.0 Hz"}, "Tone": {"5,5k": "5.5 kHz"}, "Mode": {"notch": "Notch"},
     "Output": {"-3 dB": "-3.0 dB", "-2,5": "-2.5 dB"}, "Mix": {"50 %": "50 %", "50": "50 %"},
     "Resonance": {"0,7": "0.70"}, "Attack": {"1,2 s": "1.20 s"}, "Seq Length": {"12": "12"},

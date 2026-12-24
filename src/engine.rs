@@ -20,6 +20,9 @@
 //!   hits in the sound, and Keytrack. Past the cutoff's glide, so a fast attack stays fast; and
 //!   delayed as much as the sound is on its way into the filter (half the oversampling's latency),
 //!   so a note opens the filter on the very sample it came with. At 0 octaves nothing is changed.
+//! - **Cutoff Fine**: ±100 cents (1/12 octave) on the cutoff, for tuning it. In octaves, with the envelope's and
+//!   Vintage's and before the clamp; it glides as the cutoff does (20 ms, on the filter's own clock). At 0
+//!   nothing is changed.
 //! - **Vintage** ([`crate::vintage`]): each channel's slow drift and fixed tolerances: octaves on the
 //!   cutoff, with the envelope's and before the clamp, and factors on the damping R and Character.
 //!   At 0 nothing is changed.
@@ -44,7 +47,9 @@
 //! LP / Notch / HP / BP types (tested).
 
 use crate::envelope::{self, Modulator};
-use crate::filter::{mode_weights, Cutoff, FilterType, Svf, FADE_SECONDS};
+use crate::filter::{
+    mode_weights, Cutoff, FilterType, Svf, CUTOFF_SMOOTHING_SECONDS, FADE_SECONDS,
+};
 use crate::low_cut::{self, LowCut};
 use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
@@ -63,6 +68,9 @@ pub const LEVEL_SMOOTHING_SECONDS: f64 = 0.02;
 /// Where the modulated cutoff stays: the Cutoff knob's range, in Hz.
 pub const MIN_CUTOFF: f64 = 20.0;
 pub const MAX_CUTOFF: f64 = 20_000.0;
+
+/// Cutoff Fine goes this many cents up and down.
+pub const MAX_FINE_CENTS: f64 = 100.0;
 
 /// The protection: untouched up to [`KNEE`] (+6.0 dBFS), never above [`CEILING`] (+9.0 dBFS).
 pub const KNEE: f64 = 1.995_262_314_968_879_5;
@@ -85,6 +93,8 @@ pub enum Model {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     pub cutoff: f64,
+    /// Cutoff Fine in cents, ±[`MAX_FINE_CENTS`].
+    pub cutoff_fine: f64,
     /// The Resonance knob, 0–1 (each model keeps its own least damping).
     pub resonance: f64,
     /// The Mode knob, 0–1: low-pass (0), notch (0.5), high-pass (1), and between (see
@@ -124,6 +134,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             cutoff: 1000.0,
+            cutoff_fine: 0.0,
             resonance: 0.0,
             mode: 0.0,
             bp: false,
@@ -558,6 +569,16 @@ pub fn modulated_cutoff(hz: f64, octaves: f64) -> f64 {
     }
 }
 
+/// Cutoff Fine as octaves (0 cents: exactly 0).
+pub fn fine_octaves(cents: f64) -> f64 {
+    cents.clamp(-MAX_FINE_CENTS, MAX_FINE_CENTS) / 1200.0
+}
+
+/// The glide of Cutoff Fine for a filter that runs at `rate`, at `octaves`: as long as the cutoff's.
+fn fine_glide(rate: f64, octaves: f64) -> Ramp {
+    Ramp::new((CUTOFF_SMOOTHING_SECONDS * rate).round() as u32, octaves)
+}
+
 /// The room for the dry signal: the longest latency and the sample itself, as a power of two.
 const DRY_LENGTH: usize = (Factor::X4.latency() as usize + 1).next_power_of_two();
 
@@ -599,6 +620,8 @@ pub struct Engine {
     oversamplers: [Oversampler; 2],
     /// The cutoff's glide, on the filter's clock (the oversampled rate).
     cutoff: Cutoff,
+    /// Cutoff Fine's, in octaves, on the same clock.
+    fine: Ramp,
     /// What moves it besides (the envelope and Keytrack; Vintage, for each channel by itself), and
     /// the octaves the filters have now.
     modulator: Modulator,
@@ -632,6 +655,7 @@ impl Engine {
             channels: (*vintage.offsets()).map(|o| Channel::new(rate, &settings, &o)),
             oversamplers: [Oversampler::default(), Oversampler::default()],
             cutoff: Cutoff::new(rate, settings.cutoff),
+            fine: fine_glide(rate, fine_octaves(settings.cutoff_fine)),
             modulator: Modulator::new(sample_rate, &settings.envelope),
             sequencer: Sequencer::new(sample_rate, &settings.sequencer),
             vintage,
@@ -691,6 +715,8 @@ impl Engine {
         self.channels = (*self.vintage.offsets()).map(|o| Channel::new(rate, &settings, &o));
         self.cutoff = Cutoff::new(rate, settings.cutoff);
         self.cutoff.set_target(self.settings.cutoff);
+        self.fine = fine_glide(rate, self.fine.value());
+        self.fine.set(fine_octaves(self.settings.cutoff_fine));
         self.octaves = [0.0; 2];
         self.mixer = Mixer::new(rate, &self.settings);
         self.low_cut = self.low_cut.at_rate(rate, &self.settings);
@@ -704,6 +730,7 @@ impl Engine {
     pub fn reset(&mut self) {
         let settings = self.settings;
         self.cutoff.jump(settings.cutoff);
+        self.fine.jump(fine_octaves(settings.cutoff_fine));
         self.modulator.reset();
         self.sequencer.reset();
         self.vintage.reset();
@@ -733,6 +760,7 @@ impl Engine {
         self.settings = settings;
         self.run_at(effective_factor(self.chosen, settings.model));
         self.cutoff.set_target(settings.cutoff);
+        self.fine.set(fine_octaves(settings.cutoff_fine));
         self.modulator.set(&settings.envelope);
         self.sequencer.set(&settings.sequencer);
         self.mixer.set(&settings);
@@ -788,7 +816,13 @@ impl Engine {
         &self.vintage
     }
 
-    /// All the octaves on the cutoff after the latest frame, the mean of the channels.
+    /// Cutoff Fine as it is now, in octaves.
+    pub fn fine(&self) -> f64 {
+        self.fine.value()
+    }
+
+    /// The octaves on the cutoff after the latest frame from all that moves by itself, the mean of the
+    /// channels. (Without Cutoff Fine, a knob as Cutoff is.)
     pub fn octaves(&self) -> f64 {
         self.modulator.octaves() + self.sequencer.rows().octaves + self.vintage.octaves()
     }
@@ -829,7 +863,8 @@ impl Engine {
             let back = way_in - i.min(way_in);
             let rows = self.sequencer.before(back, times);
             let octaves = self.modulator.octaves_before(back, times) + rows.octaves;
-            let octaves = [octaves + left_offset, octaves + right_offset];
+            let fine = self.fine.advance();
+            let octaves = [octaves + left_offset + fine, octaves + right_offset + fine];
             if self.cutoff.is_moving() || octaves != self.octaves {
                 self.octaves = octaves;
                 let hz = self.cutoff.advance();

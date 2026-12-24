@@ -6,6 +6,7 @@ use nih_plug::prelude::*;
 fn changed() -> Box<SemlaParams> {
     let params = Box::new(SemlaParams {
         cutoff: crate::cutoff_param(440.5),
+        cutoff_fine: crate::fine_param(-12.5),
         resonance: crate::resonance_param("Resonance", 0.73),
         low_cut: crate::low_cut_param(87.0),
         slope: EnumParam::new("Slope", SlopeParam::Db24),
@@ -20,6 +21,7 @@ fn changed() -> Box<SemlaParams> {
     let mut state = State {
         seed: 4_000_000_001,
         sequencer_panel: true,
+        fine_drag: true,
         keytrack_note_only: true,
         ..State::default()
     };
@@ -46,7 +48,7 @@ fn copied_settings_are_read_back_exactly() {
     let from = changed();
     let text = to_text(&from);
     assert!(
-        text.starts_with("SEMLA-SETTINGS state-version 13\n{"),
+        text.starts_with("SEMLA-SETTINGS state-version 14\n{"),
         "{text}"
     );
     // (The window's size stays out of it.)
@@ -71,7 +73,7 @@ fn the_host_gets_a_gesture_for_each_change() {
     settings.set_params(&to, &NoHost);
     settings.set_state(&to);
     let gestures = GESTURES.with(|g| std::mem::take(&mut *g.borrow_mut()));
-    assert_eq!(gestures.len(), 3 * 10, "{gestures:?}");
+    assert_eq!(gestures.len(), 3 * 11, "{gestures:?}");
     for gesture in gestures.chunks(3) {
         let kinds: Vec<_> = gesture.iter().map(|(what, _)| *what).collect();
         assert_eq!(kinds, ["begin", "set", "end"]);
@@ -146,9 +148,9 @@ fn what_is_not_settings_is_refused() {
         "\0",
         "{}",
         "null",
-        "semla-settings state-version 13 {}",
-        "SEMLA-SETTINGSÅ 13",
-        "Hello SEMLA-SETTINGS state-version 13",
+        "semla-settings state-version 14 {}",
+        "SEMLA-SETTINGSÅ 14",
+        "Hello SEMLA-SETTINGS state-version 14",
         &json,
         &"å".repeat(1_000_000),
         &" ".repeat(1_000_000),
@@ -172,20 +174,20 @@ fn damaged_settings_are_refused() {
         text.replacen(from, to, 1)
     };
     let deep = format!(
-        "SEMLA-SETTINGS state-version 13 {{\"a\":{}",
+        "SEMLA-SETTINGS state-version 14 {{\"a\":{}",
         "[".repeat(50_000)
     );
     for text in [
-        with("state-version 13", "state-version"),
-        with("state-version 13", "state-version x"),
-        with("state-version 13", "state-version å"),
-        with("state-version 13", "state-version -1"),
-        with("state-version 13", "state-version 99999999999999999999"),
-        with("state-version 13", "state-version 13 13"),
-        with("state-version 13", "version 13"),
+        with("state-version 14", "state-version"),
+        with("state-version 14", "state-version x"),
+        with("state-version 14", "state-version å"),
+        with("state-version 14", "state-version -1"),
+        with("state-version 14", "state-version 99999999999999999999"),
+        with("state-version 14", "state-version 14 13"),
+        with("state-version 14", "version 14"),
         // Another version than what follows.
-        with("state-version 13", "state-version 12"),
-        with("\\\"version\\\":13", "\\\"version\\\":12"),
+        with("state-version 14", "state-version 13"),
+        with("\\\"version\\\":14", "\\\"version\\\":12"),
         // A value of another kind, out of the range, or no number.
         with("\"cutoff\":{\"f32\":440.5}", "\"cutoff\":{\"f32\":\"å\"}"),
         with("\"cutoff\":{\"f32\":440.5}", "\"cutoff\":{\"i32\":440}"),
@@ -214,18 +216,20 @@ fn damaged_settings_are_refused() {
         with("\\\"gate\\\":[", "\\\"gate\\\":[true,"),
         with("0.35", "35"),
         with("\\\"sequencer_panel\\\":true", "\\\"sequencer_panel\\\":1"),
+        with("\\\"fine_drag\\\":true", "\\\"fine_drag\\\":1"),
+        with(",\\\"fine_drag\\\":true", ""),
         // Something after it, and far too much of anything.
         format!("{text}å"),
         format!("{text}{text}"),
         format!("{text}{}", " ".repeat(1_000_000)),
-        format!("SEMLA-SETTINGS state-version 13 {}", "{".repeat(1_000_000)),
+        format!("SEMLA-SETTINGS state-version 14 {}", "{".repeat(1_000_000)),
         deep,
     ] {
         let start: String = text.chars().take(60).collect();
         assert_eq!(refused(&text), Some(Refused::Damaged), "{start}");
     }
-    for newer in ["14", "4294967295"] {
-        let text = with("state-version 13", &format!("state-version {newer}"));
+    for newer in ["15", "4294967295"] {
+        let text = with("state-version 14", &format!("state-version {newer}"));
         assert_eq!(refused(&text), Some(Refused::Newer));
     }
 }
@@ -277,5 +281,5 @@ fn older_settings_are_migrated_as_a_project() {
         assert_eq!(settings.state, want, "{name}");
         count += 1;
     }
-    assert!(count >= 34, "{count}");
+    assert!(count >= 37, "{count}");
 }
