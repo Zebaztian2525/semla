@@ -22,6 +22,7 @@
 5. [Pairing Semla with a synth](#5-pairing-semla-with-a-synth)
 6. [The filter: two models](#6-the-filter-two-models)
 7. [Levels: Drive, Output and the protection](#7-levels-drive-output-and-the-protection)
+   - [Output level and the safety limiter](#output-level-and-the-safety-limiter)
 8. [Oversampling and latency](#8-oversampling-and-latency)
 9. [How Semla works](#9-how-semla-works)
 10. [Measuring](#10-measuring)
@@ -321,7 +322,7 @@ Oversampling, see below). Which modulator for what: see
 | **Mix** | 0–100 % (default 100 %) | Dry to wet: 0 % is the untouched input, 100 % the filter alone, linear between. The dry signal is delayed as much as the oversampling delays the wet one, so they are in phase. Glides over 20 ms. |
 | **Noise** | 0–100 % (default 0 %) | White noise into the filter, after Drive: see [Noise](#noise). Glides over 20 ms. |
 | **Noise Mode** | Follow, Free (default Follow) | Whether the noise follows the input's level or is constant: see [Noise](#noise). A change glides over 20 ms. |
-| **Output** | −12 to +12 dB (default 0) | The output level, dry and wet. Glides over 20 ms. |
+| **Output** | −12 to +12 dB (default 0) | The output level, dry and wet. Glides over 20 ms. Keep it moderate: [why](#output-level-and-the-safety-limiter). |
 | **Attack** | 0.5 ms–10 s (default 1 ms) | The envelope's time from 0 to the top: see [The filter envelope](#the-filter-envelope). |
 | **Hold** | 0–2 s (default 0) | How long it stays at the top. |
 | **Decay** | 1 ms–10 s (default 300 ms) | The time to fall to Sustain. |
@@ -897,6 +898,22 @@ the dry input → **Output** → protection → output.
   resonance, a lot of Output or a loud input can't send dangerous levels to the speakers. In
   normal use it does nothing; if it acts, turn Output down.
 
+### Output level and the safety limiter
+
+**Keep Semla's peaks below about +6 dBFS, and get more volume after Semla instead:** with the track's fader in the host, or in
+Bitwig with a Tool device after Semla.
+
+Above +6 dBFS the protection rounds the peaks off, and that is a saturation too, with harmonics of its own. It comes last,
+after the oversampling, so those of its harmonics that are too high fold back as tones that don't belong to the sound
+(aliasing), **also at 4×**. Below +6 dBFS it does nothing at all.
+
+- An example from use: the preset Bass SEM Goth sounded better with Output at +6 dB and the fader in Bitwig higher than with Output at
+  +12 dB.
+- Turning Output down doesn't change the filter's own character: that is set before it, by Drive, Character and Resonance.
+
+What it looks like when measured: [A real bass sound](#a-real-bass-sound-bass-sem-goth), in [Measured with an independent
+analyzer](#measured-with-an-independent-analyzer).
+
 ---
 
 ## 8 Oversampling and latency
@@ -1151,7 +1168,7 @@ cargo run --release --bin measure -- --pattern "x+1 - x-0.5m1 -m0.25" --bpm 174 
 Semla's own tests measure it from the inside, with code that knows how it is built. The measurements here are
 a check from the outside, with another tool: **Examer**, a free, independent third-party analyzer plugin, which
 loads the finished Semla plugin, sends test signals through it and looks at what comes out. All of them: the OTA model,
-test signals at −3 dBFS, the left channel, and a host at 48 kHz (the sweeps end at 24 kHz, half of that).
+test signals at −3 dBFS (where nothing else is said), the left channel, and a host at 48 kHz (the sweeps end at 24 kHz, half of that).
 
 **No notes are sent**, so the envelope isn't in any of the measurements, however Env Amount is set, and Keytrack stands
 still at C3. What is measured is the filter where the Cutoff knob stands.
@@ -1166,7 +1183,9 @@ still at C3. What is measured is the filter where the Cutoff knob stands.
 | Aliasing, linear sweep | 0 dB | 2× | **−67.8 dB** |
 | Aliasing, exponential sweep | 12 dB | 2× | **−38.1 dB** |
 | Aliasing, exponential sweep | 12 dB | 4× | **−72.9 dB** |
-| Aliasing, exponential sweep, Bass SEM Goth | 15.6 dB | 4× | **−61.3 dB** |
+| Aliasing, exponential sweep, Bass SEM Goth, Output +12 dB | 15.6 dB | 4× | **−61.3 dB** |
+| The same, Output +6 dB | 15.6 dB | 4× | **−67.3 dB** |
+| The same, Output +6 dB, at −30 dBFS in | 15.6 dB | 4× | **−120.1 dB** |
 
 The percentages are Examer's THD+N: the harmonics and the noise together. The aliasing figures are what Examer sums up each sweep to. Compare them with each other, not with the ones in
 [Oversampling and latency](#8-oversampling-and-latency), which are for a single 5 kHz tone and other settings.
@@ -1311,20 +1330,28 @@ makes the bass heard in small speakers too.
   little while it is measured, which an analyzer sees as energy beside it. With the same settings, Semla's own engine
   gives skirts of that shape and size with Vintage at 35 %, and none at 0 %. Noise at 1 % is likely too weak to be seen here.
 
-![Exponential sweep: the tone, many strong odd harmonics, and lines that turn down from the top](images/measurements/sweep-bass-sem-goth.png)
+The same exponential sweep twice, at 4×, with only Output changed:
 
-*Exponential sweep, 4×: aliasing −61.3 dB.*
+| Output +12 dB: aliasing −61.3 dB | Output +6 dB: aliasing −67.3 dB |
+|---|---|
+| ![Exponential sweep at Output +12 dB: many odd harmonics, and lines that turn down from the top and cross each other](images/measurements/sweep-bass-sem-goth.png) | ![Exponential sweep at Output +6 dB: the harmonics, without the crossing lines](images/measurements/sweep-bass-sem-goth-output6.png) |
 
-Look for: the many strong odd harmonics beside the tone, which are Drive's, and the lines that turn at the top and go down
-again, from about 29 seconds. The tone is at approximately 1.5 kHz when the first, faint ones turn, and at several kHz for the strong ones.
-**That is far above a bass**, whose notes are at approximately 40–200 Hz: down there, there is nothing to see of it.
+Look for: to the left, the lines that turn at the top and go down again, crossing each other, from about 29 seconds. To the right they are
+gone, all but short tails at the top and faint traces at the far right, while the odd harmonics that Drive makes are still there. (The
+faintest ones, at the top left, went too: likely they were the protection's.)
 
-**Why do they fold at 4×?** They turn already at 24 kHz, which the oversampled filter's harmonics don't (compare the
-sweep at 4× above). The likely reason is Output: at 12 dB the tone comes out above +6 dBFS, where [the
-protection](#7-levels-drive-output-and-the-protection) rounds the peaks off, and that comes last, after the oversampling. In
-Semla's own engine, with these settings and a tone at 5 kHz, the aliasing is 57 dB below the tone at 4× and
-58 dB at 2×; with Output at 6 dB instead it is 88 dB below at 4×. So if it matters, for a lead with a preset like this one,
-**turn Output down**: more oversampling doesn't help there. The THD at 100 Hz stays the same.
+**It is far above a bass** also at +12 dB: the tone is at approximately 1.5 kHz when the first, faint lines turn, and at several kHz
+for the strong ones. A bass's notes are at approximately 40–200 Hz, and down there, there is nothing to see of it.
+
+**Why do they fold at 4×?** They turn already at 24 kHz, which the oversampled filter's harmonics don't. They are [the
+protection's](#output-level-and-the-safety-limiter): at Output +12 dB the tone comes out above +6 dBFS, where the protection rounds
+the peaks off, after the oversampling. At +6 dB it stays below, and the lines are gone. So **turn Output down**: more
+oversampling doesn't help there. The THD at 100 Hz stays the same.
+
+**Two ways to put a figure on it.** Examer's are for the whole sweep, where the worst places decide, and some of those, near the very
+top, are the same with both settings: 6 dB better. Semla's own engine, with one steady tone at 5 kHz, gives about −57 dB at Output
++12 dB and −88 dB at +6 dB (at 4×; at 2× it is −58 dB at +12 dB): about 31 dB better, at a place where the protection was nearly all there
+was. They measure different things, so the figures can't be compared, but they point the same way.
 
 #### The filter reacts to level
 
@@ -1358,6 +1385,8 @@ Semla's own engine gives practically the same, and the levels between:
 (The engine's figures are for one steady tone at a time, with the preset's settings but Vintage and Noise at 0 %: the
 frequency where the least of the tone comes through. Examer's are read from the pictures.)
 
+Why it moves:
+
 - **It is the OTA model's saturation.** When the integrators can't keep up with a loud signal, the filter acts as if its cutoff were
   lower.
 - **Character sets how much the filter reacts to level:** the lower, the more. The preset has 1.59; with Character 3 the notch is at
@@ -1365,6 +1394,15 @@ frequency where the least of the tone comes through. Examer's are read from the 
   instead of 15.6, the notch is at 392 Hz, and has hardly moved. (Both from Semla's engine.)
 - **It isn't [the protection](#7-levels-drive-output-and-the-protection).** With Output at −12, 0 or 12 dB the notch is at the same
   frequencies in Semla's engine, and at 0 dB nothing comes near +6 dBFS, where the protection begins.
+
+**The harmonics depend on the level too.** At −30 dBFS there is practically no saturation, and so hardly any harmonics, and nothing to fold:
+
+![Exponential sweep at −30 dBFS: the tone, and one very faint harmonic](images/measurements/sweep-bass-sem-goth-quiet.png)
+
+*Exponential sweep at −30 dBFS in, Output +6 dB: aliasing −120.1 dB.*
+
+Look for: the tone, one very faint harmonic beside it, and nothing else. Compare with the same preset and the same Output at −3 dBFS in, to
+the right in [A real bass sound](#a-real-bass-sound-bass-sem-goth): −67.3 dB. Only the level is different.
 
 **What it means for the sound:** analog filters react to level in the same way. Loud notes get another tone color than quiet ones,
 not just more volume, and a note changes color as it dies away: here, the notch slides up toward Cutoff. So how hard you play, and
