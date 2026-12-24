@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.11.2 – Unreleased
+## 0.11.2 – 2026-12-24
+
+The first public release. What Semla can do is in the [README](README.md) and the [manual](docs/MANUAL.md); new since 0.11.1:
 
 - Copy settings and Paste settings, at the top of the window: every parameter, the sequencer's steps, the unit (Vintage) and
   whether the sequencer is unfolded, through the clipboard as text. For opening exactly the same Semla in another instance
@@ -8,9 +10,15 @@
 - The host gets each parameter that changes as a gesture, to undo. Settings copied in an older version are brought up to date as
   its projects are.
 - Text that isn't settings, or isn't whole, changes nothing, and the window says so.
+- The README and the manual describe installing on Linux, Windows and macOS, and what is supported. The release zips include
+  `THIRD_PARTY_NOTICES.md`.
 - The sound is the same, bit for bit.
 
-## 0.11.1 – Unreleased
+## Development before the first release
+
+Versions that were never published.
+
+### 0.11.1
 
 - Type a knob's value in: Alt+click the knob, or double-click the value under it. Enter or a click elsewhere sets it, Esc
   leaves it. With units or without, with a dot or a comma (250, 1,2 kHz, -3 dB, 50 %); past the range is its end, and what
@@ -23,7 +31,7 @@
   as in Semla's window, so 1,2 kHz and 1.2k are 1200 Hz there too.
 - The sound is the same, bit for bit.
 
-## 0.11.0 – Unreleased
+### 0.11.0
 
 - Tone Model: Clean (the Tone there was, unchanged) or Ladder, a resonant low-pass of 24 dB per octave after the transistor
   ladder in old synthesizers: four one-pole stages with feedback round them, a mild saturation in the stages and in the
@@ -37,7 +45,7 @@
 - `measure`: `--tone-model`, `--tone-res` and `--bass-comp`.
 - The manual has a recipe, Vintage Band.
 
-## 0.10.1 – Unreleased
+### 0.10.1
 
 - Keytrack, Note Priority and Glide follow the notes with every trigger, Note, Audio and Seq, and aren't dimmed any more: the
   trigger only says what starts the envelope. Velocity and Env Legato still need the trigger Note. Without notes, as on
@@ -47,7 +55,7 @@
 - Such a project has a button over Keytrack, Follow notes in all modes, which gives it the new way for good (it can't be
   undone; save afterwards). The manual has a section on it.
 
-## 0.10.0 – Unreleased
+### 0.10.0
 
 - Tone: a gentle low-pass after the filter and Mode / BP, 200 Hz–20 kHz, for the sharpness that Mode leaves above
   the notch. No resonance, 3 dB down at Tone, with a mild saturation as the OTA model's. Nothing but its knob moves it.
@@ -61,7 +69,7 @@
 - `measure`: `--lowcut`, `--tone` and `--slope`.
 - The manual has a recipe, Warm notch pad.
 
-## 0.9.0 – Unreleased
+### 0.9.0
 
 - Glide Mode: Always (as before: every new note glides) or Legato: Keytrack glides only while another note
   is held, also back to it; a note after a pause is there at once, without a click.
@@ -75,7 +83,7 @@
 - Projects saved with 0.8 and before open with Always, and sound the same, bit for bit.
 - `measure`: `--glide-mode`, and `-` for a pause among the notes of `--note`.
 
-## 0.8.0 – Unreleased
+### 0.8.0
 
 - Note Priority: which of the notes held Keytrack follows, the last (as before), the lowest or the
   highest. Low keeps the cutoff still while chords are played over a held bass note. What starts the
@@ -86,7 +94,7 @@
 - Projects saved with 0.7 and before open with Last and Glide 0, and sound the same, bit for bit.
 - `measure`: `--priority`, `--glide`, and several notes for `--note`.
 
-## 0.7.0 – Unreleased
+### 0.7.0
 
 - A step sequencer in time with the host: 16 steps, Length 1–16, Rate 1/4 to 1/32 and the triplets 1/8T and
   1/16T, Swing 50–75 %. Steps are counted from the song position, so it is in time wherever playback
@@ -102,7 +110,7 @@
 - `measure`: `--pattern`, `--bpm` and the sequencer's options, for the cutoff over time with a playing host.
   `tests/sequencer.py`: the built plugin with a playing host; `tests/state_compat.py`: `--play`.
 
-## 0.6.0 – Unreleased
+### 0.6.0
 
 - Vintage (0–100 %, 0 % for new instances): an analog unit's slow drift of the cutoff (at most ±0.1
   octave, nearly all of it slower than 0.5 Hz, left and right mostly together) and fixed differences
@@ -115,7 +123,7 @@
 - `measure`: `--vintage` and `--seed`, for the unit's tolerances and drift. `tests/vintage.py`: the
   seed through the built plugin; `tests/state_compat.py`: `--notes`.
 
-## 0.5.0 – Unreleased
+### 0.5.0
 
 - A filter envelope: Attack, Hold, Decay, Sustain and Release with analog (RC) curves, Env Amount
   −8 to +8 octaves on the cutoff, per sample and past the Cutoff knob's glide. In new instances Env
@@ -131,7 +139,7 @@
 - `measure`: `--note` and the envelope's options, for the envelope over time. `tests/note_input.py`:
   notes through the built plugin.
 
-## 0.4.0 – Unreleased
+### 0.4.0
 
 - Mix (0–100 %, 100 % for new instances): the untouched input with the filtered sound, the dry
   signal delayed by exactly the oversampling's latency so the two are in phase. Output and the
@@ -144,7 +152,7 @@
   0.3 sounds the same, bit for bit.
 - `measure`: `--mix`, `--noise`, `--noise-mode`.
 
-## 0.3.0 – Unreleased
+### 0.3.0
 
 - Mode, SEM style, instead of the four type buttons: a knob from low-pass (0) through notch
   (0.5) to high-pass (1), mixing the two outputs (`a·LP + b·HP`, full level in the middle),
@@ -159,7 +167,7 @@
 - The OTA model always runs at 2× at least (at 1× its solve isn't exact near the top of the
   range): 1× is for Clean only, dimmed in the window in OTA. A project in OTA at 1× opens at 2×.
 
-## 0.2.0 – Unreleased
+### 0.2.0
 
 - A second filter model, OTA: the saturation at the integrators' inputs, as in the original
   circuit, solved per sample (Newton–Raphson). New instances start in it; the 0.1 filter is the
@@ -172,7 +180,7 @@
 - Character (temporary, for listening): the OTA model's linear range, 0.25–4, default 1.
 - `measure`: `--model`, `--drive`, `--output`, `--oversample`, `--level`, and the THD.
 
-## 0.1.0 – Unreleased
+### 0.1.0
 
 - The filter: a 12 dB/octave state-variable filter (low-pass, band-pass, high-pass, notch),
   ported from `@audio/filter-oberheim` 1.3.0, with Cutoff, Resonance and Type.

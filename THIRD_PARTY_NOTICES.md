@@ -1,4 +1,9 @@
-# Third-party notices: the filter
+# Third-party notices
+
+Code in Semla that comes from other projects and isn't a crate of its own. (The crates and the fonts: see
+[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).)
+
+## The filter
 
 Semla's filter (`src/filter.rs`) is a port to Rust of the npm package
 [`@audio/filter-oberheim`](https://www.npmjs.com/package/@audio/filter-oberheim) 1.3.0 (its
@@ -61,3 +66,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## In the window layer
+
+`vendor/baseview` (MIT or Apache-2.0) has files that come from other projects, under the Apache License 2.0. Its text is in
+`vendor/baseview/LICENSE-APACHE` and in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES); the notices are kept in the files:
+
+- Keyboard handling (`src/keyboard.rs` and `keyboard.rs` in `src/x11`, `src/win` and `src/macos`): copyright 2020 The Druid
+  Authors, from [Druid](https://github.com/linebender/druid). `src/x11/keyboard.rs` is changed in Semla's copy (see
+  [vendor/README.md](vendor/README.md)). According to their comments, parts of these files are based on code from Mozilla; the
+  baseview project has the files marked as Apache-2.0.
+- Reading window properties on Linux (`src/x11/xcb_connection/get_property.rs`): copyright 2024 The Winit contributors, from
+  [winit](https://github.com/rust-windowing/winit), changed by the baseview contributors.

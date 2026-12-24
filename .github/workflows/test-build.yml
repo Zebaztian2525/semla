@@ -57,7 +57,7 @@ jobs:
           dir="$BUNDLE-test-${GITHUB_SHA::7}-${{ matrix.platform }}"
           mkdir -p "package/$dir"
           cp -R "target/bundled/$BUNDLE.clap" "package/$dir/"
-          cp README.md LICENSE THIRD_PARTY_LICENSES "package/$dir/"
+          cp README.md LICENSE THIRD_PARTY_LICENSES THIRD_PARTY_NOTICES.md "package/$dir/"
           echo "PACKAGE_DIR=$dir" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v7
         with:

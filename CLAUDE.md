@@ -4,9 +4,11 @@ Rules for Claude (and anyone else) working in this repository.
 
 ## How we work
 
-- **A private project.** No GitHub repository: no remote, no push, no `gh`. The workflow files
-  in `.github/` come from the template and stay as they are (they don't run without a
-  repository); everything is checked locally (below).
+- **A public project**, under the MIT License. The owner alone pushes, tags and publishes: don't push, don't add or
+  change remotes, don't use `gh` to change anything. Everything in the repository, commit messages too, can be read by anyone.
+- **Checked locally first** (below). On GitHub `.github/workflows/` then runs the tests for every push to `main` and every
+  pull request (`test.yml`), and builds the release for all three systems when a version tag is pushed (`release.yml`).
+- **CLAP only.** No VST3 or other formats; `README.md` says what is supported.
 - **One thing at a time.** Each request is one change: finish it and check it before the next.
 - **Commit only when the owner asks.** Never tag.
 - Answer in the language the owner writes in. Code, comments, commit messages, issues and
@@ -34,6 +36,7 @@ Rules for Claude (and anyone else) working in this repository.
   and keeps an old state as a fixture (`tests/fixtures/`). Never change a parameter's `#[id]`
   or the CLAP ID: saved projects find them by these.
 - **vendor/:** a change there is described in `vendor/README.md`.
+- **Licenses:** code taken from others is credited in `THIRD_PARTY_NOTICES.md`; only licenses that go with MIT.
 
 ## Checks before a commit
 

@@ -1,6 +1,6 @@
 # vendor/
 
-Copies of three crates with changes that plugins need, made for [Drumany](https://github.com/Zebaztian2525/drumany) and kept here for every plugin made from this starter. `Cargo.toml` puts them in place of the
+Copies of three crates with changes that plugins need, made for [Drumany](https://github.com/Zebaztian2525/drumany) and used in Semla too. `Cargo.toml` puts them in place of the
 originals with `[patch]` sections, so every crate that depends on them (nih-plug's included)
 gets these copies. Each keeps its own license file; all are listed in `THIRD_PARTY_LICENSES`.
 
