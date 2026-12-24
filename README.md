@@ -89,6 +89,9 @@ A sweep from 0 to 24 kHz at Drive 12 dB. The steep lines to the right at 2× are
 |---|---|
 | ![The sweep at 2×, with folded lines to the right](docs/images/measurements/sweep-exp-drive12-2x.png) | ![The sweep at 4×, without them](docs/images/measurements/sweep-exp-drive12-4x.png) |
 
+The filter reacts to level, as analog ones do: in a bass preset with Drive at 15.6 dB, the notch moves from about 416 Hz at
+−30 dBFS in to about 171 Hz at −3 dBFS (Semla's own engine: 414 and 166 Hz).
+
 All the measurements, what they mean, and which oversampling to choose: in the
 [manual](docs/MANUAL.md#measured-with-an-independent-analyzer).
 

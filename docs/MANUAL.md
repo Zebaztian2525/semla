@@ -1149,22 +1149,29 @@ cargo run --release --bin measure -- --pattern "x+1 - x-0.5m1 -m0.25" --bpm 174 
 ### Measured with an independent analyzer
 
 Semla's own tests measure it from the inside, with code that knows how it is built. The measurements here are
-a check from the outside, with another tool: **Examer**, an independent third-party analyzer plugin, which
-sends test signals through the finished Semla plugin and looks at what comes out. All of them: the OTA model,
+a check from the outside, with another tool: **Examer**, a free, independent third-party analyzer plugin, which
+loads the finished Semla plugin, sends test signals through it and looks at what comes out. All of them: the OTA model,
 test signals at −3 dBFS, the left channel, and a host at 48 kHz (the sweeps end at 24 kHz, half of that).
+
+**No notes are sent**, so the envelope isn't in any of the measurements, however Env Amount is set, and Keytrack stands
+still at C3. What is measured is the filter where the Cutoff knob stands.
 
 | Measurement | Drive | Oversampling | Result |
 |---|---|---|---|
 | THD, 1 kHz, the filter practically open | 0 dB | 2× | **−103.6 dB** (0.00066 %) |
+| THD, 1 kHz, a notch at about 270 Hz, Resonance 0.60 | 0 dB | 2× | **−61.2 dB** (0.088 %) |
+| THD, 1 kHz, near the notch and Low Cut, Character 3 | 13 dB | 2× | **−27.4 dB** (4.29 %) |
+| THD, 100 Hz, the bass preset Bass SEM Goth | 15.6 dB | 4× | **−37.4 dB** (1.38 %) |
 | Aliasing, exponential sweep | 0 dB | 2× | **−86.7 dB** |
 | Aliasing, linear sweep | 0 dB | 2× | **−67.8 dB** |
 | Aliasing, exponential sweep | 12 dB | 2× | **−38.1 dB** |
 | Aliasing, exponential sweep | 12 dB | 4× | **−72.9 dB** |
+| Aliasing, exponential sweep, Bass SEM Goth | 15.6 dB | 4× | **−61.3 dB** |
 
-The aliasing figures are what Examer sums up each sweep to. Compare them with each other, not with the ones in
+The percentages are Examer's THD+N: the harmonics and the noise together. The aliasing figures are what Examer sums up each sweep to. Compare them with each other, not with the ones in
 [Oversampling and latency](#8-oversampling-and-latency), which are for a single 5 kHz tone and other settings.
 
-#### Distortion (THD)
+#### Purity (Drive 0)
 
 **THD**, total harmonic distortion, is how strong the harmonics are that weren't in the sound going in,
 compared with its fundamental. The test sends in a pure 1 kHz tone: every other peak in the picture is
@@ -1177,9 +1184,30 @@ something Semla has added.
 Look for: the one small peak at 3 kHz, about 100 dB below the tone. That is all there is. (The settings,
 approximately: Mode 0 (LP), a high Cutoff, a low Resonance, Low Cut and Tone off, 2×.)
 
+![THD at Resonance 0.60: peaks at 1, 3, 5 and 7 kHz, each much lower than the one before](images/measurements/thd-default.png)
+
+*The same test with Drive still at 0 dB, but Cutoff 273.5 Hz, Resonance 0.60 and Mode 0.35: −61.2 dB (0.088 %).*
+
+Look for: 3 kHz, about 60 dB below the tone, then 5 kHz and 7 kHz far below that, and nothing at 2, 4 and 6 kHz. This is
+the OTA model's own saturation, with a loud signal and some resonance: the integrators have to work although Drive is at
+0. The tone itself passes, well above the notch.
+
+![Semla's window with the settings of that test](images/measurements/settings-default.png)
+
+*The settings of that test: Cutoff 273.5 Hz, Resonance 0.60, Mode 0.35, Low Cut and Tone off, Drive 0 dB, Character
+2.00, OTA, 2×.*
+
+Look for: the notch in the RESPONSE curve, at approximately 270 Hz.
+
+**Clean until you ask for something else.** Without Drive, and with the sound far below Cutoff, Semla is
+practically transparent. The character comes with Drive, with Resonance, or when the sound is near Cutoff or above it,
+where the filter's integrators have to work.
+
+#### Character
+
 ![THD with Drive 13 dB: peaks at 1, 3, 5, 7, 9, 11 and 13 kHz, each lower than the one before](images/measurements/thd-character.png)
 
-*The same test with Drive 13 dB, Character 3 and the filter closed round the tone: −27.4 dB (4.29 %).*
+*THD at 1 kHz with Drive 13 dB, Character 3 and the filter closed round the tone: −27.4 dB (4.29 %).*
 
 Look for: the harmonics at 3, 5, 7, 9, 11 and 13 kHz, falling evenly, and the empty places at 2, 4 and 6 kHz.
 
@@ -1202,11 +1230,7 @@ symmetric: it rounds off the upper and the lower half of the wave exactly alike.
 make odd harmonics (3, 5, 7 …). Even ones (2, 4, 6 …) need a difference between the halves, which real
 circuits always have a little of, and the model has none.
 
-**Clean until you ask for something else.** Without Drive, and with the sound far below Cutoff, Semla is
-practically transparent. The character comes with Drive, with Resonance, or when the sound is near Cutoff,
-where the filter's integrators have to work.
-
-#### Aliasing
+#### Aliasing and oversampling
 
 Saturation makes harmonics, and a digital system has a highest frequency it can hold: half its sample rate. A
 harmonic above that isn't lost but **folded back**, mirrored, and comes out as a tone lower down that has
@@ -1245,7 +1269,10 @@ gone.
 (The settings of the sweeps besides Drive and the oversampling weren't noted: approximately the open filter of
 the first THD test.)
 
-**Only the highest notes fold.** At 2× (in a 48 kHz project) the filter runs at 96 kHz and has room for
+**Without Drive, only the very highest tones fold.** At 2×, with the filter open, nothing worth mentioning folds until the
+fundamental is above approximately 16 kHz.
+
+**With Drive, still only the highest notes.** At 2× (in a 48 kHz project) the filter runs at 96 kHz and has room for
 harmonics up to 48 kHz. The fundamental has to be very high before they come back down into what you hear: the
 clear line in the sweep is the fifth harmonic, from **about 14 kHz**, and a much weaker one is the seventh,
 from about 10 kHz. The third passes 48 kHz when the tone passes 16 kHz, but its mirror image lands above 24
@@ -1257,6 +1284,99 @@ filter on the way down needs a little room to close.)
 **Why is the linear sweep worse?** It spends the same time on every kHz, so a third of it is above 16 kHz,
 where the folding is. The exponential sweep spends the same time on every octave, as music is spread, and only
 the last few seconds up there. The same Semla, but more of the measurement is in the worst place.
+
+#### A real bass sound (Bass SEM Goth)
+
+The tests so far each turn one thing up. This is a whole preset for a bass, as it is played, carried over from Bitwig to Examer
+with [Copy settings and Paste settings](#copying-settings-between-instances-and-programs).
+
+![Semla's window with the preset Bass SEM Goth](images/measurements/settings-bass-sem-goth.png)
+
+*Cutoff 420.9 Hz, Resonance 0.57, Mode 0.51, Low Cut 25.3 Hz, Tone 18.8 kHz (Ladder, Tone Res 0.12, Bass Comp 39 %), Drive
+15.6 dB, Noise 1 % (Follow), Character 1.59, Vintage 35 %, Mix 100 %, Output 12.0 dB, OTA, 4×.*
+
+Look for: the notch in the RESPONSE curve, close to Cutoff, and **Output at 12 dB**, which matters below. Env Amount is
+4.76 oct and Keytrack 52 %, but without notes neither moves anything here: played, the notch sweeps.
+
+![THD at 100 Hz: a long comb of odd harmonics, falling toward 20 kHz](images/measurements/thd-bass-sem-goth.png)
+
+*THD at 100 Hz: −37.4 dB (1.38 %).*
+
+Look for: the long comb of odd harmonics, 300, 500, 700 Hz and on up, sinking into the floor on the way to 20 kHz. It is what
+makes the bass heard in small speakers too.
+
+- **Measure a bass at 100 Hz, not at 1 kHz.** The figure depends on where the test tone is in the filter, and 1 kHz is above the
+  notes a bass plays. At 100 Hz the tone is where the notes are, and the harmonics land where you hear them.
+- **The wide skirts round the peaks, and the floor at about −158 dBFS**, are likely Vintage: its slow drift moves the tone a
+  little while it is measured, which an analyzer sees as energy beside it. With the same settings, Semla's own engine
+  gives skirts of that shape and size with Vintage at 35 %, and none at 0 %. Noise at 1 % is likely too weak to be seen here.
+
+![Exponential sweep: the tone, many strong odd harmonics, and lines that turn down from the top](images/measurements/sweep-bass-sem-goth.png)
+
+*Exponential sweep, 4×: aliasing −61.3 dB.*
+
+Look for: the many strong odd harmonics beside the tone, which are Drive's, and the lines that turn at the top and go down
+again, from about 29 seconds. The tone is at approximately 1.5 kHz when the first, faint ones turn, and at several kHz for the strong ones.
+**That is far above a bass**, whose notes are at approximately 40–200 Hz: down there, there is nothing to see of it.
+
+**Why do they fold at 4×?** They turn already at 24 kHz, which the oversampled filter's harmonics don't (compare the
+sweep at 4× above). The likely reason is Output: at 12 dB the tone comes out above +6 dBFS, where [the
+protection](#7-levels-drive-output-and-the-protection) rounds the peaks off, and that comes last, after the oversampling. In
+Semla's own engine, with these settings and a tone at 5 kHz, the aliasing is 57 dB below the tone at 4× and
+58 dB at 2×; with Output at 6 dB instead it is 88 dB below at 4×. So if it matters, for a lead with a preset like this one,
+**turn Output down**: more oversampling doesn't help there. The THD at 100 Hz stays the same.
+
+#### The filter reacts to level
+
+A frequency response is usually drawn as one curve. A filter that saturates has one for every level. In Bass SEM Goth the
+notch is close to Cutoff, 421 Hz, for quiet sounds, and moves down when the sound gets louder:
+
+![Frequency response at −30 dBFS: a deep, narrow notch just above 400 Hz](images/measurements/linear-bass-sem-goth-quiet.png)
+
+*Frequency response at −30 dBFS in, Output 12 dB: the notch is at approximately 416 Hz.*
+
+Look for: the deep notch, off the bottom of the picture, and the smooth curve on both sides of it. This is what the RESPONSE
+panel shows.
+
+![Frequency response at −3 dBFS: the notch is shallower and below 200 Hz, with small ripples round it](images/measurements/linear-bass-sem-goth-hot.png)
+
+*The same at −3 dBFS in: the notch is at approximately 171 Hz.*
+
+Look for: the notch, more than an octave further down and much shallower (the scale to the left is another), and the small
+ripples round it. The rest of the curve is where it was.
+
+Semla's own engine gives practically the same, and the levels between:
+
+| Level in | Semla's engine | Examer |
+|---|---|---|
+| −30 dBFS | **414 Hz** | approximately 416 Hz |
+| −18 dBFS | 388 Hz | |
+| −12 dBFS | 326 Hz | |
+| −6 dBFS | 218 Hz | |
+| −3 dBFS | **166 Hz**, about 1.3 octaves lower | approximately 171 Hz |
+
+(The engine's figures are for one steady tone at a time, with the preset's settings but Vintage and Noise at 0 %: the
+frequency where the least of the tone comes through. Examer's are read from the pictures.)
+
+- **It is the OTA model's saturation.** When the integrators can't keep up with a loud signal, the filter acts as if its cutoff were
+  lower.
+- **Character sets how much the filter reacts to level:** the lower, the more. The preset has 1.59; with Character 3 the notch is at
+  266 Hz at −3 dBFS, instead of 166 Hz. **Drive** sets how loud the sound is when it gets to the filter: with Drive at 0 dB
+  instead of 15.6, the notch is at 392 Hz, and has hardly moved. (Both from Semla's engine.)
+- **It isn't [the protection](#7-levels-drive-output-and-the-protection).** With Output at −12, 0 or 12 dB the notch is at the same
+  frequencies in Semla's engine, and at 0 dB nothing comes near +6 dBFS, where the protection begins.
+
+**What it means for the sound:** analog filters react to level in the same way. Loud notes get another tone color than quiet ones,
+not just more volume, and a note changes color as it dies away: here, the notch slides up toward Cutoff. So how hard you play, and
+the synth's own volume envelope, shape the sound too. For more of it, turn Drive up or Character down; for less, the other way.
+
+**The RESPONSE panel shows the low-level response**, as it says in its corner: where the filter is for quiet sounds. Loud ones are
+filtered as if the curve were further to the left. That isn't an error in the panel: there is no single curve to draw.
+
+**The small ripples** at −3 dBFS, at approximately 120–200 Hz, are likely the measurement's and not the filter's. A linear measurement
+takes for granted that what comes out is the same sound, only stronger or weaker at each frequency; the harmonics that saturation
+adds break that. At −30 dBFS, where there is hardly any saturation, there are none. To see the filter itself, measure at about
+that level.
 
 #### Which oversampling to choose
 
