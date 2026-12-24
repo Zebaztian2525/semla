@@ -46,6 +46,7 @@ mod preview;
 pub mod response;
 mod scope;
 pub mod sequencer;
+mod settings;
 mod state;
 mod text;
 mod theme;

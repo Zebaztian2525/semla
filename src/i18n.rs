@@ -109,6 +109,17 @@ pub struct Text {
     pub sequencer_panel: &'static str,
     /// What is beside the filter.
     pub sequencer_button: &'static str,
+    /// The buttons that copy and paste all the settings, their tips, and what came of it.
+    pub copy_settings: &'static str,
+    pub paste_settings: &'static str,
+    pub copy_settings_tip: &'static str,
+    pub paste_settings_tip: &'static str,
+    pub settings_copied: &'static str,
+    pub settings_pasted: &'static str,
+    pub no_settings: &'static str,
+    pub damaged_settings: &'static str,
+    pub newer_settings: &'static str,
+    pub no_clipboard: &'static str,
     /// The kinds of plugin, at the top left.
     pub effect: &'static str,
     pub instrument: &'static str,
@@ -236,6 +247,21 @@ pub static EN: Text = Text {
     envelope_panel: "ENVELOPE",
     sequencer_panel: "SEQUENCER",
     sequencer_button: "SEQ",
+    copy_settings: "Copy settings",
+    paste_settings: "Paste settings",
+    copy_settings_tip: "Puts all of Semla's settings in the clipboard as text: every parameter, the \
+                        sequencer's steps, the unit (Vintage) and whether the sequencer is unfolded. Paste \
+                        them in another instance, or in Semla in another program; keep this window open \
+                        until you have.",
+    paste_settings_tip: "Sets everything as in the settings copied from another Semla, also an older one. The \
+                         host can undo the parameters, but not the sequencer's steps, the unit or the \
+                         unfolded panel. If the clipboard has anything else, nothing is changed.",
+    settings_copied: "Settings copied",
+    settings_pasted: "Settings pasted",
+    no_settings: "No Semla settings in the clipboard",
+    damaged_settings: "Damaged settings: nothing changed",
+    newer_settings: "From a newer Semla: nothing changed",
+    no_clipboard: "The clipboard can't be used",
     effect: "Audio effect",
     instrument: "Instrument",
     note_fx: "Note effect",
@@ -428,6 +454,21 @@ pub static SV: Text = Text {
     envelope_panel: "ENVELOPE",
     sequencer_panel: "SEQUENCER",
     sequencer_button: "SEQ",
+    copy_settings: "Kopiera inställningar",
+    paste_settings: "Klistra in inställningar",
+    copy_settings_tip: "Lägger alla Semlas inställningar i urklipp som text: varje parameter, sequencerns \
+                        steg, exemplaret (Vintage) och om sequencern är utfälld. Klistra in dem i en annan \
+                        instans, eller i Semla i ett annat program; ha det här fönstret öppet tills du har \
+                        gjort det.",
+    paste_settings_tip: "Ställer in allt som i inställningarna som kopierats från en annan Semla, även en \
+                         äldre. Värden kan ångra parametrarna, men inte sequencerns steg, exemplaret eller \
+                         den utfällda panelen. Finns något annat i urklipp ändras ingenting.",
+    settings_copied: "Inställningarna är kopierade",
+    settings_pasted: "Inställningarna är inklistrade",
+    no_settings: "Inga Semla-inställningar i urklipp",
+    damaged_settings: "Trasiga inställningar: inget ändrat",
+    newer_settings: "Från en nyare Semla: inget ändrat",
+    no_clipboard: "Urklipp går inte att använda",
     effect: "Ljudeffekt",
     instrument: "Instrument",
     note_fx: "Noteffekt",

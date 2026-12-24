@@ -50,6 +50,7 @@ python3 tests/note_input.py target/bundled/Semla.clap
 python3 tests/vintage.py target/bundled/Semla.clap
 python3 tests/sequencer.py target/bundled/Semla.clap
 python3 tests/window.py target/bundled/Semla.clap   # opens a window; its docs: how to keep it off the screen
+python3 tests/clipboard.py target/bundled/Semla.clap   # the same, and it takes over the clipboard: only off the screen
 cp -r target/bundled/Semla.clap ~/.clap/
 ```
 

@@ -92,6 +92,46 @@ pub fn file_drag_supported() -> bool {
     cfg!(any(target_os = "linux", target_os = "windows"))
 }
 
+/// Where [`read_clipboard`] and [`write_clipboard`] leave what they ask for, and the window its answer.
+fn clipboard_id() -> egui::Id {
+    egui::Id::new("egui-baseview clipboard")
+}
+
+#[derive(Clone, Default)]
+enum ClipboardRequest {
+    #[default]
+    Read,
+    Write(String),
+}
+
+/// What came of [`read_clipboard`] or [`write_clipboard`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ClipboardAnswer {
+    /// The clipboard's text; empty when there is something else in it, or nothing.
+    Text(String),
+    Written,
+    /// There is no clipboard, or it couldn't be written to.
+    #[default]
+    Failed,
+}
+
+/// Ask for the clipboard's text. It is read after this frame, and [`clipboard_answer`] has it in the
+/// next. (On X11 the window waits for the program that has it, for 3 seconds at most.)
+pub fn read_clipboard(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(clipboard_id(), ClipboardRequest::Read));
+}
+
+/// Put `text` in the clipboard after this frame; [`clipboard_answer`] says in the next whether it went
+/// well (which `egui::Context::copy_text` doesn't).
+pub fn write_clipboard(ctx: &egui::Context, text: String) {
+    ctx.data_mut(|data| data.insert_temp(clipboard_id(), ClipboardRequest::Write(text)));
+}
+
+/// The answer to the last request, once.
+pub fn clipboard_answer(ctx: &egui::Context) -> Option<ClipboardAnswer> {
+    ctx.data_mut(|data| data.remove_temp(clipboard_id()))
+}
+
 pub struct EguiWindow<State, U>
 where
     State: 'static + Send,
@@ -346,6 +386,34 @@ where
         let drag = self.egui_ctx.data_mut(|data| data.remove_temp::<Vec<PathBuf>>(drag_id()));
         if let Some(paths) = drag {
             window.start_drag(baseview::DropData::Files(paths));
+        }
+
+        // Local change: the clipboard, asked for with `read_clipboard` or `write_clipboard`.
+        let request = self
+            .egui_ctx
+            .data_mut(|data| data.remove_temp::<ClipboardRequest>(clipboard_id()));
+        if let Some(request) = request {
+            let answer = match (request, &mut self.clipboard_ctx) {
+                (ClipboardRequest::Read, Some(clipboard)) => {
+                    // (A picture, or bytes that are no text, is an error here.)
+                    let text = clipboard.get_contents().unwrap_or_else(|err| {
+                        log::debug!("No text in the clipboard: {}", err);
+                        String::new()
+                    });
+                    Ok(ClipboardAnswer::Text(text))
+                }
+                (ClipboardRequest::Write(text), Some(clipboard)) => clipboard
+                    .set_contents(text)
+                    .map(|()| ClipboardAnswer::Written),
+                (_, None) => Ok(ClipboardAnswer::Failed),
+            }
+            .unwrap_or_else(|err| {
+                log::error!("Clipboard error: {}", err);
+                ClipboardAnswer::Failed
+            });
+            self.egui_ctx
+                .data_mut(|data| data.insert_temp(clipboard_id(), answer));
+            self.egui_ctx.request_repaint();
         }
 
         if self.close_requested {

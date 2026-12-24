@@ -74,7 +74,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 pub const STATE_VERSION: u32 = 13;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
-fn saved_version(field: &str) -> u32 {
+pub(crate) fn saved_version(field: &str) -> u32 {
     serde_json::from_str::<Value>(field)
         .ok()
         .and_then(|v| v.get("version").and_then(Value::as_u64))
@@ -474,6 +474,24 @@ impl<'de> Deserialize<'de> for State {
 }
 
 impl State {
+    /// The state in `field`, as it is loaded, but only if all of it can be read: nothing in it is lost or
+    /// becomes a default, and one of this version has every part. (For pasted settings,
+    /// [`crate::settings`]; a project is loaded with what can be read.)
+    pub fn read_strictly(field: &str) -> Option<State> {
+        let map: Map<String, Value> = serde_json::from_str(field).ok()?;
+        let version = map.get("version")?.as_u64()?;
+        let state = State::from_map(map.clone());
+        // (Through text, where an f32 is as short as it was saved.)
+        let read: Map<String, Value> =
+            serde_json::from_str(&serde_json::to_string(&state).ok()?).ok()?;
+        let given = migrate(map, u32::try_from(version).ok()?);
+        let kept = given
+            .iter()
+            .all(|(key, value)| key == "version" || read.get(key) == Some(value));
+        let whole = version < STATE_VERSION as u64 || given.len() == read.len();
+        (kept && whole).then_some(state)
+    }
+
     fn from_map(map: Map<String, Value>) -> State {
         let version = map
             .get("version")

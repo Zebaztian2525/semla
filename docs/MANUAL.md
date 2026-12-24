@@ -8,6 +8,7 @@
    - [Legato glide (test and sound)](#legato-glide-test-and-sound)
 4. [Parameters](#4-parameters)
    - [Upgrading old projects and presets](#upgrading-old-projects-and-presets)
+   - [Copying settings between instances and programs](#copying-settings-between-instances-and-programs)
    - [Low Cut](#low-cut)
    - [Tone and Slope](#tone-and-slope)
    - [Tone's Ladder](#tones-ladder)
@@ -53,7 +54,8 @@ track, after the instrument (see [The filter envelope](#the-filter-envelope)). H
 
 ![Semla](images/overview.png)
 
-- At the top: what kind of plugin it is (an audio effect), and at the right **?** (help tips), **EN / SV** (the
+- At the top: what kind of plugin it is (an audio effect); **Copy settings** and **Paste settings**
+  ([more](#copying-settings-between-instances-and-programs)), which say beside the name what came of it; and at the right **?** (help tips), **EN / SV** (the
   language) and **SEQ ▸**, which unfolds the SEQUENCER panel (below). A dot on the button says that the sequencer is on
   (Seq), also while the panel is folded in.
 - **FILTER**: the filter's knobs **Cutoff**, **Resonance** and **Mode**, with the **BP** switch
@@ -391,6 +393,37 @@ come. If you want the old sound, turn Keytrack to 0 %. With the trigger Note not
 It **can't be undone** with Bitwig's undo. Until you have saved, the old way is still in the saved project or preset: open it
 again without saving. It is done for one Semla at a time, and it is no parameter, so it can't be automated. If you don't
 click, nothing changes.
+
+### Copying settings between instances and programs
+
+**Copy settings**, at the top of the window, puts all of Semla in the clipboard as text: every knob and button, the
+sequencer's steps, the unit (Vintage's seed) and whether the sequencer is unfolded. **Paste settings** sets another Semla
+to exactly the same, in the same project or in another program. The sound is then the same, bit for bit, when both play
+the same thing from the start.
+
+For example, to measure a Bitwig preset in an analyzer, such as Examer:
+
+1. In Bitwig, load the preset and open Semla's window. Click **Copy settings**: *Settings copied* shows beside the name.
+2. Start the analyzer, load Semla in it and open Semla's window there. **Leave Semla's window in Bitwig open** until you
+   have pasted.
+3. Click **Paste settings** there: *Settings pasted*.
+
+What to know:
+
+- **What isn't copied:** the window's size, and what belongs to the host: Bitwig's modulators and automation, and what they
+  are mapped to. A knob that Bitwig modulates is copied where the knob itself stands. Notes don't come with it either: with
+  the trigger Note, or Keytrack, the filter only moves if the analyzer sends notes, and the sequencer only runs if it has a
+  transport that plays.
+- **On Linux** the text is Semla's window's to give out: when that window closes, the text is gone, unless the desktop has a
+  clipboard manager that keeps it. Or paste it in a text file, and copy it from there later.
+- **Undo:** the host gets each parameter that changes as a turn of its knob, so it can undo them (perhaps one at a time).
+  The sequencer's steps, the unit and the unfolded panel are no parameters: they can't be undone, and the host doesn't
+  notice if only they changed. Save the project first if you may want the old settings back, and afterwards to keep the new.
+- **From an older Semla**, settings are brought up to date as an old project is. From a newer one they are refused.
+- **All or nothing:** if the clipboard has something else in it, or a part of the settings is missing or wrong, nothing is
+  changed, and the window says so.
+
+The text begins with `SEMLA-SETTINGS state-version 13`; the rest is what the host saves in a project (JSON).
 
 ### Low Cut
 
@@ -1311,6 +1344,10 @@ turn Bass Comp up.
 **I pressed New unit and Bitwig doesn't ask to save.** The host isn't told that the unit changed, as it
 is no parameter. It is saved whenever the project is: save it yourself.
 
+**Paste settings says that there are no Semla settings in the clipboard.** Something else has been copied since, or Semla's
+window that you copied from was closed (on Linux the text can go with it). Copy again, and leave that window open until you
+have pasted.
+
 **The resonance disappears when I turn Drive up (OTA).** That is the OTA model: at high levels
 the saturation holds the peak down. Less Drive (or a quieter input) lets it ring.
 
@@ -1328,6 +1365,8 @@ changes; set it before playing. The same at 1× when switching between Clean and
 | Knob | Mouse wheel | One step |
 | Knob | Double-click | Reset (Cutoff 1 kHz, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Tone Res 0, Bass Comp 0 %, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
 | Knob, or the value under it | Alt+click the knob, or double-click the value | Type a value in: `250`, `1,2 kHz`, `-3 dB`, `50 %` (Enter or a click elsewhere: set it; Esc: leave it) |
+| Copy settings | Click | All the settings to the clipboard, as text (keep the window open until you have pasted) |
+| Paste settings | Click | Everything as in the copied settings, also from another program or an older Semla |
 | New unit | Click | Another unit for Vintage (other differences and drift; can't be undone) |
 | BP | Click | Band-pass on / off |
 | Clean / Ladder (under Tone) | Click | Which low-pass Tone is: gentle, or resonant |
@@ -1581,7 +1620,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (245 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (255 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -1746,6 +1785,16 @@ again unfolded, with presets loaded while the window is open, after the corner w
 says no, and on a screen with scale 1.5. The button **Follow notes in all modes** changes its field in the saved state and nothing
 else, and is gone. Values are typed in with real key events (also with a Swedish keyboard layout): 250 Hz, 1,2k, -3 dB, one past
 the range, Esc and one that is no value; for each one set, the host gets exactly one gesture (begin, value, end).
+
+`tests/clipboard.py` copies and pastes settings with the buttons in real windows and the display's real clipboard. From an
+instance with every parameter set, they are pasted in a new one in the same host and in one in another process: the
+parameters and the state are the same, all three give the same sound bit for bit, and the host gets one gesture for each
+parameter that changed. Settings from six older versions become what the same project becomes. With anything else in the clipboard
+(nothing, other text, half of the settings, a value out of its range, a newer version, 5 MB, bytes that are no text, a picture)
+nothing is changed. The Rust tests add every length the text can be cut off at, wrong bytes at every place in it, and all
+the saved states in `tests/fixtures/`. A value goes to the host as a normalized 32-bit number: every value that a knob or a host
+can set comes back exactly. The few it can't reach (Decay's and Release's default, 300 ms, among them) are right as they are in a new
+instance, and otherwise within one part in eight million.
 
 **The low-pass at 20 kHz is not flat:** at Resonance 0 (R = 1) it is 1/(1 + s)², 3.4 dB down at
 15 kHz at 2× and 3.8 dB at 4×, so half of it with half of the dry is 3.2 and 3.5 dB down there. That

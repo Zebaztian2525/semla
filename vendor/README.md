@@ -34,7 +34,7 @@ Check: `python3 tests/window.py` (the sizes a host is asked for); `cargo tree -i
 From [egui-baseview](https://github.com/BillyDM/egui-baseview), rev
 `ec70c3fe6b2f070dcacbc22924431edbe24bd1c0` (MIT), the one nih_plug_egui uses.
 
-Why: Cmd+click on macOS, files dropped on the window, and dragging files out of it.
+Why: Cmd+click on macOS, files dropped on the window, dragging files out of it, and a Paste button.
 
 - Cmd+click: egui-baseview sets egui's `command` modifier from Ctrl in every mouse event, on every
   system. On macOS Cmd is the command key (and Ctrl+click is a right-click), so Cmd+click arrived
@@ -43,6 +43,8 @@ Why: Cmd+click on macOS, files dropped on the window, and dragging files out of 
   egui-baseview ignores those events, so egui never saw them.
 - Dragging out: an egui app has no way to reach baseview's window, where a drag out starts
   (baseview's `Window::start_drag`, added in the copy of baseview below).
+- The clipboard: egui-baseview reads it only on Ctrl+V, for a text field, and doesn't say whether a copy
+  went well.
 
 Changes:
 
@@ -58,6 +60,11 @@ Changes:
   `Window::start_drag`. `file_drag_supported()` says where that works (Linux and Windows). In
   egui's context rather than in `Queue` because nih_plug_egui doesn't hand `Queue` to the
   plugin.
+- `src/window.rs` and `src/lib.rs`: `read_clipboard(ctx)` and `write_clipboard(ctx, text)`, asked for in the
+  same way and done after the frame; in the next, `clipboard_answer(ctx)` gives the text, or says whether
+  the copy went well. What isn't text (a picture) is an empty text.
+
+Check: `python3 tests/clipboard.py` (in a display of its own: it takes over the clipboard).
 
 ## baseview
 

@@ -36,6 +36,7 @@ use nih_plug_egui::resizable_window::ResizableWindow;
 use nih_plug_egui::{create_egui_editor, EguiState};
 use std::sync::Arc;
 
+mod copying;
 mod steps;
 
 /// Start size, and the size every layout constant below is designed for (scale 1).
@@ -180,6 +181,8 @@ pub struct EditorUi {
     size: (u32, u32),
     waited: u32,
     grid: steps::Pointer,
+    /// What came of Copy or Paste settings, while it is shown.
+    notice: Option<copying::Notice>,
 }
 
 impl Default for EditorUi {
@@ -197,6 +200,7 @@ impl Default for EditorUi {
             size: (0, 0),
             waited: 0,
             grid: steps::Pointer::default(),
+            notice: None,
         }
     }
 }
@@ -267,7 +271,8 @@ pub(crate) fn draw_editor(
 
     // The title strip: the kind on the left, the name in the middle, ? EN SV and SEQ on the right.
     let title = area.with_max_y(area.top() + PANEL_HEADER * s);
-    title_strip(ui, title, s, kind);
+    let (left, right) = title_strip(ui, title, s, kind);
+    copying::settings_buttons(ui, left, right, s, params, setter, editor_ui);
     sequencer_button(ui, title, s, params, editor_ui);
 
     let envelope_panel = area.with_min_y(area.bottom() - ENVELOPE_PANEL_HEIGHT * s);
@@ -1223,7 +1228,8 @@ fn meters(ui: &egui::Ui, row: Rect, s: f32, editor_ui: &EditorUi) {
 
 /// The kind of plugin, the plugin's name, and the help and language buttons, on the window's
 /// background above the panels.
-fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) {
+/// Returns the free room on either side of the name.
+fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) -> (Rect, Rect) {
     let kind_text = match kind {
         Kind::Effect => t().effect,
         Kind::Instrument => t().instrument,
@@ -1238,7 +1244,7 @@ fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) {
         DIM_TEXT,
     );
     let right = strip.right() - (SEQUENCER_BUTTON_WIDTH + SEQUENCER_BUTTON_GAP) * s;
-    language_buttons(ui, strip.with_max_x(right), s);
+    let buttons = language_buttons(ui, strip.with_max_x(right), s);
     let name = <crate::Semla as nih_plug::prelude::Plugin>::NAME.to_uppercase();
     let name_drawn = ui.painter().text(
         strip.center(),
@@ -1251,10 +1257,17 @@ fn title_strip(ui: &egui::Ui, strip: Rect, s: f32, kind: Kind) {
         TEXT,
     );
     crate::widgets::log_text(&name, strip, name_drawn, false);
-    // The kind's room: up to the name.
-    let room = Rect::from_min_max(strip.min, Pos2::new(name_drawn.left(), strip.bottom()));
-    crate::widgets::log_text(kind_text, room, drawn, false);
+    crate::widgets::log_text(kind_text, strip, drawn, false);
     crate::help::tip_at(ui, drawn, "kind", t().kind_tip);
+    let gap = SEQUENCER_BUTTON_GAP * s;
+    (
+        strip
+            .with_min_x(drawn.right() + gap)
+            .with_max_x(name_drawn.left() - gap),
+        strip
+            .with_min_x(name_drawn.right() + gap)
+            .with_max_x(buttons - gap),
+    )
 }
 
 /// The button at the right of `strip` that unfolds the SEQUENCER panel to the right, and folds it in: an
@@ -1364,8 +1377,8 @@ fn follow_size(params: &SemlaParams, editor_ui: &mut EditorUi, actual: Vec2) {
     editor_ui.sequencer = params.state.sequencer_panel();
 }
 
-/// "?" and EN / SV at the right of `strip`.
-fn language_buttons(ui: &egui::Ui, strip: Rect, s: f32) {
+/// "?" and EN / SV at the right of `strip`. Returns where they begin.
+fn language_buttons(ui: &egui::Ui, strip: Rect, s: f32) -> f32 {
     let (width, height) = (LANGUAGE_BUTTON_WIDTH * s, LANGUAGE_BUTTON_HEIGHT * s);
     let mut x = strip.right() - 2.0 * width - BUTTON_GAP * s;
     let y = strip.center().y - height / 2.0;
@@ -1396,6 +1409,7 @@ fn language_buttons(ui: &egui::Ui, strip: Rect, s: f32) {
         crate::help::tip_at(ui, rect, ("language", lang.code()), t().language_tooltip);
         x += width + BUTTON_GAP * s;
     }
+    help.left()
 }
 
 /// A panel: rounded, framed, with `title` centred in its title strip. Returns the room inside it.
@@ -1854,6 +1868,113 @@ mod tests {
                 };
                 draw(vec![escape], 0.02);
                 assert!(!crate::typing::is_open(&ctx, id), "{name}");
+            }
+        }
+    }
+
+    /// Copy settings asks the window to write them; what it answers is shown for a while. Paste settings
+    /// asks it to read, and sets them, unfolding the sequencer if they say so; or says why not.
+    #[test]
+    fn settings_are_copied_and_pasted() {
+        use copying::Message;
+        use egui_baseview::ClipboardAnswer;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let scope = Scope::default();
+        let params = SemlaParams::default();
+        let from = SemlaParams {
+            env_legato: BoolParam::new("Env Legato", true),
+            ..SemlaParams::default()
+        };
+        from.state.set_sequencer_panel(true);
+        let copied = crate::settings::to_text(&from);
+        let mut editor_ui = EditorUi::default();
+        // (As the window answers: vendor/egui-baseview.)
+        let answer = |answer: ClipboardAnswer| {
+            let id = Id::new("egui-baseview clipboard");
+            ctx.data_mut(|data| data.insert_temp(id, answer));
+        };
+        let mut draw = |time: f64| {
+            let events = (vec![], time);
+            let live = at_rest();
+            let size = full();
+            frame_with(
+                &ctx,
+                &params,
+                &scope,
+                KIND,
+                size,
+                events,
+                live,
+                &mut editor_ui,
+            );
+            editor_ui.notice.map(|notice| notice.message)
+        };
+        assert_eq!(draw(0.0), None);
+        for id in ["copy-settings", "paste-settings"] {
+            assert!(ctx.read_response(Id::new(id)).is_some());
+        }
+        let taken = || crate::preview::SET.with(|set| std::mem::take(&mut *set.borrow_mut()));
+        taken();
+        let before = params.state.seed();
+        answer(ClipboardAnswer::Written);
+        assert_eq!(draw(1.0), Some(Message::Copied));
+        assert_eq!(draw(4.9), Some(Message::Copied));
+        assert_eq!(draw(5.1), None, "gone after a while");
+        for (text, refused) in [
+            ("å", crate::settings::Refused::NotSettings),
+            (&copied[..500], crate::settings::Refused::Damaged),
+        ] {
+            answer(ClipboardAnswer::Text(text.to_owned()));
+            assert_eq!(draw(6.0), Some(Message::Refused(refused)));
+        }
+        answer(ClipboardAnswer::Failed);
+        assert_eq!(draw(6.1), Some(Message::NoClipboard));
+        assert_eq!(taken(), []);
+        assert_eq!(params.state.seed(), before);
+        assert!(!params.state.sequencer_panel());
+        answer(ClipboardAnswer::Text(copied));
+        assert_eq!(draw(7.0), Some(Message::Pasted));
+        assert_eq!(taken(), [("Env Legato".to_owned(), 1.0)]);
+        assert_eq!(params.state.seed(), from.state.seed());
+        assert!(params.state.sequencer_panel());
+        assert_eq!(editor_ui.asked, Some(size_with((WIDTH, HEIGHT), true)));
+    }
+
+    /// Each message fits beside the name at the smallest size, over nothing else.
+    #[test]
+    fn the_messages_fit_in_both_languages() {
+        for lang in Lang::ALL {
+            i18n::set_lang(lang);
+            for message in copying::Message::ALL {
+                let ctx = egui::Context::default();
+                ctx.set_fonts(fonts());
+                let mut editor_ui = EditorUi::default();
+                let (params, scope) = (SemlaParams::default(), Scope::default());
+                for time in [0.0, 1.0] {
+                    layout::take();
+                    editor_ui.notice = Some(copying::Notice {
+                        message,
+                        since: 0.0,
+                    });
+                    frame_with(
+                        &ctx,
+                        &params,
+                        &scope,
+                        KIND,
+                        min_size(false),
+                        (vec![], time),
+                        at_rest(),
+                        &mut editor_ui,
+                    );
+                }
+                // (`beside` ends before "?".)
+                let texts = layout::take();
+                let shown = texts
+                    .iter()
+                    .rfind(|text| text.drawn.max.y < PANEL_HEADER + MARGIN && !text.button)
+                    .unwrap();
+                assert!(shown.drawn.right() <= shown.room.right(), "{shown:?}");
             }
         }
     }

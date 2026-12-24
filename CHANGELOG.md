@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.2 – Unreleased
+
+- Copy settings and Paste settings, at the top of the window: every parameter, the sequencer's steps, the unit (Vintage) and
+  whether the sequencer is unfolded, through the clipboard as text. For opening exactly the same Semla in another instance
+  or another program, such as an analyzer.
+- The host gets each parameter that changes as a gesture, to undo. Settings copied in an older version are brought up to date as
+  its projects are.
+- Text that isn't settings, or isn't whole, changes nothing, and the window says so.
+- The sound is the same, bit for bit.
+
 ## 0.11.1 – Unreleased
 
 - Type a knob's value in: Alt+click the knob, or double-click the value under it. Enter or a click elsewhere sets it, Esc
