@@ -14,6 +14,7 @@
    - [Tone and Slope](#tone-and-slope)
    - [Tone's Ladder](#tones-ladder)
    - [Noise](#noise)
+   - [Asymmetry](#asymmetry)
    - [Vintage](#vintage)
    - [Bitwig presets and Vintage](#bitwig-presets-and-vintage)
    - [The filter envelope](#the-filter-envelope)
@@ -75,7 +76,7 @@ The plugin ends up in `target/bundled/Semla.clap`. Install it with `cp -r target
   under Mode, **Low Cut**, and **Tone** with **Tone Res** and **Bass Comp**, and under those Tone's model (**Clean /
   Ladder**) and slope (**12 dB / 24 dB**): what the model doesn't use is dimmed; below them **Drive**,
   **Noise** with **Follow / Free** under it,
-  **Character**, **Vintage** (with the button **New unit** under it), **Mix** and **Output**; the **Model**: **Clean**
+  **Character**, **Asymmetry**, **Vintage** (with the button **New unit** under it), **Mix** and **Output**; the **Model**: **Clean**
   or **OTA**; and the **Oversampling**: **1×**, **2×** or **4×** (1× only for Clean: in OTA it
   is dimmed, and 2× is lit, which OTA runs at).
 - **RESPONSE**: the filter's frequency response for small signals (20 Hz–20 kHz across, the
@@ -342,6 +343,7 @@ Oversampling, see below). Which modulator for what: see
 | **Model** | Clean, OTA (default OTA) | Which filter: see [The filter](#6-the-filter-two-models). A change hands the filter's state over and crossfades over 20 ms. |
 | **Drive** | 0 to +24 dB (default 0) | Level into the filter, taken off again after it: more saturation, not more volume. Glides over 20 ms. |
 | **Character** | 1–3 (default 2), logarithmic | How soon the OTA model saturates (its OTAs' linear range): lower saturates sooner and more and holds the resonance down sooner, higher is cleaner and more resonant. Only OTA; small signals are not affected. (2 chosen by listening: 1.5–2.6 sounded best.) |
+| **Asymmetry** | 0–100 % (default 0 %) | Even harmonics from the filter's saturation, in both models: see [Asymmetry](#asymmetry). At 0 % there are none, and the sound is exactly as before 0.12. Glides over 20 ms. |
 | **Vintage** | 0–100 % (default 0 %) | How much it behaves like an old analog unit: slow drift, and small differences between left and right. See [Vintage](#vintage). Glides over 20 ms. |
 | **Mix** | 0–100 % (default 100 %) | Dry to wet: 0 % is the untouched input, 100 % the filter alone, linear between. The dry signal is delayed as much as the oversampling delays the wet one, so they are in phase. Glides over 20 ms. |
 | **Noise** | 0–100 % (default 0 %) | White noise into the filter, after Drive: see [Noise](#noise). Glides over 20 ms. |
@@ -396,12 +398,17 @@ Older projects open as they sounded, bit for bit:
   The sequencer panel is folded in.
 - Every project from before 0.10 gets Low Cut 20 Hz, Tone 20 kHz and 12 dB, which is exactly what it did: there neither of them is there.
 - Every project from before 0.11 gets Tone Model Clean, Tone Res 0 and Bass Comp 0 %, which is exactly what it did.
+- Every project from before 0.12 gets Asymmetry 0 %, which is exactly what it did.
 - Every project from before 0.10.1 keeps Keytrack, Note Priority and Glide to the trigger Note, as it was: with Audio and
   Seq they are dimmed there and do nothing, also when it is saved again (and so in a preset saved by an older
   Semla). To change it: [Upgrading old projects and presets](#upgrading-old-projects-and-presets).
 
 ### Upgrading old projects and presets
 
+Semla 0.12 saves its settings as state version 15. Projects and presets from older versions open with **Asymmetry 0 %** and sound
+as they did: there is nothing to do. A project saved with 0.12 is not meant to be opened in an older Semla.
+
+**Keytrack in projects from before 0.10.1** is the one thing you may want to change yourself.
 Until 0.10.0 Keytrack, Note Priority and Glide worked only with the trigger Note. An old project or preset keeps
 that, so that it sounds as it did. While it does, there is a button over the Keytrack and Glide knobs: **Follow notes in all
 modes**.
@@ -448,7 +455,7 @@ What to know:
 - **All or nothing:** if the clipboard has something else in it, or a part of the settings is missing or wrong, nothing is
   changed, and the window says so.
 
-The text begins with `SEMLA-SETTINGS state-version 14`; the rest is what the host saves in a project (JSON).
+The text begins with `SEMLA-SETTINGS state-version 15`; the rest is what the host saves in a project (JSON).
 
 ### Low Cut
 
@@ -538,6 +545,54 @@ keeps its level.
   silent when the input is. At an input peaking at −12 dBFS it is 12 dB below the table.
 - **Free** is the table's level all the time, in silence too. With a high Resonance the filter
   whistles by itself. Semla then asks the host to keep processing it on a silent track.
+
+### Asymmetry
+
+A saturation that treats the two halves of a wave alike makes only **odd** harmonics: for the note A3 (440 Hz) 1320 Hz, 2200 Hz
+and so on. That is Semla's filter at Asymmetry 0 %. **Asymmetry** lets the saturation bend one half a little more than the other,
+in both models, and that adds the **even** harmonics: the 2nd, at 880 Hz for A3, an octave over the note, and much weaker the 4th
+and the 6th.
+
+At **0 %**, the default, there are none, and Semla sounds exactly as the versions before it had the knob.
+
+The 2nd harmonic relative to the fundamental, measured with a 440 Hz sine, Cutoff 440 Hz, Drive 0 dB, Character 2, 2×, and the
+input set so that the fundamental comes out at −14 dBFS:
+
+| Asymmetry | OTA, Resonance 0.81 | OTA, Resonance 1 | Clean, Resonance 0.81 | Clean, Resonance 1 |
+|-----------|---------------------|------------------|-----------------------|--------------------|
+| 0 % | none | none | none | none |
+| 25 % | −55.5 dB | −54.6 dB | −56.4 dB | −55.0 dB |
+| 50 % | −49.4 dB | −48.6 dB | −50.3 dB | −49.0 dB |
+| 100 % | −43.4 dB | −42.6 dB | −44.3 dB | −43.0 dB |
+
+For comparison: Uhbie, a filter in the synth Zebra HZ, had its 2nd harmonic about 50 dB under the fundamental in the author's own
+test with the same note, at high resonance and about the same level. **About 50 %** gives as much.
+
+**Twice the Asymmetry makes the 2nd harmonic about twice as strong** (6 dB), and the higher even ones as well.
+
+**It grows with the level in the filter.**
+
+- **In OTA the difference is greater than in the table when the filter is driven.** The table is for Drive 0 dB. With a high Drive,
+  15 dB for example, the filter is pressed harder, and the harmonics are stronger already at 50 %: with a sine at −24 dBFS, Resonance 0.81
+  and Asymmetry 50 %, the 2nd goes from −51 dB to −36.5 dB. The higher even harmonics grow faster still with the level.
+- **A louder input** does the same as more Drive.
+- **Resonance** acts mostly by raising the level inside the filter: at the same level out, 0.81 and 1 are within 1.5 dB of each other.
+- **In Clean** the 2nd harmonic stays at about the same distance under the fundamental, or falls a little behind at a high Drive: there the
+  odd harmonics are already strong. The higher even ones do grow.
+
+**In practice.** This is advice from listening, not a measurement:
+
+- **50 %** gives a warmth that lies *under* the sound. It suits a bass that has to sit in a mix with much else in it.
+- **100 %** makes the sound clearly thicker. It is lovely solo, but in a full mix it can begin to feel muddy in the low mids, around
+  200–500 Hz.
+
+**At the extreme:** in OTA with Resonance 1, Drive +24 dB and a high Asymmetry, a pure sine can wake a strong tone at the cutoff, which
+it doesn't with Asymmetry at 0 %. A saw already does that without Asymmetry, about as loud. [The
+protection](#7-levels-drive-output-and-the-protection) holds the output as always; turn Resonance or Drive down a little if you don't want
+it.
+
+**No DC.** An uneven saturation also moves the middle of the wave away from zero. A high-pass at 3 Hz takes that away from the filtered sound,
+wherever Low Cut is. It is there only while Asymmetry is over 0 %, and takes 0.1 dB at 20 Hz.
 
 ### Vintage
 
@@ -997,6 +1052,8 @@ than code. The numbers are in the chapters above; this is how the parts fit toge
 6. **Oversampling down** low-passes again and keeps every second (or fourth) sample. The two
    filters delay the sound by **0, 69 or 76 samples** (1×, 2×, 4×) at the host's sample rate,
    the same at every frequency; Semla tells the host, which compensates.
+   With **Asymmetry** over 0 % the filter core saturates unevenly, and a high-pass at 3 Hz takes away the DC of that here; at 0 %
+   it is a straight wire.
 7. **÷ Drive:** what Drive added is taken off, so Drive changes how hard the filter is driven,
    not how loud the result is. This is the wet signal.
 8. **Mix** adds the dry signal: the input from before Drive, through a delay line of the same 0,
@@ -1118,6 +1175,7 @@ cargo run --release --bin measure -- --model ota --fc 1000 --resonance 0.8 --dri
 | `--drive` | 0–24 dB | 0 |
 | `--output` | −12–12 dB | 0 |
 | `--character` | 1–3 | 2 |
+| `--asymmetry` | 0–100 % | 0 |
 | `--lowcut` | 20–1000 Hz (20: none) | 20 |
 | `--tone` | 200–20000 Hz (20000: none) | 20000 |
 | `--slope` | `12`, `24` | `12` |
@@ -1545,7 +1603,7 @@ changes; set it before playing. The same at 1× when switching between Clean and
 | Cutoff Fine (the small knob) | Drag, or as any knob | Tune the cutoff by up to ±100 cents |
 | Fine (under Cutoff) | Click | Every drag on Cutoff and Cutoff Fine 10 times finer, on / off (no more with Shift) |
 | Knob | Mouse wheel | One step |
-| Knob | Double-click | Reset (Cutoff 1 kHz, Cutoff Fine 0, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Tone Res 0, Bass Comp 0 %, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
+| Knob | Double-click | Reset (Cutoff 1 kHz, Cutoff Fine 0, Resonance 0, Mode LP, Low Cut 20 Hz, Tone 20 kHz, Tone Res 0, Bass Comp 0 %, Noise 0 %, Drive 0 dB, Character 2, Mix 100 %, Output 0 dB, Attack 1 ms, Hold 0, Decay 300 ms, Sustain 20 %, Release 300 ms, Env Amount 0, Velocity 0 %, Keytrack 0 %, Glide 0, Threshold −24 dB, Asymmetry 0 %, Vintage 0 %, Length 16, Swing 50 %, Gate Length 50 %, Cutoff Depth and Mode Depth 100 %, Smooth 0 %) |
 | Knob, or the value under it | Alt+click the knob, or double-click the value | Type a value in: `250`, `1,2 kHz`, `-3 dB`, `50 %` (Enter or a click elsewhere: set it; Esc: leave it) |
 | Copy settings | Click | All the settings to the clipboard, as text (keep the window open until you have pasted) |
 | Paste settings | Click | Everything as in the copied settings, also from another program or an older Semla |
@@ -1677,6 +1735,23 @@ unit tests use. Scaling H by k is the same as scaling the input by 1/k and the o
 `FloatRange::Skewed` 1–3 with factor 0.725, fitted to a logarithmic scale (within 3 % of the
 knob's travel; nih-plug has no logarithmic range). Clean ignores it.
 
+**Asymmetry** (0–1, times `engine::MAX_ASYMMETRY` = 0.2: β), in both models. The curve is a shifted tanh, divided by its slope at 0:
+
+```
+(tanh(u + b) − tanh(b)) / (1 − tanh²(b))  =  t / (1 + β·t)        t = tanh(u), β = tanh(b)
+slope: (1 − t²) / (1 + β·t)²              near 0: u − β·u² + …
+```
+
+- The slope at 0 is 1, so small signals, the cutoff and the RESPONSE curve are the same, and 0 stays 0: silence stays silence.
+  At β = 0 the samples are those of the plain tanh.
+- *OTA:* H·tanh(v/H) becomes H·t/(1 + β·t) with t = tanh(v/H), at both integrators. It goes from −H/(1 − β) to H/(1 + β) and still
+  rises everywhere, so F' ≥ 1, the root is unique and the bracket is [s₁ − g·H/(1 − β), s₁ + g·H/(1 + β)]. The first guess and
+  Newton's derivative use the slope above.
+- *Clean:* s ← t/(1 + β'·t) with t = tanh(s), β' = β·2g/(1 + 2g). The states are squashed once per sample, however little
+  the cutoff moves them in it; without the factor β's push would be far too strong at low cutoffs and depend on the sample rate.
+- *DC* (`DcBlock` in `engine.rs`): a one-pole TPT high-pass at 3 Hz (`DC_BLOCK_HZ`) in the wet signal, at the host's rate, after
+  Low Cut, Tone and the oversampling down. It runs only while Asymmetry isn't 0 and fades in and out over 20 ms.
+
 ### A.4 Drive, noise, Mix, Output, protection
 
 Per frame at the host's rate (`Engine::process`):
@@ -1777,6 +1852,8 @@ out = mix + e·(BP − mix), e = t²(3 − 2t) (smoothstep), t moving linearly; 
 | The sequencer's Cutoff and Mode rows, to a new step | Smooth · the step, at least 1 ms (`sequencer::STEP_SECONDS`) | linear | host rate |
 | The same, at a stop, an edit or a change of Depth | 20 ms (`sequencer::SETTLE_SECONDS`) | linear | host rate |
 | Noise (its gain G), Noise Mode (f) | 20 ms (`noise::SMOOTHING_SECONDS`) | linear | host rate |
+| Asymmetry (β) | 20 ms | linear | filter rate |
+| The DC block in and out, as Asymmetry leaves or reaches 0 | 20 ms | smoothstep | host rate |
 | Mode | 1 ms (`MODE_SMOOTHING_SECONDS`) | linear | filter rate |
 | BP on/off | 20 ms (`FADE_SECONDS`) | smoothstep | filter rate |
 | Model Clean ↔ OTA | 20 ms (`FADE_SECONDS`) | smoothstep; states handed over, both run during the fade (at 1×: a restart at the new rate instead, A.5) | filter rate |
@@ -1803,7 +1880,7 @@ factors on them glide with it). Left and right share the cutoff glide and the mi
 
 ### A.8 Verification
 
-`cargo test` (272 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
+`cargo test` (286 tests, one of them drawing the manual's pictures only when asked to; `-- --nocapture` prints the measurements). Measured values from the
 current build.
 
 | Test | What | Required | Measured |
@@ -1916,7 +1993,16 @@ current build.
 | `ladder_at_its_worst_stays_in_hand` | Tone Res 1, Resonance 1, Drive +24 dB, Output +12 dB, Vintage 100 %, the envelope and the sequencer, Tone at random and a hot input: both models, 1×/2×/4× | finite, ≤ C; then under half as much every second, to exactly 0; no subnormal samples | passes |
 | `tones_controls_follow_its_model` | The window: the model's buttons, what is dimmed in each model and its tips, the curve | as 4 says | passes |
 | `a_wild_low_cut_and_tone_stay_finite` | Low Cut, Tone and everything else at random, a hot input | finite, ≤ C; then exactly 0 | passes |
-| state tests (`state.rs`) | Migration to v14 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10.0, 0.10.1 and 0.11.2 plugins (`tests/fixtures/`): Cutoff Fine 0; Fine off; Tone Model Clean, Tone Res 0, Bass Comp 0; `keytrack_note_only`; Low Cut 20 Hz; Tone 20 kHz, 12 dB; Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| state tests (`state.rs`) | Migration to v15 from fixtures saved by the real 0.1, 0.2, 0.3 (versions 3 and 4), 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10.0, 0.10.1, 0.11.2 and 0.11.3 plugins (`tests/fixtures/`): Asymmetry 0; Cutoff Fine 0; Fine off; Tone Model Clean, Tone Res 0, Bass Comp 0; `keytrack_note_only`; Low Cut 20 Hz; Tone 20 kHz, 12 dB; Glide Mode Always; Note Priority Last, Glide 0; Seq off and an empty pattern; a pattern saved and loaded; Vintage 0 %, the seed 1; Env Amount 0, Keytrack 0; Mix 100 %, Noise 0 %, Follow; OTA at 1× from version 3 becomes 2×, Clean keeps 1× | the expected parameters | passes |
+| `at_asymmetry_0_it_is_0_11_3_exactly` | Every setting at random with notes and a song, Asymmetry 0, vs 0.11.3's `Engine::process` | bit-identical | passes |
+| `the_asymmetric_curve_is_a_shifted_tanh`, `asymmetry_leaves_small_signals_alone` | The curve in A.3 vs the shifted tanh; a small signal with and without | the same | passes |
+| `newton_solves_the_asymmetric_ota_too`, `full_asymmetry_is_solved_in_the_engine` | Asymmetry 100 %, Resonance 1, Drive +24 dB, Character 1, 1×/2×/4× (OTA at 1× runs at 2×), the cutoff swept | \|F\| < 10⁻⁹ | ≤ 5.7·10⁻¹⁴, at most 4 steps |
+| `asymmetry_gives_even_harmonics` | A 440 Hz sine as in [Asymmetry](#asymmetry), both models | none at 0 %; the 2nd in place at 50 and 100 %, more with the level | passes |
+| `asymmetry_is_the_same_at_every_oversampling` | The 2nd harmonic for the fundamental's level at 1×/2×/4× | within 1.5 dB | OTA the same; Clean 1.15 dB |
+| `asymmetry_gives_no_dc` | Asymmetry 100 %, every Mode, BP, Low Cut from 20 Hz to 1 kHz, Tone's Ladder; vs without the block | < −80 dB under the RMS | ≤ −167 dB (−13 without) |
+| `asymmetry_doesnt_hold_the_filter_up` | Silence after a loud burst at Asymmetry 100 % | exactly 0 | passes |
+| `asymmetry_can_be_automated` | What is over 8 kHz while it jumps 0 ↔ 100 % | as without jumps | ≤ −124 dBFS (up to −82 without the glide) |
+| `the_filters_names_dont_run_together` | The names of the knobs in the FILTER panel, English and Swedish, the smallest window | ≥ 6 px between (at scale 1) | passes |
 | `at_cutoff_fine_0_it_is_0_11_2_exactly` | Every setting at random with notes and a song, Cutoff Fine 0, vs 0.11.2's `Engine::process` | bit-identical | passes |
 | `cutoff_fine_moves_the_cutoff_by_cents` | Noise with −100, −37.5, 25 and 100 cents, vs the Cutoff knob at that frequency | < 10⁻¹² | identical |
 | `cutoff_fine_comes_before_the_clamp` | Cutoff at 20 Hz and 20 kHz, with octaves past the ends; all at random | 20 Hz–20 kHz; finite, ≤ C | passes |
@@ -1946,7 +2032,7 @@ Noise, with and without notes), also with other seeds at Vintage 0 %. Against th
 version 7) all 19 fixtures sound the same, bit for bit: without notes and with them, with the host
 saying nothing of its transport and playing (`--play`). Against the 0.7 build (state version 8) the same is
 true of all 22, against the 0.8 build (state version 9) of all 25, against the 0.9 build (state version 10)
-of all 28, against the 0.10.0 build (state version 11) of all 31, against the 0.10.1 build (state version 12) of all 34, and against the 0.11.2 build (state version 13) of all 37.
+of all 28, against the 0.10.0 build (state version 11) of all 31, against the 0.10.1 build (state version 12) of all 34, against the 0.11.2 build (state version 13) of all 37, and against the 0.11.3 build (state version 14) of all 40.
 
 `tests/note_input.py` sends notes to the built plugin as a host does, as CLAP and as MIDI events: a
 note is heard from its very sample wherever it is in the block; blocks of 1, 37, 64, 480 and 512 give
@@ -1966,7 +2052,7 @@ samples; so it does with Swing, round the host's loop, and when automation split
 and Mode rows are heard from their step's very sample. A stopped host, and one without a transport, gives
 the sound of Seq off. And a pattern comes back as it was saved.
 
-`tests/value_text.py` sends the built plugin text for each of its 42 parameters, as a host does when a value is typed in the
+`tests/value_text.py` sends the built plugin text for each of its 43 parameters, as a host does when a value is typed in the
 host: å, emoji, nothing, spaces, 100 000 characters and more, 50 texts in all. None is taken as a value, none crashes it, and the
 saved state stays as it was; and what each parameter shows is read back.
 
@@ -1983,7 +2069,7 @@ and is saved.
 `tests/clipboard.py` copies and pastes settings with the buttons in real windows and the display's real clipboard. From an
 instance with every parameter set, they are pasted in a new one in the same host and in one in another process: the
 parameters and the state are the same, all three give the same sound bit for bit, and the host gets one gesture for each
-parameter that changed. Settings from seven older versions become what the same project becomes. With anything else in the clipboard
+parameter that changed. Settings from eight older versions become what the same project becomes. With anything else in the clipboard
 (nothing, other text, half of the settings, a value out of its range, a newer version, 5 MB, bytes that are no text, a picture)
 nothing is changed. The Rust tests add every length the text can be cut off at, wrong bytes at every place in it, and all
 the saved states in `tests/fixtures/`. A value goes to the host as a normalized 32-bit number: every value that a knob or a host
@@ -2161,7 +2247,7 @@ Character  = knob · (1 + V · 0.03 · h)
 - A new seed: for 20 ms each of d, c, r and h goes in a straight line from what it was to the new
   unit's.
 
-**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 14, "seed": n, "pattern": …, "sequencer_panel": false, "keytrack_note_only": false, "fine_drag": false}` (the pattern: A.11), n a
+**The seed** is saved in the plugin's own state, the JSON field `state`: `{"version": 15, "seed": n, "pattern": …, "sequencer_panel": false, "keytrack_note_only": false, "fine_drag": false}` (the pattern: A.11), n a
 whole number from 0 to 2³² − 1. It is no parameter. In the plugin it is an atomic, read by the audio
 thread once per block. A new instance and New unit take theirs from the system's random numbers (through
 the standard library's hash keys); a state without a seed (version 6 and before), or with one that can't
@@ -2231,7 +2317,7 @@ those of 0.6. While it plays, or isn't idle yet, `process` returns `KeepAlive`.
 Length is:
 
 ```
-{"version": 14, "seed": n,
+{"version": 15, "seed": n,
  "pattern": {"gate": [true, false, …], "cutoff": [0.0, 1.5, …], "mode": [null, 0.5, …]},
  "sequencer_panel": false, "keytrack_note_only": false, "fine_drag": false}
 ```

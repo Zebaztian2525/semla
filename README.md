@@ -18,6 +18,7 @@ oscilloscope of what it does in its window.
   - **Clean**: gentle, 12 or 24 dB per octave, without resonance and with a mild OTA saturation
   - **Ladder**: 24 dB per octave with a resonance of its own (Tone Res), after the transistor ladder in old synthesizers,
     with its loss of bass, or without it (Bass Comp)
+- Asymmetry: even harmonics from the filter's own saturation, in both models, from none to a clearly thicker sound
 - Mix (dry/wet), the dry signal delayed as the filtered one so the two stay in phase
 - Noise into the filter, following the input's level (Follow) or constant (Free): with a high
   resonance the filter sings by itself

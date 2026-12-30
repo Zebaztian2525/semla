@@ -2799,6 +2799,7 @@ fn wild_settings(rng: &mut Lcg, model: Model) -> Settings {
     use crate::envelope::{GlideMode, Priority, Trigger};
     Settings {
         cutoff_fine: 0.0,
+        asymmetry: 0.0,
         bp: rng.next() < 0.3,
         model: if rng.next() < 0.8 {
             model
@@ -3750,4 +3751,451 @@ fn cutoff_fine_doesnt_click() {
             "{model:?}: {glides} {steps}"
         );
     }
+}
+
+/// `Engine::process` as Semla 0.11.3 had it (commit 21e7213), word for word: no Asymmetry, no DC block.
+fn process_of_0_11_3(engine: &mut Engine, left: f64, right: f64) -> (f64, f64) {
+    let drive = engine.drive.advance();
+    let output = engine.output.advance();
+    let mix = engine.mix.advance();
+    let noise = engine.noise.next([left, right]);
+    if let Some(open) = engine.sequencer.advance() {
+        engine.modulator.gate(open);
+    }
+    engine.modulator.advance([left, right]);
+    if engine.vintage.advance() {
+        engine.set_channels();
+    }
+    let [left_offset, right_offset] = engine.vintage.offsets().map(|o| o.octaves);
+    let latency = engine.latency() as usize;
+    let times = engine.factor.times();
+    // The way into the filter: half the latency, in samples at the filter's rate.
+    let way_in = latency * times / 2;
+    let mut high = [[0.0; 4]; 2];
+    let mut dry = [0.0; 2];
+    for (ch, x) in [left, right].into_iter().enumerate() {
+        dry[ch] = engine.dry[ch].next(x, latency);
+        let mut filtered = x * drive;
+        if let Some(noise) = noise {
+            filtered += noise[ch];
+        }
+        engine.oversamplers[ch].up(engine.factor, filtered, &mut high[ch]);
+    }
+    // (Sample by sample across both channels: the cutoff's glide is shared.)
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..times {
+        // (The envelope's are the sound's, so they wait for it; the drift is too slow to matter.)
+        let back = way_in - i.min(way_in);
+        let rows = engine.sequencer.before(back, times);
+        let octaves = engine.modulator.octaves_before(back, times) + rows.octaves;
+        let fine = engine.fine.advance();
+        let octaves = [octaves + left_offset + fine, octaves + right_offset + fine];
+        if engine.cutoff.is_moving() || octaves != engine.octaves {
+            engine.octaves = octaves;
+            let hz = engine.cutoff.advance();
+            for (channel, octaves) in engine.channels.iter_mut().zip(octaves) {
+                channel.set_cutoff(modulated_cutoff(hz, octaves));
+            }
+        }
+        let outputs = engine.mixer.advance_with(&rows);
+        for (ch, channel) in engine.channels.iter_mut().enumerate() {
+            high[ch][i] = channel.process(high[ch][i], &outputs);
+        }
+        if !engine.low_cut.is_open() {
+            [high[0][i], high[1][i]] = engine.low_cut.process([high[0][i], high[1][i]]);
+        }
+        if !engine.tone.is_open() {
+            [high[0][i], high[1][i]] = engine.tone.process([high[0][i], high[1][i]], drive);
+        }
+    }
+    let gain = output / drive;
+    let mut out = [0.0; 2];
+    for (ch, y) in out.iter_mut().enumerate() {
+        // (Output is in both terms, which is the same as after the sum: so that at Mix 1 this is
+        // the wet signal alone, and at Mix 0 the dry one, to the last bit.)
+        let wet = engine.oversamplers[ch].down(engine.factor, &high[ch]) * gain;
+        *y = protect(if mix == 1.0 {
+            wet
+        } else if mix == 0.0 {
+            dry[ch] * output
+        } else {
+            (1.0 - mix) * (dry[ch] * output) + mix * wet
+        });
+    }
+    (out[0], out[1])
+}
+
+/// Asymmetry at 0: 0.11.3's samples, bit for bit, whatever the other settings are, Cutoff Fine too.
+#[test]
+fn at_asymmetry_0_it_is_0_11_3_exactly() {
+    for (model, factor) in models_and_factors() {
+        let mut rng = Lcg(127);
+        let mut settings = wild_settings(&mut rng, model);
+        let mut new = Engine::new(FS, factor, settings);
+        let mut old = new.clone();
+        let mut beats = 0.0;
+        for block in 0..600 {
+            if block % 8 == 0 {
+                settings = wild_settings(&mut rng, model);
+                settings.cutoff_fine = 200.0 * rng.next() - 100.0;
+            }
+            let transport = (block % 50 < 40).then_some(crate::sequencer::Transport {
+                beats,
+                tempo: 140.0,
+                loop_range: None,
+            });
+            beats += 64.0 * 140.0 / 60.0 / FS;
+            let (note, velocity) = ((128.0 * rng.next()) as u8, rng.next());
+            for engine in [&mut new, &mut old] {
+                engine.set(settings);
+                engine.transport(transport);
+                if block % 3 == 0 {
+                    engine.note_on(0, note, velocity);
+                } else if block % 10 == 0 {
+                    engine.all_notes_off();
+                }
+            }
+            for _ in 0..64 {
+                let (l, r) = (rng.next() - 0.5, rng.next() - 0.5);
+                let (a, b) = (process_of_0_11_3(&mut old, l, r), new.process(l, r));
+                assert_eq!(
+                    (a.0.to_bits(), a.1.to_bits()),
+                    (b.0.to_bits(), b.1.to_bits()),
+                    "{model:?} {factor:?} block {block}"
+                );
+            }
+        }
+    }
+}
+
+/// A sine at 440 Hz, the cutoff, at the input level that puts the fundamental at `out_db`: the harmonics from the
+/// fundamental on and the DC, relative to the fundamental, in dB; and that input level.
+fn harmonics_at(settings: Settings, factor: Factor, out_db: f64) -> ([f64; 4], f64, f64) {
+    let run = |level: f64| {
+        let mut engine = Engine::new(FS, factor, settings);
+        let (settle, n) = (FS as usize * 3 / 5, FS as usize / 10);
+        let mut sums = [[0.0; 2]; 5];
+        for i in 0..settle + n {
+            let w = 2.0 * PI * 440.0 * i as f64 / FS;
+            let y = engine.process(10f64.powf(level / 20.0) * w.sin(), 0.0).0;
+            if i >= settle {
+                for (k, [re, im]) in sums.iter_mut().enumerate() {
+                    *re += y * (k as f64 * w).cos();
+                    *im += y * (k as f64 * w).sin();
+                }
+            }
+        }
+        sums.map(|[re, im]| 2.0 * re.hypot(im) / n as f64)
+    };
+    let (mut low, mut high) = (-72.0, 0.0);
+    for _ in 0..8 {
+        let middle = 0.5 * (low + high);
+        if db(run(middle)[1]) > out_db {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    let h = run(low);
+    let relative = |k: usize| db(h[k] / h[1]);
+    ([1, 2, 3, 4].map(relative), relative(0) - db(2.0), low)
+}
+
+/// Even harmonics, in both models: none at 0; at 50 % the second is about 50 dB under a fundamental of −14 dBFS at
+/// much resonance (what was asked for); it grows with the level, the resonance and Asymmetry. No DC.
+#[test]
+fn asymmetry_gives_even_harmonics() {
+    let settings = |model, asymmetry, resonance| Settings {
+        cutoff: 440.0,
+        model,
+        asymmetry,
+        resonance,
+        ..Settings::default()
+    };
+    std::thread::scope(|scope| {
+        for model in [Model::Ota, Model::Clean] {
+            scope.spawn(move || {
+                let at = |asymmetry, resonance, level| {
+                    let (h, dc, input) =
+                        harmonics_at(settings(model, asymmetry, resonance), Factor::X2, level);
+                    eprintln!(
+                        "{model:?}, Asymmetry {:.0} %, Resonance {resonance}, out {level} dBFS (in {input:.1}): \
+                         2nd {:.1}, 3rd {:.1}, 4th {:.1} dB, DC {dc:.0} dB",
+                        100.0 * asymmetry, h[1], h[2], h[3]
+                    );
+                    assert!(dc < -80.0, "{model:?}: DC {dc}");
+                    h[1]
+                };
+                // (At R = 0.005 the filter is still settling a little.)
+                assert!(at(0.0, 0.81, -14.0) < -80.0 && at(0.0, 1.0, -14.0) < -80.0);
+                for resonance in [0.81, 1.0] {
+                    let middle = at(0.5, resonance, -14.0);
+                    assert!((middle + 50.0).abs() < 2.0, "{middle}");
+                    assert!((at(1.0, resonance, -14.0) - middle - 6.0).abs() < 1.0);
+                    // (The clean model's is up against its own saturation at −14 dBFS.)
+                    let quiet = at(0.5, resonance, -26.0);
+                    assert!(quiet < middle - if model == Model::Ota { 10.0 } else { 4.0 });
+                }
+                assert!(at(0.5, 0.0, -14.0) < at(0.5, 1.0, -14.0) - 3.0);
+            });
+        }
+    });
+}
+
+/// It is the same at every oversampling, within 1.5 dB (the clean model saturates its states once per sample, so this is not
+/// a matter of course), and adds little aliasing.
+#[test]
+fn asymmetry_is_the_same_at_every_oversampling() {
+    for model in [Model::Ota, Model::Clean] {
+        let seconds = Factor::ALL.map(|factor| {
+            let settings = Settings {
+                cutoff: 440.0,
+                model,
+                asymmetry: 1.0,
+                resonance: 0.81,
+                ..Settings::default()
+            };
+            let y = crate::analysis::sine_through_engine(settings, factor, FS, 440.0, 0.06);
+            let h = crate::analysis::harmonics(&y, FS, 440.0);
+            // (Relative to the fundamental's square: the clean model holds that down a little more the higher
+            // the rate, with or without asymmetry.)
+            db(h[1] / (h[0] * h[0]))
+        });
+        eprintln!(
+            "{model:?}: the 2nd at 1×, 2×, 4×, for the fundamental squared: {seconds:.2?} dB"
+        );
+        for second in seconds {
+            assert!((second - seconds[0]).abs() < 1.5, "{model:?} {seconds:?}");
+        }
+        let [without, with] = [0.0, 1.0].map(|asymmetry| {
+            let settings = Settings {
+                cutoff: 5000.0,
+                model,
+                asymmetry,
+                resonance: 0.9,
+                drive_db: 12.0,
+                ..Settings::default()
+            };
+            aliasing_db(settings, Factor::X2, FS, 4999.0, 0.25)
+        });
+        eprintln!("{model:?}: aliasing {without:.1} dB, with Asymmetry 100 % {with:.1} dB");
+        assert!(with < without.max(-90.0) + 6.0);
+    }
+}
+
+/// The whole engine at full Asymmetry, Resonance and Drive, the lowest Character and Vintage 100 %, at each
+/// oversampling, the cutoff swept over its range: every sample's equation is solved.
+#[test]
+fn full_asymmetry_is_solved_in_the_engine() {
+    for factor in Factor::ALL {
+        let mut settings = Settings {
+            resonance: 1.0,
+            drive_db: 24.0,
+            character: 1.0,
+            asymmetry: 1.0,
+            vintage: 1.0,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(FS, factor, settings);
+        let (mut residual, mut steps) = (0.0_f64, 0);
+        for i in 0..3 * FS as usize / 2 {
+            if i % 64 == 0 {
+                settings.cutoff = 20.0 * 1000.0_f64.powf(0.5 - 0.5 * (i as f64 / 5000.0).cos());
+                engine.set(settings);
+            }
+            let x = (2.0 * PI * 110.0 * i as f64 / FS).sin();
+            engine.process(x, -x);
+            for channel in &engine.channels {
+                residual = residual.max(channel.ota.residual);
+                steps = steps.max(channel.ota.iterations);
+            }
+        }
+        eprintln!("{factor:?}: largest |F| {residual:.1e}, at most {steps} steps");
+        assert!(residual < 1e-9, "{factor:?}: {residual}");
+    }
+}
+
+/// No DC comes out, in any Mode, with BP, with Tone's Ladder after it and wherever Low Cut is, though the filter makes some. (Not at
+/// the highest resonance with a hot signal: that wanders slowly by itself, without asymmetry too, and what
+/// a second of it adds up to is not DC.)
+#[test]
+fn asymmetry_gives_no_dc() {
+    std::thread::scope(|scope| {
+        for (model, factor) in models_and_factors() {
+            scope.spawn(move || {
+                let (mut worst, mut made) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+                for (mode, bp, ladder, low_cut) in [
+                    (0.0, false, false, low_cut::OPEN),
+                    (0.5, false, false, low_cut::OPEN),
+                    (1.0, false, false, low_cut::OPEN),
+                    (0.0, true, false, low_cut::OPEN),
+                    (0.0, false, true, low_cut::OPEN),
+                    (0.0, false, false, 21.0),
+                    (0.0, false, false, 1000.0),
+                    (1.0, false, true, 200.0),
+                ] {
+                    let settings = Settings {
+                        cutoff: 440.0,
+                        mode,
+                        bp,
+                        low_cut,
+                        model,
+                        resonance: 0.8,
+                        drive_db: 12.0,
+                        asymmetry: 1.0,
+                        tone: if ladder { 2000.0 } else { tone::OPEN },
+                        tone_model: if ladder { ToneModel::Ladder } else { ToneModel::Clean },
+                        tone_res: 0.5,
+                        ..Settings::default()
+                    };
+                    let dc = |blocked: bool| {
+                        let mut engine = Engine::new(FS, factor, settings);
+                        let (mut sum, mut square) = (0.0, 0.0);
+                        let n = FS as usize / 10;
+                        for i in 0..10 * n {
+                            if !blocked {
+                                engine.dc_block.gain = 0.0;
+                            }
+                            let x = 0.2 * (2.0 * PI * 440.0 * i as f64 / FS).sin();
+                            let y = engine.process(x, x).0;
+                            if i >= 9 * n {
+                                sum += y;
+                                square += y * y;
+                            }
+                        }
+                        db(sum.abs() / n as f64 / (square / n as f64).sqrt())
+                    };
+                    worst = worst.max(dc(true));
+                    if low_cut == low_cut::OPEN {
+                        made = made.max(dc(false));
+                    }
+                }
+                eprintln!("{model:?} {factor:?}: DC at most {worst:.0} dB under the RMS, {made:.0} without the block");
+                assert!(worst < -80.0 && made > -50.0, "{model:?} {factor:?}: {worst} {made}");
+            });
+        }
+    });
+}
+
+/// No DC of its own: after a loud burst at full Asymmetry and Resonance, silence goes to exactly 0, also at the
+/// lowest cutoffs, where an asymmetric saturation of the clean model's states could hold it up.
+#[test]
+fn asymmetry_doesnt_hold_the_filter_up() {
+    std::thread::scope(|scope| {
+        for (model, factor) in models_and_factors() {
+            for (cutoff, resonance) in [
+                (20.0, 0.0),
+                (20.0, 0.8),
+                (110.0, 0.95),
+                (1000.0, 1.0),
+                (20_000.0, 1.0),
+            ] {
+                scope.spawn(move || {
+                    let mut settings = Settings {
+                        cutoff,
+                        resonance,
+                        model,
+                        drive_db: 24.0,
+                        asymmetry: 1.0,
+                        ..Settings::default()
+                    };
+                    for sign in [1.0, -1.0] {
+                        let mut engine = Engine::new(FS, factor, settings);
+                        for i in 0..FS as usize / 2 {
+                            // (A half with DC, to push it as far aside as it goes.)
+                            let x = sign * (0.5 + (2.0 * PI * cutoff * i as f64 / FS).sin());
+                            engine.process(x, x);
+                        }
+                        // (100 frames in a row at 0: more than all the delays.)
+                        let mut silent = 0;
+                        for _ in 0..12 * FS as usize {
+                            let out = engine.process(0.0, 0.0);
+                            silent = if out == (0.0, 0.0) { silent + 1 } else { 0 };
+                            if silent == 100 {
+                                break;
+                            }
+                        }
+                        assert_eq!(silent, 100, "{model:?} {factor:?} {cutoff} {resonance}");
+                        settings.drive_db = 0.0;
+                    }
+                });
+            }
+        }
+    });
+}
+
+/// Turned on, off and about in the middle of a sound, with the other settings at random: finite and held; and it
+/// doesn't click: over 8 kHz far under what a jump without the glide gives, and quiet.
+#[test]
+fn asymmetry_can_be_automated() {
+    std::thread::scope(|scope| {
+        for (model, factor) in models_and_factors() {
+            scope.spawn(move || {
+                let mut rng = Lcg(41);
+                let mut engine = Engine::new(FS, factor, Settings::default());
+                for block in 0..3000 {
+                    if block % 6 == 0 {
+                        engine.set(Settings {
+                            asymmetry: (2.0 * rng.next() - 0.5).clamp(0.0, 1.0),
+                            ..wild_settings(&mut rng, model)
+                        });
+                        engine.note_on(0, (128.0 * rng.next()) as u8, rng.next());
+                    }
+                    if block % 100 == 0 {
+                        engine.set_factor(Factor::ALL[(3.0 * rng.next()) as usize]);
+                    }
+                    for _ in 0..64 {
+                        let (l, r) = engine.process(2.0 * rng.next() - 1.0, 2.0 * rng.next() - 1.0);
+                        assert!(l.abs() <= CEILING && r.abs() <= CEILING, "{model:?} {l} {r}");
+                    }
+                }
+                let highs = |jumps: bool, steps: bool| {
+                    let mut settings = Settings {
+                        cutoff: 400.0,
+                        resonance: 0.8,
+                        model,
+                        asymmetry: 1.0,
+                        ..Settings::default()
+                    };
+                    let mut engine = Engine::new(FS, factor, settings);
+                    let mut filters = [(); 2].map(|_| {
+                        let mut filter = crate::filter::Svf::new(FS);
+                        filter.set_cutoff(8000.0);
+                        filter.set_type(FilterType::Highpass);
+                        filter.reset();
+                        filter
+                    });
+                    let mut largest = 0.0_f64;
+                    for i in 0..48_000 {
+                        if jumps && i % 2237 == 0 {
+                            settings.asymmetry = 1.0 - settings.asymmetry;
+                            engine.set(settings);
+                            if steps {
+                                let beta = asymmetry_of(&settings);
+                                engine.asymmetry.jump(beta);
+                                for channel in &mut engine.channels {
+                                    channel.set_asymmetry(beta);
+                                }
+                            }
+                        }
+                        let x = 0.25 * (2.0 * PI * 110.0 * i as f64 / FS).sin();
+                        let mut y = engine.process(x, x).0;
+                        for filter in &mut filters {
+                            y = filter.process(y);
+                        }
+                        if i > 6000 {
+                            largest = largest.max(y.abs());
+                        }
+                    }
+                    db(largest)
+                };
+                let (still, glides, steps) = (highs(false, false), highs(true, false), highs(true, true));
+                eprintln!(
+                    "{model:?} {factor:?}: over 8 kHz {glides:.1} dBFS while it jumps 0 ↔ 100 %, {steps:.1} without \
+                     the glide, {still:.1} at 100 %"
+                );
+                assert!(glides < -80.0 && glides <= steps.max(still + 6.0));
+            });
+        }
+    });
 }

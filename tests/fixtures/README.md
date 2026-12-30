@@ -92,5 +92,9 @@ Ladder with Tone Res and Bass Comp, the sequencer panel unfolded), clean-1x-seq 
 bp-audio-noise-4x (BP, the trigger Audio, noise, Ladder at 4x). They keep it all and get `fine_drag` false and
 Cutoff Fine 0, and must sound as they did, also with `--notes` and `--play` (with `OLD` a build of cc71a93).
 
+`state-version14-*.json` were saved by Semla 0.11.3 itself (state version 14, commit 21e7213, v0.11.3): the three of version 13
+with Cutoff Fine at 25, -37.5 and 100 cents, ota-ladder also at full Resonance and Drive 12 dB, and `fine_drag` true in two. They keep it
+all and get Asymmetry 0, and must sound as they did, also with `--notes` and `--play` (with `OLD` a build of 21e7213).
+
 Before the format changes again, save a project in Bitwig with the released version and keep its
 state here as well.

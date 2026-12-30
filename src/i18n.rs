@@ -188,6 +188,7 @@ pub struct Text {
     pub response_tip: &'static str,
     pub drive_tip: &'static str,
     pub character_tip: &'static str,
+    pub asymmetry_tip: &'static str,
     pub output_tip: &'static str,
     pub mix_tip: &'static str,
     pub vintage_tip: &'static str,
@@ -345,6 +346,9 @@ pub static EN: Text = Text {
                    show: listen, or look at the scope.",
     drive_tip: "Level into the filter, 0 to +24 dB, taken off again after it: more Drive, more \
                 saturation, not more volume. Double-click: 0 dB.",
+    asymmetry_tip: "Even harmonics: the filter's saturation bends one half of the wave a little more than the other, in \
+                    both models. They grow with the level in the filter, so with Drive, the input and Resonance, most \
+                    in OTA; quiet sounds aren't changed. About 50 %: warmth, 100 %: clearly thicker. 0 %: none. Double-click: 0 %.",
     character_tip: "How soon the OTA model saturates, 1 to 3. Lower: sooner and more, the \
                     resonance held down sooner; higher: cleaner and more resonant. Only OTA. \
                     Double-click: 2.",
@@ -561,6 +565,9 @@ pub static SV: Text = Text {
                    skopet.",
     drive_tip: "Nivån in i filtret, 0 till +24 dB, som tas bort igen efter det: mer Drive ger mer \
                 mättning, inte högre volym. Dubbelklick: 0 dB.",
+    asymmetry_tip: "Jämna övertoner: filtrets mättnad böjer ena halvan av vågen lite mer än den andra, i båda \
+                    modellerna. De växer med nivån i filtret, alltså med Drive, insignalen och Resonance, mest \
+                    i OTA; svaga ljud ändras inte. Cirka 50 %: värme, 100 %: tydligt tjockare. 0 %: inga. Dubbelklick: 0 %.",
     character_tip: "Hur tidigt OTA-modellen mättas, 1 till 3. Lägre: tidigare och mer, \
                     resonansen hålls nere tidigare; högre: renare och mer resonant. Bara OTA. \
                     Dubbelklick: 2.",

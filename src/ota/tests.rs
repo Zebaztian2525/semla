@@ -166,3 +166,104 @@ fn a_low_level_takes_one_or_two_steps() {
         assert!((a - b).abs() < 1e-9, "{}", (a - b).abs());
     }
 }
+
+/// The asymmetric OTA is tanh about a point b beside the middle, less its value there, over its slope there;
+/// so 0 at 0, the slope 1 there, and rising everywhere. (Seen from outside: one sample with no states and the
+/// damping and g known.)
+#[test]
+fn the_asymmetric_curve_is_a_shifted_tanh() {
+    for beta in [0.0, 0.05, 0.2, 0.5] {
+        let b = f64::atanh(beta);
+        let mut last = f64::NEG_INFINITY;
+        for i in -400..=400 {
+            let v = i as f64 / 40.0;
+            let shifted = ((v + b).tanh() - b.tanh()) * b.cosh().powi(2);
+            let curve = v.tanh() / (1.0 + beta * v.tanh());
+            assert!((shifted - curve).abs() < 1e-12, "{beta} {v}");
+            assert!(curve >= last);
+            last = curve;
+        }
+    }
+}
+
+/// With asymmetry, at a low level: still the clean model's response, within 0.1 dB, in both models.
+#[test]
+fn asymmetry_leaves_small_signals_alone() {
+    for cutoff in [100.0, 1000.0, 15_000.0] {
+        for resonance in [0.0, 0.8, 0.98] {
+            let make = |beta| {
+                let (mut ota, mut clean) = (OtaSvf::new(FS), Svf::new(FS));
+                ota.set_cutoff(cutoff);
+                ota.set_resonance(resonance);
+                ota.set_asymmetry(beta);
+                clean.set_cutoff(cutoff);
+                clean.set_resonance(resonance);
+                clean.set_asymmetry(beta);
+                (ota, clean)
+            };
+            let ((mut ota, mut clean), (mut ota_0, mut clean_0)) = (make(0.2), make(0.0));
+            let (mut worst, mut peak) = (0.0_f64, 0.0_f64);
+            for i in 0..20_000 {
+                let x = if i == 0 { 1e-6 } else { 0.0 };
+                let want = [ota_0.taps(x), clean_0.taps(x)];
+                for (got, want) in [ota.taps(x), clean.taps(x)].into_iter().zip(want) {
+                    for (got, want) in got.into_iter().zip(want) {
+                        worst = worst.max((got - want).abs());
+                        peak = peak.max(want.abs());
+                    }
+                }
+            }
+            assert!(worst < 1e-5 * peak, "{cutoff} {resonance}: {worst} {peak}");
+        }
+    }
+}
+
+/// The Newton solve at the most asymmetry the plugin has, the least damping (Vintage's 2 % less too), the
+/// lowest Character, and +24 dB: solved in at most 4 steps where it is without asymmetry.
+#[test]
+fn newton_solves_the_asymmetric_ota_too() {
+    for beta in [0.0, crate::engine::MAX_ASYMMETRY, 0.5] {
+        for (rate, top, required) in [
+            (44_100.0, 10_000.0, true),
+            (88_200.0, 20_000.0, true),
+            (176_400.0, 20_000.0, true),
+            (44_100.0, 20_000.0, false),
+        ] {
+            let (mut worst, mut fours) = (0.0_f64, 0);
+            let mut svf = OtaSvf::new(rate);
+            svf.set_resonance(1.0);
+            svf.scale_damping(0.98);
+            svf.set_asymmetry(beta);
+            let mut seed = 3u64;
+            let mut random = || {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (seed >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let n = 2 * rate as usize;
+            for i in 0..n {
+                if i % 256 == 0 {
+                    svf.set_cutoff(20.0 * (top / 20.0_f64).powf(random()));
+                }
+                // A sweep, and in the second half noise.
+                let hz = 20.0 * 1000.0_f64.powf(i as f64 / n as f64);
+                let x = if i < n / 2 {
+                    16.0 * (2.0 * PI * hz * i as f64 / rate).sin()
+                } else {
+                    32.0 * (random() - 0.5)
+                };
+                assert!(svf.process(x).is_finite());
+                fours += (svf.iterations == MAX_ITERATIONS) as usize;
+                worst = worst.max(svf.residual);
+            }
+            eprintln!(
+                "β {beta}, {rate} Hz, cutoff up to {top} Hz: {fours} of {n} samples took all 4 steps, \
+                 largest |F| {worst:.1e}"
+            );
+            if required {
+                assert!(worst < 1e-9, "β {beta}, {rate}: {worst}");
+            }
+        }
+    }
+}

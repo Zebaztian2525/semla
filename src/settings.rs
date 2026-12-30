@@ -2,8 +2,8 @@
 //! instance, or in another program that runs Semla.
 //!
 //! ```text
-//! SEMLA-SETTINGS state-version 14
-//! {"version":"0.11.3","params":{"bass_comp":{"f32":0.0},…},"fields":{"state":"…"}}
+//! SEMLA-SETTINGS state-version 15
+//! {"version":"0.12.0","params":{"bass_comp":{"f32":0.0},…},"fields":{"state":"…"}}
 //! ```
 //!
 //! The first line says what it is and the version of the saved format ([`STATE_VERSION`]); the rest is

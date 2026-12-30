@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 – 2026-12-30
+
+- Asymmetry, a new parameter: the filter's saturation bends one half of the wave a little more than the other, in both models, and gives
+  even harmonics (the 2nd, 4th and so on) beside the odd ones. They grow with Asymmetry and with the level in the filter, most in OTA.
+  Automatable; it glides over 20 ms. A high-pass at 3 Hz keeps the output free of DC, only while Asymmetry is over 0 %.
+- At Asymmetry 0 %, the default, the sound is the same as 0.11.3's, bit for bit.
+- The names of the knobs in the FILTER panel no longer run together ("Character" and "Asymmetry", "Tone Res" and "Bass Comp"). The window's
+  size is the same.
+- State version 15: older projects, presets and copied settings open with Asymmetry at 0.
+
 ## 0.11.3 – 2026-12-24
 
 - Cutoff Fine, a new parameter: ±100 cents on the cutoff, for tuning it exactly. It adds to the envelope, Keytrack, the

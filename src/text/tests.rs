@@ -83,7 +83,7 @@ fn all() -> (Box<SemlaParams>, Vec<(String, ParamPtr)>) {
 #[test]
 fn nonsense_is_no_value_for_any_parameter() {
     let (_params, all) = all();
-    assert_eq!(all.len(), 42);
+    assert_eq!(all.len(), 43);
     for (id, param) in all {
         for text in nonsense() {
             // SAFETY: the parameters live to the end of the test.

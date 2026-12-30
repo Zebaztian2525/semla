@@ -74,7 +74,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// - 14 (Semla 0.11.3): the field `fine_drag`, whether the window's Fine under Cutoff is on (true or false);
 ///   an older project's is off. The parameter Cutoff Fine is new; in an older project it is 0, where it does
 ///   nothing ([`migrate_plugin_state`]).
-pub const STATE_VERSION: u32 = 14;
+/// - 15 (Semla 0.12.0): the same fields. The parameter Asymmetry is new; in an older project it is 0, where
+///   it does nothing ([`migrate_plugin_state`]).
+pub const STATE_VERSION: u32 = 15;
 
 /// The version a saved state field has (1 if it has none, or can't be read as one).
 pub(crate) fn saved_version(field: &str) -> u32 {
@@ -125,6 +127,7 @@ pub(crate) fn saved_version(field: &str) -> u32 {
 ///   0.10's samples (`engine` tests).
 ///
 /// - Version 13 → 14: Cutoff Fine 0, with which the engine gives exactly 0.11.2's samples (`engine` tests).
+/// - Version 14 → 15: Asymmetry 0, with which the engine gives exactly 0.11.3's samples (`engine` tests).
 ///
 /// A state without a `state` field is left as it is (no version of Semla saved one).
 pub fn migrate_plugin_state(state: &mut PluginState) {
@@ -270,6 +273,12 @@ pub fn migrate_plugin_state(state: &mut PluginState) {
         state
             .params
             .entry("cutoff_fine".into())
+            .or_insert(ParamValue::F32(0.0));
+    }
+    if version < 15 {
+        state
+            .params
+            .entry("asymmetry".into())
             .or_insert(ParamValue::F32(0.0));
     }
 }
@@ -640,7 +649,7 @@ mod tests {
         }
         for old in [
             r#"{"version":13,"seed":5}"#,
-            r#"{"version":14,"seed":5,"fine_drag":"x"}"#,
+            r#"{"version":15,"seed":5,"fine_drag":"x"}"#,
         ] {
             let state = load(old);
             assert!(!state.fine_drag && state.seed == 5);
@@ -654,7 +663,7 @@ mod tests {
         let (gate, cutoff, mode) = (steps("false"), steps("0.0"), steps("null"));
         let pattern = format!(r#"{{"gate":{gate},"cutoff":{cutoff},"mode":{mode}}}"#);
         let want = format!(
-            r#"{{"version":14,"seed":1,"pattern":{pattern},"sequencer_panel":false,"keytrack_note_only":true,"fine_drag":false}}"#
+            r#"{{"version":15,"seed":1,"pattern":{pattern},"sequencer_panel":false,"keytrack_note_only":true,"fine_drag":false}}"#
         );
         assert_eq!(json, want);
         assert_eq!(load(&json), State::default());
@@ -793,6 +802,15 @@ mod tests {
         11
     );
     fixture_test!(version_11_note_at_4x_is_kept, "version11-note-tone-4x", 11);
+
+    // Semla 0.11.3 (version 14): everything kept, Cutoff Fine and the switch Fine too; Asymmetry is 0.
+    fixture_test!(version_14_ladder_is_kept, "version14-ota-ladder", 14);
+    fixture_test!(version_14_clean_is_kept, "version14-clean-1x-seq", 14);
+    fixture_test!(
+        version_14_bp_at_4x_is_kept,
+        "version14-bp-audio-noise-4x",
+        14
+    );
 
     // Semla 0.10.1 (version 12): everything kept, `keytrack_note_only` too, and Tone is Clean.
     fixture_test!(version_12_ota_keeps_its_tone, "version12-ota-tone-24", 12);
@@ -935,7 +953,7 @@ mod tests {
             "character":{"f32":2.5},"oversampling":{"string":"1x"},"mix":{"f32":0.5},
             "env_amount":{"f32":3.0},"vintage":{"f32":0.5},"seq_on":{"bool":true},
             "glide_mode":{"string":"legato"},"tone":{"f32":3.5},
-            "tone_model":{"string":"ladder"}},"fields":{"state":"{\"version\":14,\"seed\":99}"}}"#;
+            "tone_model":{"string":"ladder"}},"fields":{"state":"{\"version\":15,\"seed\":99}"}}"#;
         let mut saved = fixture(json);
         migrate_plugin_state(&mut saved);
         let params = serde_json::to_value(&saved.params).unwrap();

@@ -26,6 +26,10 @@
 //! - **Vintage** ([`crate::vintage`]): each channel's slow drift and fixed tolerances: octaves on the
 //!   cutoff, with the envelope's and before the clamp, and factors on the damping R and Character.
 //!   At 0 nothing is changed.
+//! - **Asymmetry** (0–1): how much more the filter's saturation bends one half of the wave than the other, in
+//!   both models (the forms: [`crate::ota`], [`crate::filter`]): even harmonics, that grow with the level in
+//!   the filter. It glides over 20 ms on the filter's clock. What it makes of DC a [`DcBlock`] takes away from the wet
+//!   signal, after Tone, only while it is on. At 0 nothing is changed.
 //! - **The sequencer** ([`crate::sequencer`]): its Gate row starts the envelope (with that trigger),
 //!   its Cutoff row adds octaves with the envelope's, its Mode row replaces the Mode knob; delayed
 //!   as the envelope is. Off, or with the host stopped, nothing is changed.
@@ -48,14 +52,14 @@
 
 use crate::envelope::{self, Modulator};
 use crate::filter::{
-    mode_weights, Cutoff, FilterType, Svf, CUTOFF_SMOOTHING_SECONDS, FADE_SECONDS,
+    mode_weights, Cutoff, FilterType, Svf, CUTOFF_SMOOTHING_SECONDS, DENORMAL, FADE_SECONDS,
 };
 use crate::low_cut::{self, LowCut};
 use crate::noise::{Noise, NoiseMode};
 use crate::ota::OtaSvf;
 use crate::oversampling::{Factor, Oversampler};
 use crate::sequencer::{self, Rows, Sequencer, Transport};
-use crate::tone::{self, Slope, Tone, ToneModel};
+use crate::tone::{self, Fade, Slope, Tone, ToneModel};
 use crate::vintage::{self, Offsets, Vintage};
 
 /// The ranges of Drive and Output, in dB.
@@ -71,6 +75,12 @@ pub const MAX_CUTOFF: f64 = 20_000.0;
 
 /// Cutoff Fine goes this many cents up and down.
 pub const MAX_FINE_CENTS: f64 = 100.0;
+
+/// The saturation's asymmetry β at Asymmetry 1. Chosen so that the middle, 0.1, gives a second harmonic of
+/// about −49 dB under a fundamental of −14 dBFS at the cutoff, with much resonance, in both models (Character 2).
+pub const MAX_ASYMMETRY: f64 = 0.2;
+/// The DC block's corner (−3 dB) in Hz: −0.1 dB at 20 Hz.
+pub const DC_BLOCK_HZ: f64 = 3.0;
 
 /// The protection: untouched up to [`KNEE`] (+6.0 dBFS), never above [`CEILING`] (+9.0 dBFS).
 pub const KNEE: f64 = 1.995_262_314_968_879_5;
@@ -108,6 +118,8 @@ pub struct Settings {
     /// The OTA model's linear range (the plugin's Character, 1–3; see `ota::HEADROOM`). Not used
     /// by the clean model.
     pub character: f64,
+    /// The Asymmetry knob, 0–1 ([`MAX_ASYMMETRY`]).
+    pub asymmetry: f64,
     /// The Mix knob, 0 (dry) to 1 (wet).
     pub mix: f64,
     /// The Noise knob, 0–1 (see [`crate::noise::gain`]), and whether it follows the input.
@@ -142,6 +154,7 @@ impl Default for Settings {
             drive_db: 0.0,
             output_db: 0.0,
             character: DEFAULT_CHARACTER,
+            asymmetry: 0.0,
             mix: 1.0,
             noise: 0.0,
             noise_mode: NoiseMode::Follow,
@@ -277,6 +290,7 @@ impl Channel {
             fade_step: 1.0 / (FADE_SECONDS * rate),
         };
         channel.set_cutoff(settings.cutoff);
+        channel.set_asymmetry(asymmetry_of(settings));
         channel.set(settings, offsets);
         // The type from the start, no fade.
         channel.clean.reset();
@@ -287,6 +301,12 @@ impl Channel {
     fn set_cutoff(&mut self, hz: f64) {
         self.clean.set_cutoff(hz);
         self.ota.set_cutoff(hz);
+    }
+
+    /// The saturation's asymmetry β.
+    fn set_asymmetry(&mut self, beta: f64) {
+        self.clean.set_asymmetry(beta);
+        self.ota.set_asymmetry(beta);
     }
 
     /// The settings, with this channel's `offsets` on the damping and Character (the cutoff's octaves
@@ -579,6 +599,57 @@ fn fine_glide(rate: f64, octaves: f64) -> Ramp {
     Ramp::new((CUTOFF_SMOOTHING_SECONDS * rate).round() as u32, octaves)
 }
 
+/// The saturation's asymmetry β that `settings` ask for.
+fn asymmetry_of(settings: &Settings) -> f64 {
+    MAX_ASYMMETRY * settings.asymmetry.clamp(0.0, 1.0)
+}
+
+/// The glide of the asymmetry β for a filter that runs at `rate`.
+fn asymmetry_glide(rate: f64, beta: f64) -> Ramp {
+    Ramp::new((LEVEL_SMOOTHING_SECONDS * rate).round() as u32, beta)
+}
+
+/// Takes the DC out of both channels: a high-pass of 6 dB per octave at [`DC_BLOCK_HZ`], trapezoidal, so its gain
+/// at DC is exactly 0. As the signal less its own slow mean, which starts at 0, it can begin in the middle of a sound.
+#[derive(Debug, Clone)]
+struct DcBlock {
+    /// How much of the mean is taken away (0: nothing runs).
+    on: Fade,
+    gain: f64,
+    states: [f64; 2],
+}
+
+impl DcBlock {
+    fn new(sample_rate: f64, on: bool) -> DcBlock {
+        let g = (std::f64::consts::PI * DC_BLOCK_HZ / sample_rate).tan();
+        DcBlock {
+            on: Fade::new(sample_rate, on),
+            gain: g / (1.0 + g),
+            states: [0.0; 2],
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, frame: [f64; 2]) -> [f64; 2] {
+        if self.on.is_off() {
+            self.states = [0.0; 2];
+            return frame;
+        }
+        let on = self.on.advance();
+        let mut out = frame;
+        for (y, state) in out.iter_mut().zip(&mut self.states) {
+            let step = self.gain * (*y - *state);
+            let mean = *state + step;
+            *state = mean + step;
+            if state.abs() < DENORMAL {
+                *state = 0.0;
+            }
+            *y -= on * mean;
+        }
+        out
+    }
+}
+
 /// The room for the dry signal: the longest latency and the sample itself, as a power of two.
 const DRY_LENGTH: usize = (Factor::X4.latency() as usize + 1).next_power_of_two();
 
@@ -622,6 +693,9 @@ pub struct Engine {
     cutoff: Cutoff,
     /// Cutoff Fine's, in octaves, on the same clock.
     fine: Ramp,
+    /// The asymmetry β, on the same clock, and what takes its DC away.
+    asymmetry: Ramp,
+    dc_block: DcBlock,
     /// What moves it besides (the envelope and Keytrack; Vintage, for each channel by itself), and
     /// the octaves the filters have now.
     modulator: Modulator,
@@ -656,6 +730,8 @@ impl Engine {
             oversamplers: [Oversampler::default(), Oversampler::default()],
             cutoff: Cutoff::new(rate, settings.cutoff),
             fine: fine_glide(rate, fine_octaves(settings.cutoff_fine)),
+            asymmetry: asymmetry_glide(rate, asymmetry_of(&settings)),
+            dc_block: DcBlock::new(sample_rate, settings.asymmetry > 0.0),
             modulator: Modulator::new(sample_rate, &settings.envelope),
             sequencer: Sequencer::new(sample_rate, &settings.sequencer),
             vintage,
@@ -717,6 +793,13 @@ impl Engine {
         self.cutoff.set_target(self.settings.cutoff);
         self.fine = fine_glide(rate, self.fine.value());
         self.fine.set(fine_octaves(self.settings.cutoff_fine));
+        let beta = self.asymmetry.value();
+        self.asymmetry = asymmetry_glide(rate, beta);
+        self.asymmetry.set(asymmetry_of(&self.settings));
+        for channel in &mut self.channels {
+            channel.set_asymmetry(beta);
+        }
+        self.dc_block.states = [0.0; 2];
         self.octaves = [0.0; 2];
         self.mixer = Mixer::new(rate, &self.settings);
         self.low_cut = self.low_cut.at_rate(rate, &self.settings);
@@ -731,6 +814,8 @@ impl Engine {
         let settings = self.settings;
         self.cutoff.jump(settings.cutoff);
         self.fine.jump(fine_octaves(settings.cutoff_fine));
+        self.asymmetry.jump(asymmetry_of(&settings));
+        self.dc_block = DcBlock::new(self.sample_rate, settings.asymmetry > 0.0);
         self.modulator.reset();
         self.sequencer.reset();
         self.vintage.reset();
@@ -747,6 +832,7 @@ impl Engine {
             channel.set(&settings, offsets);
             channel.reset();
             channel.set_cutoff(settings.cutoff);
+            channel.set_asymmetry(asymmetry_of(&settings));
         }
         for oversampler in &mut self.oversamplers {
             oversampler.reset();
@@ -761,6 +847,7 @@ impl Engine {
         self.run_at(effective_factor(self.chosen, settings.model));
         self.cutoff.set_target(settings.cutoff);
         self.fine.set(fine_octaves(settings.cutoff_fine));
+        self.asymmetry.set(asymmetry_of(&settings));
         self.modulator.set(&settings.envelope);
         self.sequencer.set(&settings.sequencer);
         self.mixer.set(&settings);
@@ -872,6 +959,12 @@ impl Engine {
                     channel.set_cutoff(modulated_cutoff(hz, octaves));
                 }
             }
+            if self.asymmetry.is_moving() {
+                let beta = self.asymmetry.advance();
+                for channel in &mut self.channels {
+                    channel.set_asymmetry(beta);
+                }
+            }
             let outputs = self.mixer.advance_with(&rows);
             for (ch, channel) in self.channels.iter_mut().enumerate() {
                 high[ch][i] = channel.process(high[ch][i], &outputs);
@@ -883,12 +976,21 @@ impl Engine {
                 [high[0][i], high[1][i]] = self.tone.process([high[0][i], high[1][i]], drive);
             }
         }
+        // (On until the asymmetry has gone all the way to 0.)
+        self.dc_block
+            .on
+            .set(self.asymmetry.value() > 0.0 || self.asymmetry.is_moving());
+        let mut wets = [0.0; 2];
+        for (ch, wet) in wets.iter_mut().enumerate() {
+            *wet = self.oversamplers[ch].down(self.factor, &high[ch]);
+        }
+        let wets = self.dc_block.process(wets);
         let gain = output / drive;
         let mut out = [0.0; 2];
         for (ch, y) in out.iter_mut().enumerate() {
             // (Output is in both terms, which is the same as after the sum: so that at Mix 1 this is
             // the wet signal alone, and at Mix 0 the dry one, to the last bit.)
-            let wet = self.oversamplers[ch].down(self.factor, &high[ch]) * gain;
+            let wet = wets[ch] * gain;
             *y = protect(if mix == 1.0 {
                 wet
             } else if mix == 0.0 {

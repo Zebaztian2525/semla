@@ -2,7 +2,7 @@
 //!
 //!   cargo run --release --bin measure -- [--mode 0–1] [--bp on|off] [--type lp|bp|hp|notch]
 //!       [--fc HZ] [--fine CENTS] [--resonance 0–1] [--model clean|ota] [--drive DB] [--output DB]
-//!       [--character 1–3] [--lowcut HZ] [--tone HZ] [--slope 12|24]
+//!       [--character 1–3] [--asymmetry 0–100] [--lowcut HZ] [--tone HZ] [--slope 12|24]
 //!       [--tone-model clean|ladder] [--tone-res 0–1] [--bass-comp 0–100] [--mix 0–100] [--noise 0–100] [--noise-mode follow|free]
 //!       [--oversample 1|2|4] [--level DBFS] [--fs HZ]
 //!       [--note C3[,E3,-,G3 …] [--velocity 1–127] [--gate MS]] [--attack MS] [--hold MS] [--decay MS]
@@ -14,7 +14,7 @@
 //!       [--smooth 0–100]]
 //!
 //! Defaults: Mode 0 (low-pass), BP off, 1000 Hz, Cutoff Fine 0 cents, resonance 0, OTA, Drive 0 dB, Output 0 dB,
-//! Character 2, Low Cut 20 Hz (none), Tone 20000 Hz (none), Clean, 12 dB, Tone Res 0, Bass Comp 0 %, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
+//! Character 2, Asymmetry 0 %, Low Cut 20 Hz (none), Tone 20000 Hz (none), Clean, 12 dB, Tone Res 0, Bass Comp 0 %, Mix 100 %, Noise 0 % (Follow), 2×, −12 dBFS, 48000 Hz. `--type` is short for a Mode and BP: lp Mode 0, notch
 //! 0.5, hp 1, bp BP on.
 //!
 //! - The response: the small-signal response (the filter alone at the rate it runs at, its
@@ -75,7 +75,7 @@ fn usage() -> ! {
     eprintln!(
         "usage: measure [--mode 0-1] [--bp on|off] [--type lp|hp|bp|notch] [--fc HZ]\n\
          \x20              [--fine -100-100] [--resonance 0-1] [--model clean|ota] [--drive DB] [--output DB]\n\
-         \x20              [--character 1-3] [--lowcut HZ] [--tone HZ] [--slope 12|24]\n\
+         \x20              [--character 1-3] [--asymmetry 0-100] [--lowcut HZ] [--tone HZ] [--slope 12|24]\n\
          \x20              [--tone-model clean|ladder] [--tone-res 0-1] [--bass-comp 0-100]\n\
          \x20              [--mix 0-100] [--noise 0-100]\n\
          \x20              [--noise-mode follow|free] [--oversample 1|2|4] [--level DBFS] [--fs HZ]\n\
@@ -455,6 +455,7 @@ fn main() {
             "--tone-res" => settings.tone_res = number(),
             "--bass-comp" => settings.bass_comp = number() / 100.0,
             "--fine" => settings.cutoff_fine = number(),
+            "--asymmetry" => settings.asymmetry = number() / 100.0,
             "--mix" => settings.mix = number() / 100.0,
             "--noise" => settings.noise = number() / 100.0,
             "--noise-mode" => {
@@ -563,6 +564,7 @@ fn main() {
         && (-12.0..=12.0).contains(&settings.output_db)
         && (0.0..=1.0).contains(&settings.mode)
         && (1.0..=3.0).contains(&settings.character)
+        && (0.0..=1.0).contains(&settings.asymmetry)
         && (0.0..=1.0).contains(&settings.mix)
         && (0.0..=1.0).contains(&settings.tone_res)
         && (0.0..=1.0).contains(&settings.bass_comp)
@@ -599,7 +601,7 @@ fn main() {
     };
     println!(
         "{model}, {}, fc {} Hz {:+} cents, resonance {} (R = {:.3}), Drive {} dB, Output {} dB, \
-         Character {}, Mix {} %, Noise {} % ({:?}), {}×, fs {fs} Hz",
+         Character {}, Asymmetry {} %, Mix {} %, Noise {} % ({:?}), {}×, fs {fs} Hz",
         if settings.bp {
             "BP".to_owned()
         } else {
@@ -612,6 +614,7 @@ fn main() {
         settings.drive_db,
         settings.output_db,
         settings.character,
+        100.0 * settings.asymmetry,
         100.0 * settings.mix,
         100.0 * settings.noise,
         settings.noise_mode,

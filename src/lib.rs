@@ -371,6 +371,10 @@ pub struct SemlaParams {
     /// instances. Only the OTA model. Projects of 0.2 keep theirs, held to 1–3 (`state`).
     #[id = "character"]
     pub character: FloatParam,
+    /// How uneven the filter's saturation is, 0–1, shown in percent ([`engine::MAX_ASYMMETRY`]): even
+    /// harmonics, in both models. Glides in the engine.
+    #[id = "asymmetry"]
+    pub asymmetry: FloatParam,
     /// −12 to +12 dB. Glides in the engine.
     #[id = "output"]
     pub output: FloatParam,
@@ -478,6 +482,7 @@ impl Default for SemlaParams {
             model: EnumParam::new("Model", ModelParam::Ota),
             drive: decibel_param("Drive", 0.0, 0.0, engine::MAX_DRIVE_DB as f32),
             character: character_param(DEFAULT_CHARACTER),
+            asymmetry: percent_param("Asymmetry", 0.0),
             output: decibel_param(
                 "Output",
                 0.0,
@@ -881,6 +886,7 @@ impl SemlaParams {
             drive_db: self.drive.value() as f64,
             output_db: self.output.value() as f64,
             character: self.character.value() as f64,
+            asymmetry: self.asymmetry.value() as f64,
             mix: self.mix.value() as f64,
             noise: self.noise.value() as f64,
             noise_mode: self.noise_mode.value().mode(),

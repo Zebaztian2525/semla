@@ -29,6 +29,20 @@
 //! replaced by its tangent at the previous sample's operating point, which is linear and solved
 //! exactly (for small signals it is the answer). No allocation.
 //!
+//! **Asymmetry.** The two halves of a real OTA's input pair don't match, so its curve isn't quite odd: it
+//! is tanh about a point b beside the middle, `tanh(u + b) − tanh(b)`, and gives even harmonics too. Divided
+//! by its slope at 0 (so that the cutoff and the damping stay what they are for small signals), that is
+//!
+//! ```text
+//!   H·t / (1 + β·t),      t = tanh(v/H),  β = tanh(b)      (slope (1 − t²) / (1 + β·t)²)
+//! ```
+//!
+//! exactly: the same tanh, and at β = 0 the OTA above to the last bit. Near 0 it is `v − (β/H)·v²`: the second
+//! harmonic grows with the level at the OTAs, and so with the resonance and Drive. It still rises
+//! everywhere (0 ≤ β < 1) and is 0 at 0, so all of the above holds: `F' ≥ 1`, one root, now in
+//! `[s₁ − g·H/(1 − β), s₁ + g·H/(1 + β)]`; and silence is silence, whatever β is. The outputs get a DC part,
+//! which [`crate::engine`] takes away.
+//!
 //! For small signals tanh is the identity and this is exactly the linear TPT filter, the same as
 //! the clean model's: the same cutoff, the same peak 1/(2R) (tested within 0.1 dB). Louder, the
 //! OTAs slew: the states can change by at most `2g` a sample, so the resonance peak is held by the
@@ -63,6 +77,8 @@ pub struct OtaSvf {
     r: f64,
     /// The OTAs' linear range H (see [`HEADROOM`]).
     headroom: f64,
+    /// The OTAs' asymmetry β ([`OtaSvf::set_asymmetry`]).
+    asymmetry: f64,
     /// The last sample's operating point, the OTAs' inputs (hp and bp): the next sample's first
     /// guess is solved with tanh linearized there.
     last_hp: f64,
@@ -84,6 +100,7 @@ impl OtaSvf {
             g: 0.0,
             r: 1.0,
             headroom: HEADROOM,
+            asymmetry: 0.0,
             last_hp: 0.0,
             last_bp: 0.0,
             filter_type: FilterType::Lowpass,
@@ -128,6 +145,11 @@ impl OtaSvf {
     /// The OTAs' linear range H (positive; small signals are not affected).
     pub fn set_headroom(&mut self, headroom: f64) {
         self.headroom = headroom.max(1e-3);
+    }
+
+    /// The OTAs' asymmetry β, 0 (none: exactly the filter without it) to under 1: see the module docs.
+    pub fn set_asymmetry(&mut self, asymmetry: f64) {
+        self.asymmetry = asymmetry;
     }
 
     /// Another limit on the Newton steps than [`MAX_ITERATIONS`].
@@ -175,13 +197,14 @@ impl OtaSvf {
     /// are not used.
     #[inline]
     pub fn taps(&mut self, x: f64) -> [f64; 3] {
-        let (g, r, headroom) = (self.g, self.r, self.headroom);
+        let (g, r, headroom, beta) = (self.g, self.r, self.headroom, self.asymmetry);
         let [s1, s2] = self.s;
         // F(bp) and F'(bp), and what they are made of.
-        // The OTA: H·tanh(v/H), and its slope.
+        // The OTA: H·t/(1 + β·t) with t = tanh(v/H), and its slope.
         let ota = |v: f64| {
             let t = (v / headroom).tanh();
-            (headroom * t, 1.0 - t * t)
+            let skew = 1.0 + beta * t;
+            (headroom * t / skew, (1.0 - t * t) / (skew * skew))
         };
         let solve = |bp: f64| {
             let (tb, db) = ota(bp);
@@ -202,12 +225,13 @@ impl OtaSvf {
         let (a_b, k_b) = tangent(self.last_bp);
         let guess =
             (g * a_h + g * k_h * (x - g * a_b - s2) + s1) / (1.0 + g * k_h * (2.0 * r + g * k_b));
-        // The root is in [s1 − g·H, s1 + g·H] (|H·tanh| < H); Newton from the guess, inside
+        // The root is in [s1 − g·H/(1 − β), s1 + g·H/(1 + β)] (what an OTA can give); Newton from the guess, inside
         // that bracket. (A hair wider: when tanh saturates to exactly 1.0 the root is on the
         // edge, and a Newton step onto it may land an ulp outside.)
         let reach = g * headroom;
-        let margin = 1e-9 * (reach + s1.abs());
-        let (mut low, mut high) = (s1 - reach - margin, s1 + reach + margin);
+        let (down, up) = (reach / (1.0 - beta), reach / (1.0 + beta));
+        let margin = 1e-9 * (down + s1.abs());
+        let (mut low, mut high) = (s1 - down - margin, s1 + up + margin);
         let mut bp = guess.clamp(low, high);
         let mut iterations = 0;
         while iterations < self.max_iterations {

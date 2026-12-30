@@ -132,7 +132,7 @@ def main():
     check("Copy settings says so", picture(first, "copied") != quiet)
     check("and changes nothing", first.heard() == [] and settings(first) == copied)
     text = in_clipboard()
-    check("the clipboard has them, under their heading", text.startswith("SEMLA-SETTINGS state-version 14\n"), text)
+    check("the clipboard has them, under their heading", text.startswith("SEMLA-SETTINGS state-version 15\n"), text)
 
     second.open()
     second.heard()
@@ -167,9 +167,9 @@ def main():
         ("empty", ""), ("some text", "Hej då, å ä ö 🎛"), ("settings without the heading", body),
         ("half of them", text[:len(text) // 2]), ("a broken value", text.replace('"mix":{"f32":', '"mix":{"f32":å')),
         ("a value out of the range", text.replace('"mix":{"f32":', '"mix":{"f32":99')),
-        ("a newer version", text.replace("state-version 14", "state-version 15")),
+        ("a newer version", text.replace("state-version 15", "state-version 16")),
         ("5 MB of text", "å" * 2_500_000), ("5 MB after the heading", text + "x" * 5_000_000),
-        ("1 MB of brackets", "SEMLA-SETTINGS state-version 14\n" + "[{" * 500_000),
+        ("1 MB of brackets", "SEMLA-SETTINGS state-version 15\n" + "[{" * 500_000),
         ("no UTF-8", b"SEMLA-SETTINGS \xff\xfe\x00\xc3"),
     ]:
         clipboard(content)
@@ -191,7 +191,7 @@ def main():
     opened, pasted = Session(path), Session(path)
     pasted.open()
     for name in ["version1", "version2-bandpass", "version6-ota", "version9-ota-low-glide", "version10-clean-1x-seq",
-                 "version12-audio-old-keytrack-4x", "version13-ota-ladder"]:
+                 "version12-audio-old-keytrack-4x", "version13-ota-ladder", "version14-ota-ladder"]:
         json_text = (HERE / f"fixtures/state-{name}.json").read_text()
         old = json.loads(json_text)
         version = json.loads(old["fields"]["state"]).get("version", 1)

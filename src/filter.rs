@@ -28,6 +28,13 @@
 //!   filter would otherwise reach subnormal numbers, which are slow on most CPUs). Far below
 //!   anything audible or the reference test's tolerance.
 //!
+//! - **Asymmetry** ([`Svf::set_asymmetry`], 0 unless set: then nothing differs): the tanh on the states about a
+//!   point beside the middle, scaled to the slope 1 at 0, which is `t / (1 + β'·t)` with `t = tanh(s)` (as the
+//!   OTAs in [`crate::ota`]): even harmonics. The states are saturated once per sample, whatever the cutoff, so β
+//!   as it is would push them by `β·s²` a sample, against the integrators' own steps of `2g`: far too much at low
+//!   cutoffs (enough to hold the filter at a DC of its own with no input), and more the higher the rate. So it is
+//!   taken in proportion, `β' = β·2g/(1 + 2g)`: then the push is `β·s²` in the integrators' input, as in the OTA model.
+//!
 //! No nih-plug here: the module is tested on its own (and `cargo run --bin measure` uses it).
 
 use std::f64::consts::PI;
@@ -153,6 +160,8 @@ pub struct Svf {
     /// The integrator coefficient tan(π·fc/fs), and the damping R.
     g: f64,
     r: f64,
+    /// The asymmetry β ([`Svf::set_asymmetry`]). Not in the package.
+    asymmetry: f64,
     filter_type: FilterType,
     fade: Fade,
 }
@@ -165,6 +174,7 @@ impl Svf {
             s: [0.0; 2],
             g: 0.0,
             r: 1.0,
+            asymmetry: 0.0,
             filter_type: FilterType::Lowpass,
             fade: Fade::new(sample_rate),
         };
@@ -192,6 +202,11 @@ impl Svf {
     /// package: the plugin's Vintage.
     pub fn scale_damping(&mut self, factor: f64) {
         self.r *= factor;
+    }
+
+    /// The saturation's asymmetry β, 0 (the package's filter, exactly) to under 1: see the module docs.
+    pub fn set_asymmetry(&mut self, asymmetry: f64) {
+        self.asymmetry = asymmetry;
     }
 
     /// A new type: the output fades over 20 ms from the taps it has to the new type's.
@@ -247,8 +262,12 @@ impl Svf {
         let lp = g * bp + s[1];
         s[1] = g * bp + lp;
         // Saturated states (the analog character).
-        s[0] = s[0].tanh();
-        s[1] = s[1].tanh();
+        // (With no asymmetry the divisor is exactly 1.)
+        let beta = self.asymmetry * 2.0 * g / (1.0 + 2.0 * g);
+        for s in s.iter_mut() {
+            let t = s.tanh();
+            *s = t / (1.0 + beta * t);
+        }
         // Both tiny: silence (not in the package). Together, so the decay stays the filter's own
         // until then.
         if s[0].abs() + s[1].abs() < DENORMAL {

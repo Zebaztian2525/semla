@@ -79,10 +79,27 @@ const NOISE_MODE_WIDTH: f32 = 90.0;
 /// Tone's two models and its 12 and 24 dB, in the same row under its three knobs.
 const TONE_MODEL_WIDTH: f32 = 92.0;
 const SLOPE_WIDTH: f32 = 78.0;
-/// The first row's knobs: each as wide as its name needs.
-const FIRST_ROW: [f32; 7] = [50.0, 58.0, 53.0, 51.0, 51.0, 52.0, 65.0];
+/// The first row's knobs: the middle of each and its width, placed so that no name comes close to the next
+/// ([`NAME_GAP`] in the layout test). (Some reach a pixel or two into the next one's empty corner.)
+const FIRST_ROW: [(f32, f32); 7] = [
+    (25.0, 50.0),
+    (79.5, 61.0),
+    (133.0, 50.0),
+    (183.0, 50.0),
+    (235.5, 55.0),
+    (285.5, 50.0),
+    (348.5, 63.0),
+];
 /// The second's, alike. (The buttons under Noise and Vintage are wider, and have room under the knobs beside.)
-const SECOND_ROW: [f32; 6] = [1.0; 6];
+const SECOND_ROW: [(f32, f32); 7] = [
+    (25.5, 50.0),
+    (76.0, 50.0),
+    (128.0, 55.0),
+    (194.0, 64.0),
+    (253.5, 51.0),
+    (304.0, 50.0),
+    (354.5, 51.0),
+];
 const KNOB_TO_BP: f32 = 2.0;
 /// The New unit button under the Vintage knob.
 const NEW_UNIT_WIDTH: f32 = 92.0;
@@ -318,7 +335,7 @@ pub(crate) fn draw_editor(
 
 /// The filter's knobs (Cutoff, Resonance, Mode), Low Cut and Tone's (Tone, Tone Res, Bass Comp) in a row,
 /// the switch Fine, the small Cutoff Fine and the BP switch under Cutoff, Resonance and Mode, and Tone's model and slope under its knobs (what the model doesn't use is
-/// dimmed, and its tip says so); under them Drive, Noise (Follow / Free under it), Character, Vintage (New unit under it), Mix
+/// dimmed, and its tip says so); under them Drive, Noise (Follow / Free under it), Character, Asymmetry, Vintage (New unit under it), Mix
 /// and Output;
 /// then the model and the oversampling, each under a caption. `live`: what moves the cutoff and Mode now.
 fn filter_controls(
@@ -339,17 +356,11 @@ fn filter_controls(
         + CAPTION_HEIGHT
         + BUTTON_HEIGHT;
     let top = room.center().y - height * s / 2.0;
-    // The columns of a row of knobs, as wide to each other as these: (left, width).
-    fn columns<const N: usize>(room: Rect, widths: [f32; N]) -> [(f32, f32); N] {
-        let all: f32 = widths.iter().sum();
-        let mut left = room.left();
-        widths.map(|width| {
-            let column = (left, width / all * room.width());
-            left += column.1;
-            column
-        })
-    }
-    let (first, columns) = (columns(room, FIRST_ROW), columns(room, SECOND_ROW));
+    // The columns of a row of knobs: (left, width).
+    let columns = |row: [(f32, f32); 7]| {
+        row.map(|(middle, width)| (room.left() + (middle - width / 2.0) * s, width * s))
+    };
+    let (first, columns) = (columns(FIRST_ROW), columns(SECOND_ROW));
     let ladder = params.tone_model.value() == ToneModelParam::Ladder;
     let only_ladder = |tip| if ladder { tip } else { t().only_ladder_tip };
     let knob_row = |ui: &mut egui::Ui,
@@ -489,6 +500,7 @@ fn filter_controls(
             ("Drive", &params.drive, t().drive_tip),
             ("Noise", &params.noise, t().noise_tip),
             ("Character", &params.character, t().character_tip),
+            ("Asymmetry", &params.asymmetry, t().asymmetry_tip),
             ("Vintage", &params.vintage, t().vintage_tip),
             ("Mix", &params.mix, t().mix_tip),
             ("Output", &params.output, t().output_tip),
@@ -496,7 +508,7 @@ fn filter_controls(
     );
     // Another unit, under Vintage. Not a parameter: it is saved with the project (`state`).
     let row = second + (knob::HEIGHT + KNOB_TO_BP + BUTTON_HEIGHT / 2.0) * s;
-    let new_unit = under(columns[3], row, NEW_UNIT_WIDTH);
+    let new_unit = under(columns[4], row, NEW_UNIT_WIDTH);
     if crate::widgets::text_button(ui, s, "new-unit", new_unit, t().new_unit, false, true) {
         params.state.change_unit();
     }
@@ -1802,6 +1814,35 @@ mod tests {
         }
     }
 
+    /// The names in the FILTER panel's two rows don't run together: at least this between them, at scale 1.
+    const NAME_GAP: f32 = 6.0;
+
+    #[test]
+    fn the_filters_names_dont_run_together() {
+        let params = SemlaParams::default();
+        for lang in Lang::ALL {
+            let texts = texts_at_smallest_size_with(lang, KIND, &Scope::default(), &params, false);
+            let scale = (min_size(false).x / WIDTH as f32).min(MIN_HEIGHT / HEIGHT as f32);
+            let find = |name: &str| {
+                let found: Vec<_> = texts.iter().filter(|t| t.text == name).collect();
+                found.first().unwrap_or_else(|| panic!("{name}")).drawn
+            };
+            for row in [
+                "Cutoff,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp",
+                "Drive,Noise,Character,Asymmetry,Vintage,Mix,Output",
+            ] {
+                let names: Vec<_> = row.split(',').collect();
+                for pair in names.windows(2) {
+                    let (a, b) = (find(pair[0]), find(pair[1]));
+                    assert_eq!(a.min.y, b.min.y, "{pair:?}: not in one row");
+                    let gap = (b.min.x - a.max.x) / scale;
+                    eprintln!("{lang:?} {pair:?}: {gap:.1}");
+                    assert!(gap >= NAME_GAP, "{lang:?} {pair:?}: {gap} apart");
+                }
+            }
+        }
+    }
+
     /// Every knob opens its field on an Alt+click and on a double-click on its value, in all three
     /// panels, with a text that fits it at the smallest size; what is off doesn't.
     #[test]
@@ -1856,7 +1897,7 @@ mod tests {
                 ]
             })
         };
-        let knobs = "Cutoff,Cutoff Fine,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Vintage,\
+        let knobs = "Cutoff,Cutoff Fine,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Asymmetry,Vintage,\
                      Mix,Output,Attack,Hold,Decay,Sustain,Release,Env Amount,Velocity,Keytrack,Glide,\
                      Threshold,Length,Swing,Gate Length,Cutoff Depth,Mode Depth,Smooth";
         for name in knobs.split(',') {
@@ -2212,7 +2253,7 @@ mod tests {
             frame(modifiers, vec![button(end, false)]);
             crate::preview::SET.with(|set| set.borrow().last().cloned())
         };
-        let knobs = "Cutoff,Cutoff Fine,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Vintage,\
+        let knobs = "Cutoff,Cutoff Fine,Resonance,Mode,Low Cut,Tone,Tone Res,Bass Comp,Drive,Noise,Character,Asymmetry,Vintage,\
                      Mix,Output,Attack,Hold,Decay,Sustain,Release,Env Amount,Velocity,Keytrack,Glide,\
                      Length,Swing,Gate Length,Cutoff Depth,Mode Depth,Smooth";
         for fine in [false, true] {
