@@ -594,6 +594,26 @@ it.
 **No DC.** An uneven saturation also moves the middle of the wave away from zero. A high-pass at 3 Hz takes that away from the filtered sound,
 wherever Low Cut is. It is there only while Asymmetry is over 0 %, and takes 0.1 dB at 20 Hz.
 
+#### Compared with GForce Oberheim SEM
+
+The author also looked at the filter in GForce Oberheim SEM, a software model of the synth, in the same way. This is **one test of a
+software model**, not a measurement of a real SEM, and other settings may give other results.
+
+- **The setup:** GForce Oberheim SEM in Bitwig on Windows (in VirtualBox), and the analyzer Voxengo SPAN (slope 0, block size 16384). Only
+  VCO 1, a pulse of 50 % width, playing A3 (440 Hz); effects, arpeggio, vibrato and portamento off. The synth has an analog drift, so the
+  levels sway: they were read with HOLD and a longer averaging time.
+- **With the filter fully open** the 2nd harmonic was about 57 dB under the fundamental. That comes from the oscillator, not from the filter:
+  at pulse widths of 44 % and 56 % it rose to about 12–13 dB under, as it should.
+- **The filter alone:** with the oscillator off and the resonance at full, the filter rings after the key is struck and then falls silent.
+  While it rang, when all the sound came from the filter, only odd harmonics were seen: the 3rd about 47 dB and the 5th about 59 dB under
+  the fundamental, and no 2nd.
+
+So in this test that filter is symmetric, as Semla is at **Asymmetry 0 %**, while Uhbie in Zebra HZ has a small asymmetry, as Semla has at
+**about 50 %**. Semla can come close to either.
+
+The ringing that dies out is also how a SEM filter behaves: it doesn't self-oscillate. Neither does Semla's: silence in gives silence out
+(with Noise at 0 %), also at Resonance 1.
+
 ### Vintage
 
 No two analog filters are quite alike, and none stays quite the same. **Vintage** sets how much of
